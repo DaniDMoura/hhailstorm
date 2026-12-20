@@ -1,0 +1,75 @@
+<!-- Component: Card (Containment) -->
+
+<!-- Variant: Elevated -->
+<div class="flex flex-wrap items-center gap-gutter-md">
+      <!-- COMPONENT: card-elevated -->
+      <article
+        data-component-id="card-elevated"
+        data-component-type="card"
+        data-component-variant="elevated"
+        class="flex flex-col gap-gutter-sm p-gutter-md rounded-md bg-light-surface-container-lowest border border-light-outline-variant w-full max-w-sm"
+      >
+        <header class="flex flex-col gap-gutter-xs">
+          <h3 class="font-body text-title-md text-light-on-surface" data-design-text-token="title-md">Selected Key: A</h3>
+          <p class="font-mono text-mono-sm text-light-on-surface-variant" data-design-text-token="mono-sm">R3 · C02 · ABNT2</p>
+        </header>
+        <div>
+          <p class="font-body text-body-md text-light-on-surface-variant" data-design-text-token="body-md">Base keycode A with Fn layer override set to Media Play/Pause.</p>
+        </div>
+      </article>
+    </div>
+
+<!-- Variant: Action -->
+<div class="flex flex-wrap items-center gap-gutter-md">
+      <!-- COMPONENT: card-action -->
+      <article
+        data-component-id="card-action"
+        data-component-type="card"
+        data-component-variant="action"
+        class="flex flex-col gap-gutter-md p-gutter-md rounded-md bg-light-surface-container-lowest border border-light-outline-variant w-full max-w-sm"
+      >
+        <header class="flex flex-col gap-gutter-xs">
+          <h3 class="font-body text-title-md text-light-on-surface" data-design-text-token="title-md">Fn Layer Override</h3>
+          <p class="font-body text-body-md text-light-on-surface-variant" data-design-text-token="body-md">Assign a secondary action when Magic Fn is held.</p>
+        </header>
+        <div class="p-gutter-sm rounded bg-light-surface-container-low border border-light-outline-variant">
+          <p class="font-mono text-mono-md text-light-on-surface" data-design-text-token="mono-md">FN + A → MEDIA_PLAY_PAUSE</p>
+        </div>
+        <footer class="flex items-center justify-end gap-gutter-sm">
+          <button type="button" class="px-gutter-md py-gutter-xs rounded bg-light-surface-container-lowest text-light-on-surface border border-light-outline-variant font-body text-label-lg" data-design-text-token="label-lg">Clear</button>
+          <button type="button" class="px-gutter-md py-gutter-xs rounded bg-light-primary text-light-on-primary font-body text-label-lg" data-design-text-token="label-lg">Bind Key</button>
+        </footer>
+      </article>
+    </div>
+
+<!-- Variant: Interactive -->
+<div class="flex flex-wrap items-center gap-gutter-md">
+      <!-- COMPONENT: card-interactive -->
+      <a
+        href="#preset-static"
+        data-component-id="card-interactive"
+        data-component-type="card"
+        data-component-variant="interactive"
+        class="flex flex-col gap-gutter-xs p-gutter-md rounded-md bg-light-surface-container-lowest border border-light-outline-variant hover:border-light-primary transition-colors duration-state-change ease-state-change w-56"
+      >
+        <header class="flex flex-col gap-gutter-xs">
+          <h3 class="font-body text-title-md text-light-on-surface" data-design-text-token="title-md">Pure Static</h3>
+          <p class="font-body text-body-md text-light-on-surface-variant" data-design-text-token="body-md">Uniform white backlight across all 68 keys.</p>
+        </header>
+      </a>
+
+      <!-- COMPONENT: card-interactive-2 -->
+      <div
+        role="button"
+        tabindex="0"
+        data-component-id="card-interactive-2"
+        data-component-type="card"
+        data-component-variant="interactive"
+        class="flex flex-col gap-gutter-xs p-gutter-md rounded-md bg-light-surface-container-lowest border border-light-outline-variant hover:border-light-primary transition-colors duration-state-change ease-state-change w-56 cursor-pointer"
+      >
+        <header class="flex flex-col gap-gutter-xs">
+          <h3 class="font-body text-title-md text-light-on-surface" data-design-text-token="title-md">Reactive Hail</h3>
+          <p class="font-body text-body-md text-light-on-surface-variant" data-design-text-token="body-md">Crisp keycap pulse on every switch actuation.</p>
+        </header>
+      </div>
+    </div>

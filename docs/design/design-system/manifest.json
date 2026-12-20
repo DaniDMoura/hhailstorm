@@ -1,0 +1,514 @@
+{
+  "components": [
+    {
+      "id": "button",
+      "variants": [
+        {
+          "html": "<div class=\"flex flex-wrap items-center gap-gutter-md\">\n      <div class=\"flex flex-col items-start gap-gutter-xs\">\n        <span class=\"text-label-sm text-light-on-surface-variant\">Default</span>\n        <!-- COMPONENT: button-primary -->\n        <button\n          data-component-id=\"button-primary\"\n          data-component-type=\"button\"\n          data-component-variant=\"primary\"\n          type=\"button\"\n          class=\"inline-flex items-center justify-center gap-gutter-sm px-gutter-md py-gutter-sm rounded bg-light-primary text-light-on-primary hover:bg-light-primary-container focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-light-primary transition-colors duration-state-change ease-state-change cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed\"\n        >\n          <span class=\"font-body text-label-lg\" data-design-text-token=\"label-lg\">Apply to Keyboard</span>\n        </button>\n      </div>\n\n      <div class=\"flex flex-col items-start gap-gutter-xs\">\n        <span class=\"text-label-sm text-light-on-surface-variant\">Secondary</span>\n        <!-- COMPONENT: button-secondary -->\n        <button\n          data-component-id=\"button-secondary\"\n          data-component-type=\"button\"\n          data-component-variant=\"secondary\"\n          type=\"button\"\n          class=\"inline-flex items-center justify-center gap-gutter-sm px-gutter-md py-gutter-sm rounded bg-light-surface-container-lowest text-light-on-surface border border-light-outline-variant hover:bg-light-surface-container-low focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-light-primary transition-colors duration-state-change ease-state-change cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed\"\n        >\n          <span class=\"font-body text-label-lg\" data-design-text-token=\"label-lg\">Reset Layer</span>\n        </button>\n      </div>\n\n      <div class=\"flex flex-col items-start gap-gutter-xs\">\n        <span class=\"text-label-sm text-light-on-surface-variant\">Disabled</span>\n        <!-- COMPONENT: button-primary-disabled -->\n        <button\n          data-component-id=\"button-primary-disabled\"\n          data-component-type=\"button\"\n          data-component-variant=\"primary\"\n          type=\"button\"\n          disabled\n          class=\"inline-flex items-center justify-center gap-gutter-sm px-gutter-md py-gutter-sm rounded bg-light-primary text-light-on-primary opacity-40 cursor-not-allowed\"\n        >\n          <span class=\"font-body text-label-lg\" data-design-text-token=\"label-lg\">Syncing</span>\n        </button>\n      </div>\n    </div>",
+          "name": "Primary"
+        },
+        {
+          "html": "<div class=\"flex flex-wrap items-center gap-gutter-md\">\n      <!-- COMPONENT: button-icon -->\n      <button\n        data-component-id=\"button-icon\"\n        data-component-type=\"button\"\n        data-component-variant=\"icon\"\n        type=\"button\"\n        aria-label=\"Reset key mapping\"\n        class=\"inline-flex items-center justify-center w-9 h-9 rounded bg-light-surface-container-lowest text-light-on-surface border border-light-outline-variant hover:bg-light-surface-container-low focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-light-primary transition-colors duration-state-change ease-state-change cursor-pointer\"\n      >\n        <span class=\"material-symbols-outlined text-[18px]\" aria-hidden=\"true\">restart_alt</span>\n      </button>\n    </div>",
+          "name": "Icon"
+        },
+        {
+          "name": "With Icon",
+          "html": "<div class=\"flex flex-wrap items-center gap-gutter-md\">\n      <!-- COMPONENT: button-with-icon -->\n      <button\n        data-component-id=\"button-with-icon\"\n        data-component-type=\"button\"\n        data-component-variant=\"with-icon\"\n        type=\"button\"\n        class=\"inline-flex items-center justify-center gap-gutter-sm px-gutter-md py-gutter-sm rounded bg-light-primary text-light-on-primary hover:bg-light-primary-container focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-light-primary transition-colors duration-state-change ease-state-change cursor-pointer\"\n      >\n        <span class=\"material-symbols-outlined text-[18px]\" aria-hidden=\"true\">check</span>\n        <span class=\"font-body text-label-lg\" data-design-text-token=\"label-lg\">Save Profile</span>\n      </button>\n    </div>"
+        }
+      ],
+      "category": "Actions",
+      "filePath": "components/button.html",
+      "name": "Button"
+    },
+    {
+      "name": "Card",
+      "variants": [
+        {
+          "html": "<div class=\"flex flex-wrap items-center gap-gutter-md\">\n      <!-- COMPONENT: card-elevated -->\n      <article\n        data-component-id=\"card-elevated\"\n        data-component-type=\"card\"\n        data-component-variant=\"elevated\"\n        class=\"flex flex-col gap-gutter-sm p-gutter-md rounded-md bg-light-surface-container-lowest border border-light-outline-variant w-full max-w-sm\"\n      >\n        <header class=\"flex flex-col gap-gutter-xs\">\n          <h3 class=\"font-body text-title-md text-light-on-surface\" data-design-text-token=\"title-md\">Selected Key: A</h3>\n          <p class=\"font-mono text-mono-sm text-light-on-surface-variant\" data-design-text-token=\"mono-sm\">R3 · C02 · ABNT2</p>\n        </header>\n        <div>\n          <p class=\"font-body text-body-md text-light-on-surface-variant\" data-design-text-token=\"body-md\">Base keycode A with Fn layer override set to Media Play/Pause.</p>\n        </div>\n      </article>\n    </div>",
+          "name": "Elevated"
+        },
+        {
+          "html": "<div class=\"flex flex-wrap items-center gap-gutter-md\">\n      <!-- COMPONENT: card-action -->\n      <article\n        data-component-id=\"card-action\"\n        data-component-type=\"card\"\n        data-component-variant=\"action\"\n        class=\"flex flex-col gap-gutter-md p-gutter-md rounded-md bg-light-surface-container-lowest border border-light-outline-variant w-full max-w-sm\"\n      >\n        <header class=\"flex flex-col gap-gutter-xs\">\n          <h3 class=\"font-body text-title-md text-light-on-surface\" data-design-text-token=\"title-md\">Fn Layer Override</h3>\n          <p class=\"font-body text-body-md text-light-on-surface-variant\" data-design-text-token=\"body-md\">Assign a secondary action when Magic Fn is held.</p>\n        </header>\n        <div class=\"p-gutter-sm rounded bg-light-surface-container-low border border-light-outline-variant\">\n          <p class=\"font-mono text-mono-md text-light-on-surface\" data-design-text-token=\"mono-md\">FN + A → MEDIA_PLAY_PAUSE</p>\n        </div>\n        <footer class=\"flex items-center justify-end gap-gutter-sm\">\n          <button type=\"button\" class=\"px-gutter-md py-gutter-xs rounded bg-light-surface-container-lowest text-light-on-surface border border-light-outline-variant font-body text-label-lg\" data-design-text-token=\"label-lg\">Clear</button>\n          <button type=\"button\" class=\"px-gutter-md py-gutter-xs rounded bg-light-primary text-light-on-primary font-body text-label-lg\" data-design-text-token=\"label-lg\">Bind Key</button>\n        </footer>\n      </article>\n    </div>",
+          "name": "Action"
+        },
+        {
+          "html": "<div class=\"flex flex-wrap items-center gap-gutter-md\">\n      <!-- COMPONENT: card-interactive -->\n      <a\n        href=\"#preset-static\"\n        data-component-id=\"card-interactive\"\n        data-component-type=\"card\"\n        data-component-variant=\"interactive\"\n        class=\"flex flex-col gap-gutter-xs p-gutter-md rounded-md bg-light-surface-container-lowest border border-light-outline-variant hover:border-light-primary transition-colors duration-state-change ease-state-change w-56\"\n      >\n        <header class=\"flex flex-col gap-gutter-xs\">\n          <h3 class=\"font-body text-title-md text-light-on-surface\" data-design-text-token=\"title-md\">Pure Static</h3>\n          <p class=\"font-body text-body-md text-light-on-surface-variant\" data-design-text-token=\"body-md\">Uniform white backlight across all 68 keys.</p>\n        </header>\n      </a>\n\n      <!-- COMPONENT: card-interactive-2 -->\n      <div\n        role=\"button\"\n        tabindex=\"0\"\n        data-component-id=\"card-interactive-2\"\n        data-component-type=\"card\"\n        data-component-variant=\"interactive\"\n        class=\"flex flex-col gap-gutter-xs p-gutter-md rounded-md bg-light-surface-container-lowest border border-light-outline-variant hover:border-light-primary transition-colors duration-state-change ease-state-change w-56 cursor-pointer\"\n      >\n        <header class=\"flex flex-col gap-gutter-xs\">\n          <h3 class=\"font-body text-title-md text-light-on-surface\" data-design-text-token=\"title-md\">Reactive Hail</h3>\n          <p class=\"font-body text-body-md text-light-on-surface-variant\" data-design-text-token=\"body-md\">Crisp keycap pulse on every switch actuation.</p>\n        </header>\n      </div>\n    </div>",
+          "name": "Interactive"
+        }
+      ],
+      "filePath": "components/card.html",
+      "id": "card",
+      "category": "Containment"
+    },
+    {
+      "category": "Components",
+      "variants": [
+        {
+          "name": "Continuous",
+          "html": "<div class=\"flex flex-wrap items-center gap-gutter-md\">\n      <!-- COMPONENT: slider-continuous -->\n      <label data-component-id=\"slider-continuous\" data-component-type=\"slider\" data-component-variant=\"continuous\" class=\"flex flex-col gap-gutter-sm w-full max-w-sm\">\n        <div class=\"flex items-center justify-between\">\n          <span class=\"font-body text-label-lg text-light-on-surface\" data-design-text-token=\"label-lg\">Brightness</span>\n          <span class=\"font-mono text-mono-md text-light-on-surface-variant tabular-nums\" data-design-text-token=\"mono-md\">80%</span>\n        </div>\n        <div class=\"flex items-center gap-gutter-sm\">\n          <span class=\"font-mono text-mono-sm text-light-on-surface-variant tabular-nums\" data-design-text-token=\"mono-sm\">0</span>\n          <input type=\"range\" min=\"0\" max=\"100\" value=\"80\" step=\"1\" class=\"w-full accent-light-primary bg-light-surface-container-high h-1.5 rounded-full cursor-pointer\">\n          <span class=\"font-mono text-mono-sm text-light-on-surface-variant tabular-nums\" data-design-text-token=\"mono-sm\">100</span>\n        </div>\n      </label>\n    </div>"
+        },
+        {
+          "name": "Discrete",
+          "html": "<div class=\"flex flex-wrap items-center gap-gutter-md\">\n      <!-- COMPONENT: slider-discrete -->\n      <label data-component-id=\"slider-discrete\" data-component-type=\"slider\" data-component-variant=\"discrete\" class=\"flex flex-col gap-gutter-sm w-full max-w-sm\">\n        <div class=\"flex items-center justify-between\">\n          <span class=\"font-body text-label-lg text-light-on-surface\" data-design-text-token=\"label-lg\">Effect Speed</span>\n          <span class=\"font-mono text-mono-md text-light-on-surface-variant tabular-nums\" data-design-text-token=\"mono-md\">Level 3</span>\n        </div>\n        <input type=\"range\" min=\"1\" max=\"5\" value=\"3\" step=\"1\" list=\"slider-discrete-1-ticks\" class=\"w-full accent-light-primary bg-light-surface-container-high h-1.5 rounded-full cursor-pointer\">\n        <datalist id=\"slider-discrete-1-ticks\">\n          <option value=\"1\" label=\"1\"></option>\n          <option value=\"2\" label=\"2\"></option>\n          <option value=\"3\" label=\"3\"></option>\n          <option value=\"4\" label=\"4\"></option>\n          <option value=\"5\" label=\"5\"></option>\n        </datalist>\n      </label>\n    </div>"
+        },
+        {
+          "name": "Range",
+          "html": "<div class=\"flex flex-wrap items-center gap-gutter-md\">\n      <!-- COMPONENT: slider-range -->\n      <fieldset data-component-id=\"slider-range\" data-component-type=\"slider\" data-component-variant=\"range\" class=\"flex flex-col gap-gutter-sm w-full max-w-sm\">\n        <div class=\"flex items-center justify-between\">\n          <legend class=\"font-body text-label-lg text-light-on-surface\" data-design-text-token=\"label-lg\">Decay Window</legend>\n          <span class=\"font-mono text-mono-md text-light-on-surface-variant tabular-nums\" data-design-text-token=\"mono-md\">200–800 ms</span>\n        </div>\n        <div class=\"flex items-center gap-gutter-sm\">\n          <input type=\"range\" min=\"0\" max=\"1000\" value=\"200\" step=\"10\"\n                 aria-label=\"Minimum decay\"\n                 aria-valuemin=\"0\"\n                 aria-valuemax=\"1000\"\n                 aria-valuenow=\"200\"\n                 class=\"w-full accent-light-primary bg-light-surface-container-high h-1.5 rounded-full cursor-pointer\">\n          <input type=\"range\" min=\"0\" max=\"1000\" value=\"800\" step=\"10\"\n                 aria-label=\"Maximum decay\"\n                 aria-valuemin=\"0\"\n                 aria-valuemax=\"1000\"\n                 aria-valuenow=\"800\"\n                 class=\"w-full accent-light-primary bg-light-surface-container-high h-1.5 rounded-full cursor-pointer\">\n        </div>\n      </fieldset>\n    </div>"
+        }
+      ],
+      "name": "Slider",
+      "id": "slider",
+      "filePath": "components/slider.html"
+    },
+    {
+      "variants": [
+        {
+          "html": "<div class=\"flex flex-wrap items-center gap-gutter-md\">\n      <!-- COMPONENT: tabs-horizontal -->\n      <div\n        data-component-id=\"tabs-horizontal\"\n        data-component-type=\"tabs\"\n        data-component-variant=\"horizontal\"\n        class=\"w-full max-w-md\"\n      >\n        <div role=\"tablist\" aria-label=\"Configurator modes\" class=\"grid grid-cols-2 p-gutter-xs rounded-md bg-light-surface-container border border-light-outline-variant gap-gutter-xs\">\n          <button\n            role=\"tab\"\n            id=\"tab-overview\"\n            aria-selected=\"true\"\n            aria-controls=\"panel-overview\"\n            tabindex=\"0\"\n            class=\"px-gutter-md py-gutter-sm rounded bg-light-primary text-light-on-primary transition-colors duration-state-change ease-state-change cursor-pointer\"\n          >\n            <span class=\"font-body text-label-lg\" data-design-text-token=\"label-lg\">Fn Layer</span>\n          </button>\n          <button\n            role=\"tab\"\n            id=\"tab-activity\"\n            aria-selected=\"false\"\n            aria-controls=\"panel-activity\"\n            tabindex=\"-1\"\n            class=\"px-gutter-md py-gutter-sm rounded text-light-on-surface-variant hover:text-light-on-surface hover:bg-light-surface-container-low transition-colors duration-state-change ease-state-change cursor-pointer\"\n          >\n            <span class=\"font-body text-label-lg\" data-design-text-token=\"label-lg\">Lighting</span>\n          </button>\n        </div>\n\n        <div\n          role=\"tabpanel\"\n          id=\"panel-overview\"\n          aria-labelledby=\"tab-overview\"\n          tabindex=\"0\"\n          class=\"mt-gutter-md p-gutter-md rounded-md bg-light-surface-container-lowest border border-light-outline-variant\"\n        >\n          <p class=\"font-body text-body-md text-light-on-surface-variant\" data-design-text-token=\"body-md\">Active layer bindings and Magic Fn overrides.</p>\n        </div>\n      </div>\n    </div>",
+          "name": "Horizontal"
+        },
+        {
+          "html": "<div class=\"flex flex-wrap items-center gap-gutter-md\">\n      <!-- COMPONENT: tabs-with-icon -->\n      <div\n        data-component-id=\"tabs-with-icon\"\n        data-component-type=\"tabs\"\n        data-component-variant=\"with-icon\"\n        class=\"w-full max-w-md\"\n      >\n        <div role=\"tablist\" aria-label=\"Workspace panels\" class=\"grid grid-cols-2 p-gutter-xs rounded-md bg-light-surface-container border border-light-outline-variant gap-gutter-xs\">\n          <button\n            role=\"tab\"\n            id=\"tab-charts\"\n            aria-selected=\"true\"\n            aria-controls=\"panel-charts\"\n            tabindex=\"0\"\n            class=\"inline-flex items-center justify-center gap-gutter-sm px-gutter-md py-gutter-sm rounded bg-light-primary text-light-on-primary transition-colors duration-state-change ease-state-change cursor-pointer\"\n          >\n            <span class=\"material-symbols-outlined text-[16px]\" aria-hidden=\"true\">keyboard</span>\n            <span class=\"font-body text-label-lg\" data-design-text-token=\"label-lg\">Keymap &amp; Fn</span>\n          </button>\n          <button\n            role=\"tab\"\n            id=\"tab-table\"\n            aria-selected=\"false\"\n            aria-controls=\"panel-table\"\n            tabindex=\"-1\"\n            class=\"inline-flex items-center justify-center gap-gutter-sm px-gutter-md py-gutter-sm rounded text-light-on-surface-variant hover:text-light-on-surface hover:bg-light-surface-container-low transition-colors duration-state-change ease-state-change cursor-pointer\"\n          >\n            <span class=\"material-symbols-outlined text-[16px]\" aria-hidden=\"true\">light_mode</span>\n            <span class=\"font-body text-label-lg\" data-design-text-token=\"label-lg\">Per-Key Light</span>\n          </button>\n        </div>\n\n        <div\n          role=\"tabpanel\"\n          id=\"panel-charts\"\n          aria-labelledby=\"tab-charts\"\n          tabindex=\"0\"\n          class=\"mt-gutter-md p-gutter-md rounded-md bg-light-surface-container-lowest border border-light-outline-variant\"\n        >\n          <p class=\"font-body text-body-md text-light-on-surface-variant\" data-design-text-token=\"body-md\">Select any key on the Hailstorm 65% layout to assign a Fn action.</p>\n        </div>\n      </div>\n    </div>",
+          "name": "With Icon"
+        }
+      ],
+      "name": "Tabs",
+      "category": "Navigation",
+      "filePath": "components/tabs.html",
+      "id": "tabs"
+    },
+    {
+      "filePath": "components/toggle.html",
+      "variants": [
+        {
+          "html": "<div class=\"flex flex-wrap items-center gap-gutter-lg\">\n      <div class=\"flex flex-col items-center gap-gutter-xs\">\n        <span class=\"text-label-sm text-light-on-surface-variant\">Off</span>\n        <!-- COMPONENT: toggle-standard -->\n        <button data-component-id=\"toggle-standard\" data-component-type=\"toggle\" data-component-variant=\"standard\"\n                type=\"button\"\n                role=\"switch\"\n                aria-checked=\"false\"\n                aria-label=\"Enable backlight\"\n                class=\"relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border border-light-outline bg-light-surface-container-high p-0.5 transition-colors duration-state-change ease-state-change cursor-pointer\">\n          <span class=\"inline-block h-4 w-4 rounded-full bg-light-on-surface-variant transition-transform duration-state-change ease-state-change translate-x-0\"></span>\n        </button>\n      </div>\n\n      <div class=\"flex flex-col items-center gap-gutter-xs\">\n        <span class=\"text-label-sm text-light-on-surface-variant\">On</span>\n        <!-- COMPONENT: toggle-standard-on -->\n        <button data-component-id=\"toggle-standard-on\" data-component-type=\"toggle\" data-component-variant=\"standard\"\n                type=\"button\"\n                role=\"switch\"\n                aria-checked=\"true\"\n                aria-label=\"Enable backlight\"\n                class=\"relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border border-light-primary bg-light-primary p-0.5 transition-colors duration-state-change ease-state-change cursor-pointer\">\n          <span class=\"inline-block h-4 w-4 rounded-full bg-light-on-primary transition-transform duration-state-change ease-state-change translate-x-5\"></span>\n        </button>\n      </div>\n    </div>",
+          "name": "Standard"
+        },
+        {
+          "name": "With Label",
+          "html": "<div class=\"flex flex-wrap items-center gap-gutter-md\">\n      <!-- COMPONENT: toggle-label -->\n      <label data-component-id=\"toggle-label\" data-component-type=\"toggle\" data-component-variant=\"with-label\" class=\"flex items-center justify-between gap-gutter-lg w-full max-w-sm py-gutter-xs cursor-pointer\">\n        <span class=\"font-body text-body-md text-light-on-surface\" data-design-text-token=\"body-md\">Per-Key Illumination</span>\n        <button type=\"button\"\n                role=\"switch\"\n                aria-checked=\"true\"\n                class=\"relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border border-light-primary bg-light-primary p-0.5 transition-colors duration-state-change ease-state-change cursor-pointer\">\n          <span class=\"inline-block h-4 w-4 rounded-full bg-light-on-primary transition-transform duration-state-change ease-state-change translate-x-5\"></span>\n        </button>\n      </label>\n    </div>"
+        },
+        {
+          "name": "With Description",
+          "html": "<div class=\"flex flex-wrap items-center gap-gutter-md\">\n      <!-- COMPONENT: toggle-description -->\n      <label data-component-id=\"toggle-description\" data-component-type=\"toggle\" data-component-variant=\"with-description\" class=\"flex items-start justify-between gap-gutter-md w-full max-w-sm p-gutter-md rounded-md bg-light-surface-container-lowest border border-light-outline-variant cursor-pointer\">\n        <div class=\"flex flex-col gap-gutter-xs\">\n          <span class=\"font-body text-label-lg text-light-on-surface\" data-design-text-token=\"label-lg\">Magic Fn on CapsLk</span>\n          <span class=\"font-body text-body-md text-light-on-surface-variant\" data-design-text-token=\"body-md\" id=\"toggle-desc-1\">Hold CapsLk to trigger Fn layer shortcuts.</span>\n        </div>\n        <button type=\"button\"\n                role=\"switch\"\n                aria-checked=\"true\"\n                aria-describedby=\"toggle-desc-1\"\n                class=\"relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border border-light-primary bg-light-primary p-0.5 transition-colors duration-state-change ease-state-change cursor-pointer\">\n          <span class=\"inline-block h-4 w-4 rounded-full bg-light-on-primary transition-transform duration-state-change ease-state-change translate-x-5\"></span>\n        </button>\n      </label>\n    </div>"
+        }
+      ],
+      "category": "Forms",
+      "id": "toggle",
+      "name": "Toggle"
+    }
+  ],
+  "version": 1,
+  "tokens": {
+    "type": [
+      {
+        "lineHeight": "20px",
+        "name": "Body MD",
+        "letterSpacing": "0px",
+        "weight": 400,
+        "id": "body-md",
+        "size": "13px",
+        "family": "Instrument Sans"
+      },
+      {
+        "weight": 600,
+        "id": "display-lg",
+        "name": "Display LG",
+        "letterSpacing": "-0.5px",
+        "lineHeight": "44px",
+        "size": "36px",
+        "family": "Afacad Flux"
+      },
+      {
+        "weight": 600,
+        "size": "24px",
+        "letterSpacing": "-0.25px",
+        "lineHeight": "30px",
+        "id": "headline-lg",
+        "name": "Headline LG",
+        "family": "Afacad Flux"
+      },
+      {
+        "name": "Headline MD",
+        "id": "headline-md",
+        "family": "Afacad Flux",
+        "letterSpacing": "-0.1px",
+        "lineHeight": "24px",
+        "size": "18px",
+        "weight": 600
+      },
+      {
+        "id": "label-lg",
+        "size": "13px",
+        "weight": 500,
+        "letterSpacing": "0.1px",
+        "name": "Label LG",
+        "family": "Instrument Sans",
+        "lineHeight": "18px"
+      },
+      {
+        "id": "label-sm",
+        "letterSpacing": "0.4px",
+        "weight": 600,
+        "name": "Label SM",
+        "size": "12px",
+        "lineHeight": "16px",
+        "family": "Instrument Sans"
+      },
+      {
+        "name": "Mono MD",
+        "size": "12px",
+        "lineHeight": "16px",
+        "family": "Source Code Pro",
+        "letterSpacing": "0px",
+        "weight": 500,
+        "id": "mono-md"
+      },
+      {
+        "lineHeight": "14px",
+        "name": "Mono SM",
+        "weight": 500,
+        "family": "Source Code Pro",
+        "size": "12px",
+        "letterSpacing": "0.2px",
+        "id": "mono-sm"
+      },
+      {
+        "letterSpacing": "0px",
+        "size": "15px",
+        "id": "title-md",
+        "family": "Instrument Sans",
+        "name": "Title MD",
+        "lineHeight": "20px",
+        "weight": 600
+      }
+    ],
+    "colors": [
+      {
+        "role": "background",
+        "name": "Background",
+        "tones": [
+          "#FDF8F8",
+          "#141313"
+        ],
+        "foreground": "#E5E2E1",
+        "value": "#141313",
+        "id": "background"
+      },
+      {
+        "name": "Error",
+        "tones": [
+          "#BA1A1A",
+          "#FFB4AB"
+        ],
+        "value": "#FFB4AB",
+        "id": "error",
+        "role": "error",
+        "foreground": "#690005"
+      },
+      {
+        "name": "Error Container",
+        "tones": [
+          "#FFDAD6",
+          "#93000A"
+        ],
+        "role": "error-container",
+        "id": "error-container",
+        "value": "#93000A",
+        "foreground": "#FFDAD6"
+      },
+      {
+        "name": "Inverse Primary",
+        "value": "#5F5E61",
+        "tones": [
+          "#C8C5CA",
+          "#5F5E61"
+        ],
+        "role": "inverse-primary",
+        "id": "inverse-primary"
+      },
+      {
+        "value": "#E5E2E1",
+        "foreground": "#313030",
+        "id": "inverse-surface",
+        "tones": [
+          "#313030",
+          "#E5E2E1"
+        ],
+        "role": "inverse-surface",
+        "name": "Inverse Surface"
+      },
+      {
+        "value": "#919095",
+        "name": "Outline",
+        "role": "outline",
+        "tones": [
+          "#77767B",
+          "#919095"
+        ],
+        "id": "outline"
+      },
+      {
+        "value": "#47464B",
+        "role": "outline-variant",
+        "tones": [
+          "#C8C5CB",
+          "#47464B"
+        ],
+        "id": "outline-variant",
+        "name": "Outline Variant"
+      },
+      {
+        "tones": [
+          "#000000",
+          "#C8C5CA"
+        ],
+        "value": "#C8C5CA",
+        "role": "primary",
+        "foreground": "#303033",
+        "name": "Primary",
+        "id": "primary"
+      },
+      {
+        "foreground": "#828184",
+        "role": "primary-container",
+        "id": "primary-container",
+        "name": "Primary Container",
+        "tones": [
+          "#1B1B1E",
+          "#18181B"
+        ],
+        "value": "#18181B"
+      },
+      {
+        "id": "secondary",
+        "foreground": "#313031",
+        "tones": [
+          "#5F5E5F",
+          "#C9C6C7"
+        ],
+        "role": "secondary",
+        "value": "#C9C6C7",
+        "name": "Secondary"
+      },
+      {
+        "id": "secondary-container",
+        "name": "Secondary Container",
+        "role": "secondary-container",
+        "tones": [
+          "#E5E1E3",
+          "#474648"
+        ],
+        "foreground": "#B7B4B6",
+        "value": "#474648"
+      },
+      {
+        "foreground": "#E5E2E1",
+        "name": "Surface",
+        "tones": [
+          "#FDF8F8",
+          "#141313"
+        ],
+        "role": "surface",
+        "value": "#141313",
+        "id": "surface"
+      },
+      {
+        "value": "#3A3939",
+        "name": "Surface Bright",
+        "tones": [
+          "#FDF8F8",
+          "#3A3939"
+        ],
+        "role": "surface-bright",
+        "id": "surface-bright"
+      },
+      {
+        "tones": [
+          "#F1EDED",
+          "#201F20"
+        ],
+        "role": "surface-container",
+        "id": "surface-container",
+        "name": "Surface Container",
+        "value": "#201F20"
+      },
+      {
+        "value": "#2B2A2A",
+        "name": "Surface Container High",
+        "id": "surface-container-high",
+        "role": "surface-container-high",
+        "tones": [
+          "#EBE7E7",
+          "#2B2A2A"
+        ]
+      },
+      {
+        "tones": [
+          "#E5E2E1",
+          "#353435"
+        ],
+        "role": "surface-container-highest",
+        "value": "#353435",
+        "id": "surface-container-highest",
+        "name": "Surface Container Highest"
+      },
+      {
+        "value": "#1C1B1C",
+        "id": "surface-container-low",
+        "tones": [
+          "#F7F3F2",
+          "#1C1B1C"
+        ],
+        "name": "Surface Container Low",
+        "role": "surface-container-low"
+      },
+      {
+        "id": "surface-container-lowest",
+        "role": "surface-container-lowest",
+        "value": "#0E0E0E",
+        "tones": [
+          "#FFFFFF",
+          "#0E0E0E"
+        ],
+        "name": "Surface Container Lowest"
+      },
+      {
+        "tones": [
+          "#DDD9D9",
+          "#141313"
+        ],
+        "name": "Surface Dim",
+        "id": "surface-dim",
+        "role": "surface-dim",
+        "value": "#141313"
+      },
+      {
+        "value": "#47464B",
+        "foreground": "#C8C5CB",
+        "id": "surface-variant",
+        "name": "Surface Variant",
+        "tones": [
+          "#E4E1E7",
+          "#47464B"
+        ],
+        "role": "surface-variant"
+      },
+      {
+        "role": "tertiary",
+        "value": "#CBC6BD",
+        "id": "tertiary",
+        "tones": [
+          "#000000",
+          "#CBC6BD"
+        ],
+        "name": "Tertiary",
+        "foreground": "#33302A"
+      },
+      {
+        "role": "tertiary-container",
+        "tones": [
+          "#1D1B16",
+          "#1A1813"
+        ],
+        "foreground": "#85817A",
+        "name": "Tertiary Container",
+        "value": "#1A1813",
+        "id": "tertiary-container"
+      }
+    ],
+    "surface": {
+      "dark": {
+        "foreground": "#E5E2E1",
+        "onSurface": "#C8C5CB",
+        "outline": "#47464B",
+        "background": "#141313",
+        "surface": "#201F20"
+      },
+      "light": {
+        "outline": "#C8C5CB",
+        "onSurface": "#47464B",
+        "foreground": "#1C1B1C",
+        "background": "#FDF8F8",
+        "surface": "#F1EDED"
+      }
+    },
+    "radius": [
+      {
+        "id": "DEFAULT",
+        "value": "6px",
+        "name": "DEFAULT"
+      },
+      {
+        "value": "9999px",
+        "name": "full",
+        "id": "full"
+      },
+      {
+        "id": "lg",
+        "value": "12px",
+        "name": "lg"
+      },
+      {
+        "value": "8px",
+        "id": "md",
+        "name": "md"
+      },
+      {
+        "name": "sm",
+        "id": "sm",
+        "value": "4px"
+      },
+      {
+        "value": "16px",
+        "id": "xl",
+        "name": "xl"
+      }
+    ],
+    "spacing": [
+      {
+        "value": "24px",
+        "name": "gutter-lg",
+        "id": "gutter-lg"
+      },
+      {
+        "value": "16px",
+        "name": "gutter-md",
+        "id": "gutter-md"
+      },
+      {
+        "value": "8px",
+        "id": "gutter-sm",
+        "name": "gutter-sm"
+      },
+      {
+        "name": "gutter-xl",
+        "value": "32px",
+        "id": "gutter-xl"
+      },
+      {
+        "value": "4px",
+        "name": "gutter-xs",
+        "id": "gutter-xs"
+      },
+      {
+        "name": "page-margin",
+        "value": "24px",
+        "id": "page-margin"
+      },
+      {
+        "name": "section",
+        "value": "40px",
+        "id": "section"
+      }
+    ]
+  },
+  "designMd": "---\nname: \"Hailstorm Monochrome\"\ndescription: \"A studio-grade, monochromatic light design system for precision mechanical keyboard configuration.\"\n---\n\n## Overview\n\nHailstorm Monochrome embodies quiet hardware precision—stripped of visual noise so the physical white 65% mechanical keyboard remains the unmistakable centerpiece. Inspired by Swiss industrial design and laboratory instruments, the interface pairs crisp alabaster and pure white surfaces with deep charcoal ink, hairline structural dividers, and tabular monospace readouts. Designed for mechanical keyboard enthusiasts and daily power users who want immediate clarity over keymaps, Fn layers, and per-key lighting without gamer-style visual clutter.\n\n## Colors\n\nThe palette is strictly monochromatic, built on cool neutral grays and pure ink-black primaries. Surface elevation is achieved through subtle tonal steps between pure white (`#FFFFFF`) and studio alabaster (`#FDF8F8` / `#F7F3F2`), allowing the white keyboard hardware to sit naturally on the stage.\n\n- **Primary:** Deep ink (`#000000` in light mode) reserved for active mode switches, selected keys, and primary save actions.\n- **Surface Hierarchy:** Pure white (`#FFFFFF`) for the hardware stage and elevated control cards; warm-cool alabaster (`#FDF8F8` / `#F1EDED`) for the workspace canvas and recessed inspector wells.\n- **Outline & Hairlines:** Subtle neutral borders (`#C8C5CB` / `#77767B`) define keycap boundaries, layer matrices, and control groups without heavy drop shadows.\n\n```yaml\ncolors:\n  light:\n    primary: \"#000000\"\n    on-primary: \"#FFFFFF\"\n    primary-container: \"#1B1B1E\"\n    on-primary-container: \"#858387\"\n    secondary: \"#5F5E5F\"\n    on-secondary: \"#FFFFFF\"\n    secondary-container: \"#E5E1E3\"\n    on-secondary-container: \"#656465\"\n    tertiary: \"#000000\"\n    on-tertiary: \"#FFFFFF\"\n    tertiary-container: \"#1D1B16\"\n    on-tertiary-container: \"#88837C\"\n    error: \"#BA1A1A\"\n    on-error: \"#FFFFFF\"\n    error-container: \"#FFDAD6\"\n    on-error-container: \"#93000A\"\n    background: \"#FDF8F8\"\n    on-background: \"#1C1B1C\"\n    surface: \"#FDF8F8\"\n    surface-dim: \"#DDD9D9\"\n    surface-bright: \"#FDF8F8\"\n    surface-container-lowest: \"#FFFFFF\"\n    surface-container-low: \"#F7F3F2\"\n    surface-container: \"#F1EDED\"\n    surface-container-high: \"#EBE7E7\"\n    surface-container-highest: \"#E5E2E1\"\n    on-surface: \"#1C1B1C\"\n    surface-variant: \"#E4E1E7\"\n    on-surface-variant: \"#47464B\"\n    outline: \"#77767B\"\n    outline-variant: \"#C8C5CB\"\n    inverse-surface: \"#313030\"\n    inverse-on-surface: \"#F4F0EF\"\n    inverse-primary: \"#C8C5CA\"\n  dark:\n    primary: \"#C8C5CA\"\n    on-primary: \"#303033\"\n    primary-container: \"#18181B\"\n    on-primary-container: \"#828184\"\n    secondary: \"#C9C6C7\"\n    on-secondary: \"#313031\"\n    secondary-container: \"#474648\"\n    on-secondary-container: \"#B7B4B6\"\n    tertiary: \"#CBC6BD\"\n    on-tertiary: \"#33302A\"\n    tertiary-container: \"#1A1813\"\n    on-tertiary-container: \"#85817A\"\n    error: \"#FFB4AB\"\n    on-error: \"#690005\"\n    error-container: \"#93000A\"\n    on-error-container: \"#FFDAD6\"\n    background: \"#141313\"\n    on-background: \"#E5E2E1\"\n    surface: \"#141313\"\n    surface-dim: \"#141313\"\n    surface-bright: \"#3A3939\"\n    surface-container-lowest: \"#0E0E0E\"\n    surface-container-low: \"#1C1B1C\"\n    surface-container: \"#201F20\"\n    surface-container-high: \"#2B2A2A\"\n    surface-container-highest: \"#353435\"\n    on-surface: \"#E5E2E1\"\n    surface-variant: \"#47464B\"\n    on-surface-variant: \"#C8C5CB\"\n    outline: \"#919095\"\n    outline-variant: \"#47464B\"\n    inverse-surface: \"#E5E2E1\"\n    inverse-on-surface: \"#313030\"\n    inverse-primary: \"#5F5E61\"\n```\n\n## Typography\n\nA three-role technical type system: **Afacad Flux** for clean geometric headings, **Instrument Sans** for crisp UI labels and inspector controls, and **Source Code Pro** for keycodes, Fn layer bindings, hex/luminance values, and firmware telemetry.\n\n```yaml\ntypography:\n  display-lg:\n    fontFamily: \"Afacad Flux\"\n    fontSize: 36px\n    fontWeight: 600\n    lineHeight: 44px\n    letterSpacing: -0.5px\n  display-lg-mobile:\n    fontFamily: \"Afacad Flux\"\n    fontSize: 28px\n    fontWeight: 600\n    lineHeight: 34px\n    letterSpacing: -0.25px\n  headline-lg:\n    fontFamily: \"Afacad Flux\"\n    fontSize: 24px\n    fontWeight: 600\n    lineHeight: 30px\n    letterSpacing: -0.25px\n  headline-md:\n    fontFamily: \"Afacad Flux\"\n    fontSize: 18px\n    fontWeight: 600\n    lineHeight: 24px\n    letterSpacing: -0.1px\n  title-md:\n    fontFamily: \"Instrument Sans\"\n    fontSize: 15px\n    fontWeight: 600\n    lineHeight: 20px\n    letterSpacing: 0px\n  body-md:\n    fontFamily: \"Instrument Sans\"\n    fontSize: 13px\n    fontWeight: 400\n    lineHeight: 20px\n    letterSpacing: 0px\n  label-lg:\n    fontFamily: \"Instrument Sans\"\n    fontSize: 13px\n    fontWeight: 500\n    lineHeight: 18px\n    letterSpacing: 0.1px\n  label-sm:\n    fontFamily: \"Instrument Sans\"\n    fontSize: 12px\n    fontWeight: 600\n    lineHeight: 16px\n    letterSpacing: 0.4px\n  mono-md:\n    fontFamily: \"Source Code Pro\"\n    fontSize: 12px\n    fontWeight: 500\n    lineHeight: 16px\n    letterSpacing: 0px\n  mono-sm:\n    fontFamily: \"Source Code Pro\"\n    fontSize: 12px\n    fontWeight: 500\n    lineHeight: 14px\n    letterSpacing: 0.2px\n```\n\n## Layout & Spacing\n\nDesktop-first studio workspace built on a 12-column fluid grid inside a 1280px–1440px viewport. The top bar anchors hardware connection status and primary actions; the upper-left/center stage showcases the Husky Hailstorm keyboard at generous scale with interactive key selection overlays; and a dedicated right-hand inspector rail (360px) houses Fn layer mapping and per-key lighting controls. A strict 4px/8px spacing rhythm keeps controls dense enough for power-user utility while preserving breathing room around the hardware.\n\n```yaml\nspacing:\n  gutter-xs: 4px\n  gutter-sm: 8px\n  gutter-md: 16px\n  gutter-lg: 24px\n  gutter-xl: 32px\n  section: 40px\n  page-margin: 24px\n```\n\n## Elevation & Depth\n\nElevation relies on **Tonal Layering and Crisp Hairlines** rather than drop shadows. The main workspace canvas sits on `surface` (`#FDF8F8`), while the keyboard stage and inspector panel rise to `surface-container-lowest` (`#FFFFFF`) bounded by `1px` `outline-variant` (`#C8C5CB`) borders. Interactive keycaps and active segmented controls use solid `primary` (`#000000`) fills with `on-primary` (`#FFFFFF`) text to create unmistakable focal contrast without color noise.\n\n## Shapes\n\nControlled, architectural geometry matching the chamfered aluminum/polycarbonate housing of the Husky Hailstorm keyboard. Outer panels use `md` (`8px`) corners, buttons and inputs use `DEFAULT` (`6px`), and keycap/badge chips use `sm` (`4px`).\n\n```yaml\nrounded:\n  sm: 4px\n  DEFAULT: 6px\n  md: 8px\n  lg: 12px\n  xl: 16px\n  full: 9999px\n```\n\n## Motion & Micro-interaction\n\nMotion is tactile and instantaneous, echoing the actuation of a linear mechanical switch. Keycap selection, layer switching, and slider feedback respond within `100ms` with no overshoot or bounce.\n\n```yaml\nmotion:\n  state-change:\n    duration: 100ms\n    delay: 0ms\n    timingFunction: ease-out\n  surface-enter:\n    duration: 180ms\n    delay: 0ms\n    timingFunction: cubic-bezier(0.2, 0, 0, 1)\n  surface-exit:\n    duration: 120ms\n    delay: 0ms\n    timingFunction: cubic-bezier(0.3, 0, 1, 1)\n```\n\n## Voice & Content Strategy\n\n- **Tone of voice:** Precise, laconic, hardware-authentic. Avoid marketing fluff (\"Elevate your typing\").\n- **Capitalisation:** Sentence case for section titles and actions; uppercase monospace or `label-sm` for keycodes (`ESC`, `FN + A`, `PLAY/PAUSE`).\n- **Button and action labels:** Clear verb-noun labels (`Apply to Keyboard`, `Reset Layer`, `Sync Firmware`).\n- **Numbers & units:** Always use tabular monospace for polling rate (`1000 Hz`), brightness (`75%`), speed (`40 ms`), and key coordinates (`R2 · C04`).\n\n## Components\n\nComponent implementations live as individual HTML sticker sheet files in\n`components/`. Each file contains the canonical, styled HTML components with\n`<!-- COMPONENT: name -->` comment markers. Read each file before use.\n\n- **Button** → `@components/button.html` — `button-primary`, `button-icon`, `button-with-icon`\n- **Card** → `@components/card.html` — `card-elevated`, `card-action`, `card-interactive`, `card-interactive-2`\n- **Slider** → `@components/slider.html` — `slider-continuous`, `slider-discrete`, `slider-range`\n- **Tabs** → `@components/tabs.html` — `tabs-horizontal`, `tabs-with-icon`\n- **Toggle** → `@components/toggle.html` — `toggle-standard`, `toggle-label`, `toggle-description`\n",
+  "isGeneratingComponents": false,
+  "identity": {
+    "statement": "A studio-grade, monochromatic light design system for precision mechanical keyboard configuration.",
+    "voice": "- **Tone of voice:** Precise, laconic, hardware-authentic. Avoid marketing fluff (\"Elevate your typing\").\n- **Capitalisation:** Sentence case for section titles and actions; uppercase monospace or `label-sm` for keycodes (`ESC`, `FN + A`, `PLAY/PAUSE`).\n- **Button and action labels:** Clear verb-noun labels (`Apply to Keyboard`, `Reset Layer`, `Sync Firmware`).\n- **Numbers & units:** Always use tabular monospace for polling rate (`1000 Hz`), brightness (`75%`), speed (`40 ms`), and key coordinates (`R2 · C04`).",
+    "description": "Hailstorm Monochrome embodies quiet hardware precision—stripped of visual noise so the physical white 65% mechanical keyboard remains the unmistakable centerpiece. Inspired by Swiss industrial design and laboratory instruments, the interface pairs crisp alabaster and pure white surfaces with deep charcoal ink, hairline structural dividers, and tabular monospace readouts. Designed for mechanical keyboard enthusiasts and daily power users who want immediate clarity over keymaps, Fn layers, and per-key lighting without gamer-style visual clutter.",
+    "name": "Hailstorm Monochrome"
+  },
+  "source": "harness"
+}

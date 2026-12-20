@@ -1,0 +1,61 @@
+<!-- Component: Slider (Components) -->
+
+<!-- Variant: Continuous -->
+<div class="flex flex-wrap items-center gap-gutter-md">
+      <!-- COMPONENT: slider-continuous -->
+      <label data-component-id="slider-continuous" data-component-type="slider" data-component-variant="continuous" class="flex flex-col gap-gutter-sm w-full max-w-sm">
+        <div class="flex items-center justify-between">
+          <span class="font-body text-label-lg text-light-on-surface" data-design-text-token="label-lg">Brightness</span>
+          <span class="font-mono text-mono-md text-light-on-surface-variant tabular-nums" data-design-text-token="mono-md">80%</span>
+        </div>
+        <div class="flex items-center gap-gutter-sm">
+          <span class="font-mono text-mono-sm text-light-on-surface-variant tabular-nums" data-design-text-token="mono-sm">0</span>
+          <input type="range" min="0" max="100" value="80" step="1" class="w-full accent-light-primary bg-light-surface-container-high h-1.5 rounded-full cursor-pointer">
+          <span class="font-mono text-mono-sm text-light-on-surface-variant tabular-nums" data-design-text-token="mono-sm">100</span>
+        </div>
+      </label>
+    </div>
+
+<!-- Variant: Discrete -->
+<div class="flex flex-wrap items-center gap-gutter-md">
+      <!-- COMPONENT: slider-discrete -->
+      <label data-component-id="slider-discrete" data-component-type="slider" data-component-variant="discrete" class="flex flex-col gap-gutter-sm w-full max-w-sm">
+        <div class="flex items-center justify-between">
+          <span class="font-body text-label-lg text-light-on-surface" data-design-text-token="label-lg">Effect Speed</span>
+          <span class="font-mono text-mono-md text-light-on-surface-variant tabular-nums" data-design-text-token="mono-md">Level 3</span>
+        </div>
+        <input type="range" min="1" max="5" value="3" step="1" list="slider-discrete-1-ticks" class="w-full accent-light-primary bg-light-surface-container-high h-1.5 rounded-full cursor-pointer">
+        <datalist id="slider-discrete-1-ticks">
+          <option value="1" label="1"></option>
+          <option value="2" label="2"></option>
+          <option value="3" label="3"></option>
+          <option value="4" label="4"></option>
+          <option value="5" label="5"></option>
+        </datalist>
+      </label>
+    </div>
+
+<!-- Variant: Range -->
+<div class="flex flex-wrap items-center gap-gutter-md">
+      <!-- COMPONENT: slider-range -->
+      <fieldset data-component-id="slider-range" data-component-type="slider" data-component-variant="range" class="flex flex-col gap-gutter-sm w-full max-w-sm">
+        <div class="flex items-center justify-between">
+          <legend class="font-body text-label-lg text-light-on-surface" data-design-text-token="label-lg">Decay Window</legend>
+          <span class="font-mono text-mono-md text-light-on-surface-variant tabular-nums" data-design-text-token="mono-md">200–800 ms</span>
+        </div>
+        <div class="flex items-center gap-gutter-sm">
+          <input type="range" min="0" max="1000" value="200" step="10"
+                 aria-label="Minimum decay"
+                 aria-valuemin="0"
+                 aria-valuemax="1000"
+                 aria-valuenow="200"
+                 class="w-full accent-light-primary bg-light-surface-container-high h-1.5 rounded-full cursor-pointer">
+          <input type="range" min="0" max="1000" value="800" step="10"
+                 aria-label="Maximum decay"
+                 aria-valuemin="0"
+                 aria-valuemax="1000"
+                 aria-valuenow="800"
+                 class="w-full accent-light-primary bg-light-surface-container-high h-1.5 rounded-full cursor-pointer">
+        </div>
+      </fieldset>
+    </div>

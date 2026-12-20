@@ -1,0 +1,62 @@
+<!-- Component: Toggle (Forms) -->
+
+<!-- Variant: Standard -->
+<div class="flex flex-wrap items-center gap-gutter-lg">
+      <div class="flex flex-col items-center gap-gutter-xs">
+        <span class="text-label-sm text-light-on-surface-variant">Off</span>
+        <!-- COMPONENT: toggle-standard -->
+        <button data-component-id="toggle-standard" data-component-type="toggle" data-component-variant="standard"
+                type="button"
+                role="switch"
+                aria-checked="false"
+                aria-label="Enable backlight"
+                class="relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border border-light-outline bg-light-surface-container-high p-0.5 transition-colors duration-state-change ease-state-change cursor-pointer">
+          <span class="inline-block h-4 w-4 rounded-full bg-light-on-surface-variant transition-transform duration-state-change ease-state-change translate-x-0"></span>
+        </button>
+      </div>
+
+      <div class="flex flex-col items-center gap-gutter-xs">
+        <span class="text-label-sm text-light-on-surface-variant">On</span>
+        <!-- COMPONENT: toggle-standard-on -->
+        <button data-component-id="toggle-standard-on" data-component-type="toggle" data-component-variant="standard"
+                type="button"
+                role="switch"
+                aria-checked="true"
+                aria-label="Enable backlight"
+                class="relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border border-light-primary bg-light-primary p-0.5 transition-colors duration-state-change ease-state-change cursor-pointer">
+          <span class="inline-block h-4 w-4 rounded-full bg-light-on-primary transition-transform duration-state-change ease-state-change translate-x-5"></span>
+        </button>
+      </div>
+    </div>
+
+<!-- Variant: With Label -->
+<div class="flex flex-wrap items-center gap-gutter-md">
+      <!-- COMPONENT: toggle-label -->
+      <label data-component-id="toggle-label" data-component-type="toggle" data-component-variant="with-label" class="flex items-center justify-between gap-gutter-lg w-full max-w-sm py-gutter-xs cursor-pointer">
+        <span class="font-body text-body-md text-light-on-surface" data-design-text-token="body-md">Per-Key Illumination</span>
+        <button type="button"
+                role="switch"
+                aria-checked="true"
+                class="relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border border-light-primary bg-light-primary p-0.5 transition-colors duration-state-change ease-state-change cursor-pointer">
+          <span class="inline-block h-4 w-4 rounded-full bg-light-on-primary transition-transform duration-state-change ease-state-change translate-x-5"></span>
+        </button>
+      </label>
+    </div>
+
+<!-- Variant: With Description -->
+<div class="flex flex-wrap items-center gap-gutter-md">
+      <!-- COMPONENT: toggle-description -->
+      <label data-component-id="toggle-description" data-component-type="toggle" data-component-variant="with-description" class="flex items-start justify-between gap-gutter-md w-full max-w-sm p-gutter-md rounded-md bg-light-surface-container-lowest border border-light-outline-variant cursor-pointer">
+        <div class="flex flex-col gap-gutter-xs">
+          <span class="font-body text-label-lg text-light-on-surface" data-design-text-token="label-lg">Magic Fn on CapsLk</span>
+          <span class="font-body text-body-md text-light-on-surface-variant" data-design-text-token="body-md" id="toggle-desc-1">Hold CapsLk to trigger Fn layer shortcuts.</span>
+        </div>
+        <button type="button"
+                role="switch"
+                aria-checked="true"
+                aria-describedby="toggle-desc-1"
+                class="relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border border-light-primary bg-light-primary p-0.5 transition-colors duration-state-change ease-state-change cursor-pointer">
+          <span class="inline-block h-4 w-4 rounded-full bg-light-on-primary transition-transform duration-state-change ease-state-change translate-x-5"></span>
+        </button>
+      </label>
+    </div>

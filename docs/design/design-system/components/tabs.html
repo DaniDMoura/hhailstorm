@@ -1,0 +1,91 @@
+<!-- Component: Tabs (Navigation) -->
+
+<!-- Variant: Horizontal -->
+<div class="flex flex-wrap items-center gap-gutter-md">
+      <!-- COMPONENT: tabs-horizontal -->
+      <div
+        data-component-id="tabs-horizontal"
+        data-component-type="tabs"
+        data-component-variant="horizontal"
+        class="w-full max-w-md"
+      >
+        <div role="tablist" aria-label="Configurator modes" class="grid grid-cols-2 p-gutter-xs rounded-md bg-light-surface-container border border-light-outline-variant gap-gutter-xs">
+          <button
+            role="tab"
+            id="tab-overview"
+            aria-selected="true"
+            aria-controls="panel-overview"
+            tabindex="0"
+            class="px-gutter-md py-gutter-sm rounded bg-light-primary text-light-on-primary transition-colors duration-state-change ease-state-change cursor-pointer"
+          >
+            <span class="font-body text-label-lg" data-design-text-token="label-lg">Fn Layer</span>
+          </button>
+          <button
+            role="tab"
+            id="tab-activity"
+            aria-selected="false"
+            aria-controls="panel-activity"
+            tabindex="-1"
+            class="px-gutter-md py-gutter-sm rounded text-light-on-surface-variant hover:text-light-on-surface hover:bg-light-surface-container-low transition-colors duration-state-change ease-state-change cursor-pointer"
+          >
+            <span class="font-body text-label-lg" data-design-text-token="label-lg">Lighting</span>
+          </button>
+        </div>
+
+        <div
+          role="tabpanel"
+          id="panel-overview"
+          aria-labelledby="tab-overview"
+          tabindex="0"
+          class="mt-gutter-md p-gutter-md rounded-md bg-light-surface-container-lowest border border-light-outline-variant"
+        >
+          <p class="font-body text-body-md text-light-on-surface-variant" data-design-text-token="body-md">Active layer bindings and Magic Fn overrides.</p>
+        </div>
+      </div>
+    </div>
+
+<!-- Variant: With Icon -->
+<div class="flex flex-wrap items-center gap-gutter-md">
+      <!-- COMPONENT: tabs-with-icon -->
+      <div
+        data-component-id="tabs-with-icon"
+        data-component-type="tabs"
+        data-component-variant="with-icon"
+        class="w-full max-w-md"
+      >
+        <div role="tablist" aria-label="Workspace panels" class="grid grid-cols-2 p-gutter-xs rounded-md bg-light-surface-container border border-light-outline-variant gap-gutter-xs">
+          <button
+            role="tab"
+            id="tab-charts"
+            aria-selected="true"
+            aria-controls="panel-charts"
+            tabindex="0"
+            class="inline-flex items-center justify-center gap-gutter-sm px-gutter-md py-gutter-sm rounded bg-light-primary text-light-on-primary transition-colors duration-state-change ease-state-change cursor-pointer"
+          >
+            <span class="material-symbols-outlined text-[16px]" aria-hidden="true">keyboard</span>
+            <span class="font-body text-label-lg" data-design-text-token="label-lg">Keymap &amp; Fn</span>
+          </button>
+          <button
+            role="tab"
+            id="tab-table"
+            aria-selected="false"
+            aria-controls="panel-table"
+            tabindex="-1"
+            class="inline-flex items-center justify-center gap-gutter-sm px-gutter-md py-gutter-sm rounded text-light-on-surface-variant hover:text-light-on-surface hover:bg-light-surface-container-low transition-colors duration-state-change ease-state-change cursor-pointer"
+          >
+            <span class="material-symbols-outlined text-[16px]" aria-hidden="true">light_mode</span>
+            <span class="font-body text-label-lg" data-design-text-token="label-lg">Per-Key Light</span>
+          </button>
+        </div>
+
+        <div
+          role="tabpanel"
+          id="panel-charts"
+          aria-labelledby="tab-charts"
+          tabindex="0"
+          class="mt-gutter-md p-gutter-md rounded-md bg-light-surface-container-lowest border border-light-outline-variant"
+        >
+          <p class="font-body text-body-md text-light-on-surface-variant" data-design-text-token="body-md">Select any key on the Hailstorm 65% layout to assign a Fn action.</p>
+        </div>
+      </div>
+    </div>

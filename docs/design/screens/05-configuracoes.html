@@ -1,0 +1,270 @@
+<!DOCTYPE html><html lang="pt-BR" class="dark"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Husky Hailstorm — Configurações</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" data-stitch-original-src="5ecda226a6eff838===../../design-systems/hailstorm-antigravity/tailwind.config.js">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'ag-shell': '#131315',
+        'ag-panel': '#08080A',
+        'ag-surface': '#141417',
+        'ag-surface-elevated': '#1B1C21',
+        'ag-surface-hover': '#222329',
+        'ag-border': '#26272D',
+        'ag-border-strong': '#35363F',
+        'ag-text': '#F2F2F4',
+        'ag-text-muted': '#8A8C94',
+        'ag-primary': '#FFFFFF',
+        'ag-on-primary': '#08080A',
+      },
+      borderRadius: {
+        'sm': '4px',
+        'DEFAULT': '6px',
+        'md': '8px',
+        'lg': '12px',
+        'xl': '16px',
+        'full': '9999px',
+      },
+      fontFamily: {
+        'display': ['"Inter"', 'sans-serif'],
+        'headline': ['"Inter"', 'sans-serif'],
+        'title': ['"Inter"', 'sans-serif'],
+        'body': ['"Inter"', 'sans-serif'],
+        'label': ['"Inter"', 'sans-serif'],
+        'mono': ['"Spline Sans Mono"', 'monospace'],
+      },
+      fontSize: {
+        'headline-md': ['16px', { lineHeight: '22px', letterSpacing: '-0.2px', fontWeight: '600' }],
+        'title-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '500' }],
+        'body-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+        'mono-md': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '400' }],
+        'mono-sm': ['12px', { lineHeight: '14px', letterSpacing: '0px', fontWeight: '400' }],
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;family=Spline+Sans+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+  <style>
+    input[type="range"].ag-slider {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 100%;
+      height: 3px;
+      border-radius: 9999px;
+      background: #26272D;
+      outline: none;
+      cursor: pointer;
+    }
+    input[type="range"].ag-slider::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 12px;
+      height: 12px;
+      border-radius: 9999px;
+      background: #F2F2F4;
+      border: 2px solid #08080A;
+      cursor: pointer;
+    }
+    input[type="range"].ag-slider::-moz-range-thumb {
+      width: 12px;
+      height: 12px;
+      border-radius: 9999px;
+      background: #F2F2F4;
+      border: 2px solid #08080A;
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body class="bg-ag-shell text-ag-text font-body antialiased selection:bg-ag-primary selection:text-ag-on-primary">
+  <div class="min-h-screen w-full max-w-[1920px] mx-auto p-4 flex gap-4">
+
+    <!-- Left Sidebar -->
+    <aside aria-label="Navegação lateral" class="w-[260px] shrink-0 flex flex-col py-3 px-2">
+      <div class="flex flex-col gap-7">
+        <div class="px-3.5 flex flex-col gap-1">
+          <span data-design-text-token="headline-md" class="font-headline text-headline-md text-ag-text">Husky Hailstorm</span>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-ag-text-muted">v--.--.--</span>
+        </div>
+
+        <nav class="flex flex-col gap-1.5" aria-label="Seções">
+          <a href="HailstormAntigravity.html" class="w-full px-3.5 py-2.5 rounded-md text-ag-text-muted hover:text-ag-text hover:bg-ag-surface font-label text-label-lg text-left transition-colors block">
+            <span data-design-text-token="label-lg">Iluminação</span>
+          </a>
+          <a href="HailstormAntigravityPerKey.html" class="w-full px-3.5 py-2.5 rounded-md text-ag-text-muted hover:text-ag-text hover:bg-ag-surface font-label text-label-lg text-left transition-colors block">
+            <span data-design-text-token="label-lg">RGB per-key</span>
+          </a>
+          <a href="HailstormAntigravityRemap.html" class="w-full px-3.5 py-2.5 rounded-md text-ag-text-muted hover:text-ag-text hover:bg-ag-surface font-label text-label-lg text-left transition-colors block">
+            <span data-design-text-token="label-lg">Remapeamento</span>
+          </a>
+          <a href="HailstormAntigravityMacros.html" class="w-full px-3.5 py-2.5 rounded-md text-ag-text-muted hover:text-ag-text hover:bg-ag-surface font-label text-label-lg text-left transition-colors block">
+            <span data-design-text-token="label-lg">Macros</span>
+          </a>
+          <a href="HailstormAntigravitySettings.html" aria-current="page" class="w-full px-3.5 py-2.5 rounded-md bg-ag-surface-elevated text-ag-text font-label text-label-lg text-left transition-colors block">
+            <span data-design-text-token="label-lg">Configurações</span>
+          </a>
+        </nav>
+
+        <div class="mx-3.5 h-px bg-ag-surface-hover"></div>
+
+        <div class="px-3.5 flex flex-col gap-2">
+          <span data-design-text-token="body-sm" class="font-body text-body-sm text-ag-text-muted">Memória Interna</span>
+          <button type="button" class="text-left py-1.5 font-body text-body-sm text-ag-text truncate">Slot 01 · Uso Diário</button>
+          <button type="button" class="text-left py-1.5 font-body text-body-sm text-ag-text-muted hover:text-ag-text truncate">Slot 02 · Placeholder</button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Obsidian Panel -->
+    <main class="flex-1 bg-ag-panel rounded-xl p-8 flex gap-8 min-w-0">
+
+      <!-- Left/Center Keyboard Stage -->
+      <div class="flex-1 flex flex-col justify-between min-w-0">
+        <header class="flex items-center justify-between gap-4">
+          <button id="ag-conn-toggle" type="button" class="flex items-center gap-2.5 px-3 py-1.5 rounded-md bg-ag-surface hover:bg-ag-surface-elevated transition-colors" title="Alternar status do teclado">
+            <span id="ag-conn-dot" class="w-2 h-2 rounded-full bg-emerald-400 shrink-0"></span>
+            <span id="ag-conn-text" data-design-text-token="mono-sm" class="font-mono text-mono-sm text-emerald-400">Conectado</span>
+          </button>
+
+          <div class="flex items-center gap-3 px-3.5 py-1.5 rounded-md bg-ag-surface">
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-ag-text-muted">65% ABNT2</span>
+            <span class="w-1 h-1 rounded-full bg-ag-surface-hover"></span>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-ag-text-muted">FW --.--.--</span>
+            <span class="w-1 h-1 rounded-full bg-ag-surface-hover"></span>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-ag-text">Slot 01</span>
+          </div>
+        </header>
+
+        <section aria-label="Visualização do teclado" class="flex-1 flex flex-col items-center justify-center relative py-6">
+          <div class="absolute inset-0 pointer-events-none" style="background: radial-gradient(ellipse 64% 58% at 50% 50%, rgba(242, 242, 244, 0.08) 0%, rgba(8, 8, 10, 0) 72%);"></div>
+          <div class="relative z-10 w-full max-w-[1040px] flex items-center justify-center">
+            <img src="https://lh3.googleusercontent.com/aida/ALJJyrCaIxuoWe-fREC4afj6zLrVHnjegMXj41IRQ4UbEU-cccbCWFchbRJFWf8h5Ny2z36sULSppW43zULjGqNzXGRAk3PdZnPehpfWS8YxVHUP-fcwOqltOw8nbasNoC84GL0m9tY8pttz3dID1d4FxKmo3LsViVse-tAPWvXXr70YRJE9c_8aqp61PYXo9YDpAc68mqmqpMvHUk5u7em6Q3s1gTZRv1K7T2CdTu-hfeFU-w7rXTunG-Z7u0bKErB5LkuJXBXa" alt="Teclado mecânico Husky Hailstorm 65% ABNT2" class="w-full h-auto object-contain select-none" style="filter: drop-shadow(0 0 18px rgba(242, 242, 244, 0.14)) drop-shadow(0 16px 32px rgba(0, 0, 0, 0.85));" data-stitch-original-src="b821aaac5ba6c5be===../../images/hailstorm_keyboard_cutout.png">
+          </div>
+        </section>
+
+        <footer class="grid grid-cols-4 gap-3 pt-2">
+          <div class="bg-ag-surface rounded-lg px-4 py-3 flex flex-col gap-1">
+            <span data-design-text-token="body-sm" class="font-body text-body-sm text-ag-text-muted">Taxa de Polling</span>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-ag-text">-- Hz</span>
+          </div>
+          <div class="bg-ag-surface rounded-lg px-4 py-3 flex flex-col gap-1">
+            <span data-design-text-token="body-sm" class="font-body text-body-sm text-ag-text-muted">Debounce</span>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-ag-text">-- ms</span>
+          </div>
+          <div class="bg-ag-surface rounded-lg px-4 py-3 flex flex-col gap-1">
+            <span data-design-text-token="body-sm" class="font-body text-body-sm text-ag-text-muted">Anti-Ghosting</span>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-ag-text">NKRO</span>
+          </div>
+          <div class="bg-ag-surface rounded-lg px-4 py-3 flex flex-col gap-1">
+            <span data-design-text-token="body-sm" class="font-body text-body-sm text-ag-text-muted">Firmware</span>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-ag-text">--.--.--</span>
+          </div>
+        </footer>
+      </div>
+
+      <!-- Right Inspector Column -->
+      <aside aria-label="Inspetor de configurações" class="w-[410px] shrink-0 bg-ag-surface rounded-xl p-6 flex flex-col justify-between gap-5">
+        <div class="flex flex-col gap-5">
+          <div class="flex items-center justify-between gap-3">
+            <span data-design-text-token="title-md" class="font-title text-title-md text-ag-text">Configurações</span>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-ag-text-muted">FW --.--.--</span>
+          </div>
+
+          <div class="flex flex-col gap-2.5">
+            <div class="flex items-center justify-between">
+              <span data-design-text-token="body-sm" class="font-body text-body-sm text-ag-text-muted">Taxa de Polling</span>
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-ag-text">-- Hz</span>
+            </div>
+            <div class="grid grid-cols-4 gap-2">
+              <button type="button" class="px-2 py-2 rounded-md bg-ag-panel hover:bg-ag-surface-hover font-mono text-mono-sm text-ag-text-muted hover:text-ag-text">125 Hz</button>
+              <button type="button" class="px-2 py-2 rounded-md bg-ag-panel hover:bg-ag-surface-hover font-mono text-mono-sm text-ag-text-muted hover:text-ag-text">250 Hz</button>
+              <button type="button" class="px-2 py-2 rounded-md bg-ag-panel hover:bg-ag-surface-hover font-mono text-mono-sm text-ag-text-muted hover:text-ag-text">500 Hz</button>
+              <button type="button" class="px-2 py-2 rounded-md bg-ag-surface-elevated font-mono text-mono-sm text-ag-text">1000 Hz</button>
+            </div>
+          </div>
+
+          <div class="flex flex-col gap-2">
+            <div class="flex items-center justify-between">
+              <label for="ag-debounce" data-design-text-token="body-sm" class="font-body text-body-sm text-ag-text-muted">Tempo de Debounce</label>
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-ag-text tabular-nums">-- ms</span>
+            </div>
+            <input id="ag-debounce" type="range" min="1" max="16" value="4" class="ag-slider" style="background: linear-gradient(to right, #F2F2F4 25%, #26272D 25%);">
+          </div>
+
+          <div class="flex flex-col gap-2.5">
+            <span data-design-text-token="body-sm" class="font-body text-body-sm text-ag-text-muted">Proteção &amp; Modo Jogo</span>
+            <div class="bg-ag-panel rounded-md px-4 py-3 flex items-center justify-between">
+              <div class="flex flex-col">
+                <span data-design-text-token="body-sm" class="font-body text-body-sm text-ag-text">Anti-Ghosting (NKRO)</span>
+                <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-ag-text-muted">Placeholder</span>
+              </div>
+              <button type="button" role="switch" aria-checked="true" aria-label="Alternar NKRO" class="w-9 h-5 rounded-full bg-ag-primary relative shrink-0">
+                <span class="block w-3.5 h-3.5 rounded-full bg-ag-on-primary translate-x-[19px]"></span>
+              </button>
+            </div>
+            <div class="bg-ag-panel rounded-md px-4 py-3 flex items-center justify-between">
+              <div class="flex flex-col">
+                <span data-design-text-token="body-sm" class="font-body text-body-sm text-ag-text">Bloquear Tecla Win</span>
+                <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-ag-text-muted">Placeholder</span>
+              </div>
+              <button type="button" role="switch" aria-checked="false" aria-label="Alternar bloqueio Win" class="w-9 h-5 rounded-full bg-ag-surface-elevated relative shrink-0">
+                <span class="block w-3.5 h-3.5 rounded-full bg-ag-text-muted translate-x-[3px]"></span>
+              </button>
+            </div>
+          </div>
+
+          <div class="bg-ag-panel rounded-md px-4 py-3 flex items-center justify-between">
+            <span data-design-text-token="body-sm" class="font-body text-body-sm text-ag-text-muted">Suspensão de LEDs</span>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-ag-text">-- min (Placeholder)</span>
+          </div>
+
+          <div class="grid grid-cols-2 gap-2.5">
+            <button type="button" class="px-4 py-2.5 rounded-md bg-ag-panel hover:bg-ag-surface-hover text-ag-text-muted hover:text-ag-text font-label text-label-sm">Atualizar FW</button>
+            <button type="button" class="px-4 py-2.5 rounded-md bg-ag-panel hover:bg-ag-surface-hover text-ag-text-muted hover:text-ag-text font-label text-label-sm">Reset de Fábrica</button>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-3 pt-1">
+          <button type="button" class="bg-ag-panel px-4 py-2.5 rounded-md text-ag-text-muted hover:text-ag-text hover:bg-ag-surface-hover font-label text-label-sm transition-colors">
+            <span data-design-text-token="label-sm">Descartar</span>
+          </button>
+          <button type="button" class="px-4 py-2.5 rounded-md bg-ag-primary text-ag-on-primary hover:opacity-90 font-label text-label-sm transition-opacity">
+            <span data-design-text-token="label-sm">Salvar no Teclado</span>
+          </button>
+        </div>
+      </aside>
+
+    </main>
+  </div>
+  <script>
+    (function () {
+      const connToggle = document.getElementById('ag-conn-toggle');
+      const connDot = document.getElementById('ag-conn-dot');
+      const connText = document.getElementById('ag-conn-text');
+      let connected = true;
+      if (connToggle) {
+        connToggle.addEventListener('click', () => {
+          connected = !connected;
+          connText.textContent = connected ? 'Conectado' : 'Desconectado';
+          connDot.classList.toggle('bg-emerald-400', connected);
+          connDot.classList.toggle('bg-red-400', !connected);
+          connText.classList.toggle('text-emerald-400', connected);
+          connText.classList.toggle('text-red-400', !connected);
+        });
+      }
+    })();
+  </script>
+
+
+</body></html>

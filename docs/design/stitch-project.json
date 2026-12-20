@@ -1,0 +1,63 @@
+{
+  "projectId": "14223328547499564066",
+  "url": "https://stitch.google.com/projects/14223328547499564066",
+  "title": "Husky Hailstorm Configurator GUI",
+  "projectType": "DESIGN_V2",
+  "updateTime": "2026-12-20T04:21:35.303771Z",
+  "designSystem": {
+    "name": "assets/canvas_node_node_16301037345097641261",
+    "displayName": "Husky Hailstorm — Design System",
+    "note": "Earlier Hailstorm Monochrome light theme; active screens use inline hailstorm-antigravity dark Tailwind tokens.",
+    "designMd": "DESIGN.md",
+    "tokensJson": "design-system/tokens.json",
+    "manifestJson": "design-system/manifest.json",
+    "componentsDir": "design-system/components/"
+  },
+  "screens": [
+    {
+      "order": 1,
+      "nodeId": "node_10603532951454479849",
+      "title": "Husky Hailstorm — Iluminação",
+      "width": 1920,
+      "height": 1080,
+      "html": "screens/01-iluminacao.html",
+      "screenshot": "screenshots/01-iluminacao.png"
+    },
+    {
+      "order": 2,
+      "nodeId": "node_16113121205704839069",
+      "title": "Husky Hailstorm — RGB per-key",
+      "width": 1920,
+      "height": 1080,
+      "html": "screens/02-rgb-per-key.html",
+      "screenshot": "screenshots/02-rgb-per-key.png"
+    },
+    {
+      "order": 3,
+      "nodeId": "node_6458464679840170918",
+      "title": "Husky Hailstorm — Remapeamento",
+      "width": 1920,
+      "height": 1080,
+      "html": "screens/03-remapeamento.html",
+      "screenshot": "screenshots/03-remapeamento.png"
+    },
+    {
+      "order": 4,
+      "nodeId": "node_9312073206380122304",
+      "title": "Husky Hailstorm — Macros",
+      "width": 1920,
+      "height": 1080,
+      "html": "screens/04-macros.html",
+      "screenshot": "screenshots/04-macros.png"
+    },
+    {
+      "order": 5,
+      "nodeId": "node_15912509005040856119",
+      "title": "Husky Hailstorm — Configurações",
+      "width": 1920,
+      "height": 1080,
+      "html": "screens/05-configuracoes.html",
+      "screenshot": "screenshots/05-configuracoes.png"
+    }
+  ]
+}
