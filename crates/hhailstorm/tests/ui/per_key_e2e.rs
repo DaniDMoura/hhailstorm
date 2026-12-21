@@ -3,7 +3,7 @@ use hhailstorm::per_key::{PerKeyTool, QuickZone};
 use hhailstorm::stage::{StageEvent, StageTransform, key_shape, per_key_preview_colors};
 use hhailstorm_core::domain::{LightingEffect, Locale, PRESET_COLORS, RgbColor, SyncState};
 use hhailstorm_core::matrix::{PhysicalKey, UNUSED_SLOTS};
-use hhailstorm_core::protocol::{LAYER_TOTAL_PACKETS, Opcode};
+use hhailstorm_core::protocol::{LAYER_TOTAL_PACKETS, MACRO_TOTAL_PACKETS, Opcode};
 use hhailstorm_core::storage::ProfileStore;
 use hhailstorm_hid::mock::{MockHidTransport, MockHotplug, NoopClock};
 use hhailstorm_hid::transport::HardwareConnection;
@@ -473,9 +473,12 @@ fn end_to_end_per_key_apply_persists_sparse_json_and_custom_discard_reverts_0x09
     pump_until(&mut app, |ev| matches!(ev, HardwareEvent::ApplySucceeded));
     assert_eq!(app.sync_state(), SyncState::Synced);
 
-    // Verify exact 8x 0x09 + 1x 0x07 + 20x 0x18 sequence written on Apply
+    // Verify exact 8x 0x09 + 1x 0x07 + 20x 0x18 + 50x 0x19 sequence written on Apply
     let reports = observer.recorded_reports();
-    assert_eq!(reports.len(), count_before_apply + 9 + LAYER_TOTAL_PACKETS);
+    assert_eq!(
+        reports.len(),
+        count_before_apply + 9 + LAYER_TOTAL_PACKETS + MACRO_TOTAL_PACKETS
+    );
     let seq = &reports[count_before_apply..];
     for (n, pkt) in seq[..8].iter().enumerate() {
         assert_eq!(pkt[0], 0x01);
@@ -496,9 +499,14 @@ fn end_to_end_per_key_apply_persists_sparse_json_and_custom_discard_reverts_0x09
     assert_eq!(p07[16], 0);
     assert_eq!(&p07[62..64], &[0x00, 0x00]);
     assert!(
-        seq[9..]
+        seq[9..9 + LAYER_TOTAL_PACKETS]
             .iter()
             .all(|p| p[1] == Opcode::LayerBindings.wire_byte())
+    );
+    assert!(
+        seq[9 + LAYER_TOTAL_PACKETS..]
+            .iter()
+            .all(|p| p[1] == Opcode::Macro.wire_byte())
     );
 
     // Custom -> Custom discard reverts modified keys back to last-saved Custom map via 0x09 + 0x07

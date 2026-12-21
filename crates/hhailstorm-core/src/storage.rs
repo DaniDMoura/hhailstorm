@@ -5,16 +5,18 @@
 //! - `<root>/macros.json`
 //! - `<root>/profiles/<uuid>.json`
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, de};
 use thiserror::Error;
 use uuid::Uuid;
 
-use crate::domain::{LastApplied, Locale, Macro, MacroLibrary, Profile};
+use crate::domain::{
+    LastApplied, Locale, Macro, MacroError, MacroEvent, MacroLibrary, PlaybackMode, Profile,
+};
 
 pub const SCHEMA_VERSION: u32 = 1;
 pub const DEFAULT_PROFILE_NAME: &str = "Padrão";
@@ -35,6 +37,8 @@ pub enum StorageError {
     },
     #[error("unsupported schema_version {found} in {path} (supported: {SCHEMA_VERSION})")]
     UnsupportedSchemaVersion { path: PathBuf, found: u32 },
+    #[error("invalid Macro: {0}")]
+    InvalidMacro(#[from] MacroError),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -70,9 +74,42 @@ struct ProfileFile {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+struct StoredMacro {
+    name: String,
+    playback_mode: PlaybackMode,
+    events: Vec<MacroEvent>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 struct MacrosFile {
     schema_version: u32,
-    macros: Vec<Macro>,
+    macros: BTreeMap<Uuid, StoredMacro>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawMacrosFile {
+    schema_version: u32,
+    macros: BTreeMap<Uuid, StoredMacro>,
+}
+
+impl<'de> Deserialize<'de> for MacrosFile {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let raw = RawMacrosFile::deserialize(deserializer)?;
+        for (&id, entry) in &raw.macros {
+            let m = Macro {
+                id,
+                name: entry.name.clone(),
+                playback_mode: entry.playback_mode,
+                events: entry.events.clone(),
+            };
+            m.validate().map_err(de::Error::custom)?;
+        }
+        Ok(Self {
+            schema_version: raw.schema_version,
+            macros: raw.macros,
+        })
+    }
 }
 
 /// Concrete host-side configuration store rooted at `$XDG_CONFIG_HOME/hhailstorm/`.
@@ -121,11 +158,20 @@ impl ProfileStore {
 
         let macros = if macros_path.exists() {
             let macros_file: MacrosFile = read_versioned_json(&macros_path)?;
-            MacroLibrary(macros_file.macros)
+            let mut library = MacroLibrary::default();
+            for (id, entry) in macros_file.macros {
+                library.insert(Macro {
+                    id,
+                    name: entry.name,
+                    playback_mode: entry.playback_mode,
+                    events: entry.events,
+                });
+            }
+            library
         } else {
             let empty = MacrosFile {
                 schema_version: SCHEMA_VERSION,
-                macros: Vec::new(),
+                macros: BTreeMap::new(),
             };
             write_json_atomic(&macros_path, &empty)?;
             MacroLibrary::default()
@@ -247,6 +293,56 @@ impl ProfileStore {
         Ok(())
     }
 
+    /// Persists a validated Macro atomically into `macros.json`.
+    pub fn save_macro(&mut self, mut macro_def: Macro) -> Result<(), StorageError> {
+        macro_def.normalize_delays();
+        macro_def.validate()?;
+        let mut next = self.macros.clone();
+        next.insert(macro_def);
+        self.write_macros_library(&next)?;
+        self.macros = next;
+        Ok(())
+    }
+
+    /// Returns all persisted Profiles whose Base Layer or FN Layer references `macro_id`.
+    pub fn profiles_referencing_macro(&self, macro_id: Uuid) -> Vec<&Profile> {
+        self.profiles
+            .iter()
+            .filter(|profile| profile.layers.references_macro(macro_id))
+            .collect()
+    }
+
+    /// Deletes a Macro from `macros.json` and atomically reverts all Key Bindings referencing it
+    /// to `KeyBinding::Default` across every affected Profile file on disk.
+    ///
+    /// Returns the UUIDs of all persisted Profiles whose files were updated.
+    pub fn delete_macro(&mut self, macro_id: Uuid) -> Result<Vec<Uuid>, StorageError> {
+        let mut updated_profiles: Vec<(usize, Profile)> = Vec::new();
+        for (idx, profile) in self.profiles.iter().enumerate() {
+            if profile.layers.references_macro(macro_id) {
+                let mut cleaned = profile.clone();
+                cleaned.layers.remove_macro_references(macro_id);
+                updated_profiles.push((idx, cleaned));
+            }
+        }
+
+        // Write cleaned Profile files first so a partial I/O failure never leaves dangling Macro refs.
+        for (_, cleaned) in &updated_profiles {
+            self.write_profile_file(cleaned)?;
+        }
+
+        let mut next_macros = self.macros.clone();
+        next_macros.remove(macro_id);
+        self.write_macros_library(&next_macros)?;
+
+        let affected_ids: Vec<Uuid> = updated_profiles.iter().map(|(_, p)| p.id).collect();
+        for (idx, cleaned) in updated_profiles {
+            self.profiles[idx] = cleaned;
+        }
+        self.macros = next_macros;
+        Ok(affected_ids)
+    }
+
     pub fn set_locale(&mut self, locale: Option<Locale>) -> Result<(), StorageError> {
         self.state.locale = locale;
         self.save_state()
@@ -287,10 +383,28 @@ impl ProfileStore {
     }
 
     fn write_macros_file(&self) -> Result<(), StorageError> {
+        self.write_macros_library(&self.macros)
+    }
+
+    fn write_macros_library(&self, library: &MacroLibrary) -> Result<(), StorageError> {
         let path = self.root.join("macros.json");
+        let macros = library
+            .0
+            .iter()
+            .map(|(&id, m)| {
+                (
+                    id,
+                    StoredMacro {
+                        name: m.name.clone(),
+                        playback_mode: m.playback_mode,
+                        events: m.events.clone(),
+                    },
+                )
+            })
+            .collect();
         let wrapped = MacrosFile {
             schema_version: SCHEMA_VERSION,
-            macros: self.macros.0.clone(),
+            macros,
         };
         write_json_atomic(&path, &wrapped)
     }

@@ -20,6 +20,17 @@ enum OpenOutcome {
     PermissionDenied(String),
 }
 
+/// Fault-injection schedule for `0x19` Macro ACK replies in tests.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MacroAckBehavior {
+    /// Reply with authentic 64-byte Hailstorm ACK `[0x01, 0x19, 0x00, 0x00, ...]`.
+    Ack,
+    /// Do not reply (simulates 100 ms read timeout).
+    Timeout,
+    /// Reply with a report carrying a non-`0x19` opcode byte (must be discarded).
+    WrongOpcode(u8),
+}
+
 #[derive(Debug)]
 struct MockState {
     open_outcome: OpenOutcome,
@@ -30,6 +41,7 @@ struct MockState {
     total_drained_reports: usize,
     stale_inputs: VecDeque<[u8; REPORT_LEN]>,
     pending_reads: VecDeque<Result<Option<[u8; REPORT_LEN]>, String>>,
+    macro_ack_queue: VecDeque<MacroAckBehavior>,
     recorded_reports: Vec<[u8; REPORT_LEN]>,
     next_write_error: Option<String>,
     fail_write_countdown: Option<(usize, String)>,
@@ -70,6 +82,16 @@ impl MockObserver {
 
     pub fn push_stale_input(&self, report: [u8; REPORT_LEN]) {
         self.state.lock().unwrap().stale_inputs.push_back(report);
+    }
+
+    /// Schedules the reply behavior for the next `0x19` Macro packet write (FIFO).
+    /// When empty, `MockHidTransport` defaults to `MacroAckBehavior::Ack`.
+    pub fn push_macro_ack_behavior(&self, behavior: MacroAckBehavior) {
+        self.state
+            .lock()
+            .unwrap()
+            .macro_ack_queue
+            .push_back(behavior);
     }
 
     pub fn fail_next_write(&self, message: impl Into<String>) {
@@ -119,6 +141,7 @@ impl MockHidTransport {
                 total_drained_reports: 0,
                 stale_inputs: VecDeque::new(),
                 pending_reads: VecDeque::new(),
+                macro_ack_queue: VecDeque::new(),
                 recorded_reports: Vec::new(),
                 next_write_error: None,
                 fail_write_countdown: None,
@@ -220,6 +243,29 @@ impl HidTransport for MockHidTransport {
                     queued[2] = bytes[2];
                     queued[4] = bytes[4];
                     st.stale_inputs.push_back(queued);
+                }
+                Opcode::Macro => {
+                    let behavior = st
+                        .macro_ack_queue
+                        .pop_front()
+                        .unwrap_or(MacroAckBehavior::Ack);
+                    match behavior {
+                        MacroAckBehavior::Ack => {
+                            // Live-verified Hailstorm 0x19 ACK: [0x01, 0x19, 0x00, 0x00, ...]
+                            // (r[2] and r[4] are always 0x00, never echoing slot/N).
+                            let mut ack = [0u8; REPORT_LEN];
+                            ack[0] = 0x01;
+                            ack[1] = 0x19;
+                            st.pending_reads.push_back(Ok(Some(ack)));
+                        }
+                        MacroAckBehavior::Timeout => {}
+                        MacroAckBehavior::WrongOpcode(op) => {
+                            let mut wrong = [0u8; REPORT_LEN];
+                            wrong[0] = 0x01;
+                            wrong[1] = op;
+                            st.pending_reads.push_back(Ok(Some(wrong)));
+                        }
+                    }
                 }
                 _ => {}
             }

@@ -24,3 +24,4 @@ tokio.workspace = true
 [dev-dependencies]
 hhailstorm-hid = { path = ".", features = ["test-support"] }
 tempfile.workspace = true
+uuid.workspace = true

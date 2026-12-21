@@ -2,7 +2,9 @@
 //!
 //! Matches `docs/design/ui-spec.md` §2 and §5.
 
-use hhailstorm_core::domain::{LightingEffect, Locale, MediaAction, MouseAction};
+use hhailstorm_core::domain::{
+    Layer, LightingEffect, Locale, MacroMouseButton, MediaAction, MouseAction,
+};
 use hhailstorm_core::hid_keys::HidKeyCategory;
 
 use crate::per_key::{PerKeyTool, QuickZone};
@@ -128,6 +130,59 @@ pub struct Strings {
     pub modal_zero_fn_body: &'static str,
     pub modal_zero_fn_confirm: &'static str,
     pub modal_cancel: &'static str,
+    // Screen 4: Macros editor
+    pub mac_title: &'static str,
+    pub mac_new: &'static str,
+    pub mac_record: &'static str,
+    pub mac_stop: &'static str,
+    pub mac_stop_recording: &'static str,
+    pub mac_recording_indicator: &'static str,
+    pub mac_library_label: &'static str,
+    pub mac_library_empty: &'static str,
+    pub mac_rename: &'static str,
+    pub mac_duplicate: &'static str,
+    pub mac_delete: &'static str,
+    pub mac_assigned_label: &'static str,
+    pub mac_assigned_none: &'static str,
+    pub mac_assign_key: &'static str,
+    pub mac_cancel_pick: &'static str,
+    pub mac_slots_full_hint: &'static str,
+    pub mac_delay_real: &'static str,
+    pub mac_delay_fixed: &'static str,
+    pub mac_mouse_capture_hint: &'static str,
+    pub mac_sequence_label: &'static str,
+    pub mac_events_unit: &'static str,
+    pub mac_sequence_empty: &'static str,
+    pub mac_add_event: &'static str,
+    pub mac_add_event_confirm: &'static str,
+    pub mac_clear_events: &'static str,
+    pub mac_input_key: &'static str,
+    pub mac_input_mouse: &'static str,
+    pub mac_event_down: &'static str,
+    pub mac_event_up: &'static str,
+    pub mac_mouse_left: &'static str,
+    pub mac_mouse_right: &'static str,
+    pub mac_mouse_middle: &'static str,
+    pub mac_playback_label: &'static str,
+    pub mac_mode_once: &'static str,
+    pub mac_mode_repeat: &'static str,
+    pub mac_mode_hold: &'static str,
+    pub mac_mode_toggle: &'static str,
+    pub mac_repeat_label: &'static str,
+    pub mac_validation_empty_events: &'static str,
+    pub mac_validation_empty_name: &'static str,
+    // Screen 4 telemetry cards
+    pub card_active_macro: &'static str,
+    pub card_triggers: &'static str,
+    pub card_events: &'static str,
+    pub card_profile_slots: &'static str,
+    // Screen 4 confirmation modals
+    pub modal_dirty_macro_title: &'static str,
+    pub modal_dirty_macro_body: &'static str,
+    pub modal_dirty_macro_save: &'static str,
+    pub modal_dirty_macro_discard: &'static str,
+    pub modal_delete_macro_title: &'static str,
+    pub modal_delete_macro_confirm: &'static str,
 }
 
 impl Strings {
@@ -309,6 +364,54 @@ impl Strings {
             Locale::EnUs => format!("Current effect: {effect_name} — painting activates Custom"),
         }
     }
+
+    pub const fn macro_mouse_name(&self, button: MacroMouseButton) -> &'static str {
+        match button {
+            MacroMouseButton::Left => self.mac_mouse_left,
+            MacroMouseButton::Right => self.mac_mouse_right,
+            MacroMouseButton::Middle => self.mac_mouse_middle,
+        }
+    }
+
+    pub fn macro_pick_key_prompt(&self, macro_name: &str, layer: Layer) -> String {
+        let layer_name = match layer {
+            Layer::Base => self.kb_layer_base,
+            Layer::Fn => self.kb_layer_fn,
+        };
+        match self.locale {
+            Locale::PtBr => {
+                format!(
+                    "Clique em uma tecla para atribuir '{macro_name}' ({layer_name}) — Esc para cancelar"
+                )
+            }
+            Locale::EnUs => {
+                format!("Click a key to assign '{macro_name}' ({layer_name}) — Esc to cancel")
+            }
+        }
+    }
+
+    pub fn modal_delete_macro_body(
+        &self,
+        macro_name: &str,
+        affected_profiles: &[String],
+    ) -> String {
+        let list = affected_profiles.join(", ");
+        match self.locale {
+            Locale::PtBr => format!(
+                "A macro '{macro_name}' está atribuída nos perfis: {list}. Excluir esta macro restaurará todas as teclas vinculadas para Padrão."
+            ),
+            Locale::EnUs => format!(
+                "Macro '{macro_name}' is referenced by profiles: {list}. Deleting it will revert all bound keys back to Default."
+            ),
+        }
+    }
+
+    pub const fn duplicate_suffix(&self) -> &'static str {
+        match self.locale {
+            Locale::PtBr => "cópia",
+            Locale::EnUs => "copy",
+        }
+    }
 }
 
 const PT_BR: Strings = Strings {
@@ -419,6 +522,56 @@ const PT_BR: Strings = Strings {
     modal_zero_fn_body: "Nenhuma tecla da Camada Base está atribuída à função Fn. Sem uma tecla Fn, você não conseguirá acionar a Camada FN nem os atalhos de fábrica no teclado.",
     modal_zero_fn_confirm: "Aplicar mesmo assim",
     modal_cancel: "Cancelar",
+    mac_title: "Editor de Macros",
+    mac_new: "+ Nova",
+    mac_record: "Gravar",
+    mac_stop: "Parar",
+    mac_stop_recording: "Parar gravação",
+    mac_recording_indicator: "Gravando",
+    mac_library_label: "Lista de Macros",
+    mac_library_empty: "Nenhuma macro criada. Clique em + Nova para começar.",
+    mac_rename: "Renomear",
+    mac_duplicate: "Duplicar",
+    mac_delete: "Excluir",
+    mac_assigned_label: "Atribuída neste perfil",
+    mac_assigned_none: "Nenhuma tecla atribuída neste perfil.",
+    mac_assign_key: "Atribuir tecla",
+    mac_cancel_pick: "Cancelar escolha",
+    mac_slots_full_hint: "Limite de 10/10 slots atingido neste perfil.",
+    mac_delay_real: "Atraso real",
+    mac_delay_fixed: "Atraso fixo",
+    mac_mouse_capture_hint: "Clique aqui para gravar cliques do mouse — Esq / Dir / Meio",
+    mac_sequence_label: "Sequência Gravada",
+    mac_events_unit: "eventos",
+    mac_sequence_empty: "Nenhum evento gravado. Clique em Gravar ou + Adicionar evento.",
+    mac_add_event: "+ Adicionar evento",
+    mac_add_event_confirm: "Adicionar",
+    mac_clear_events: "Limpar eventos",
+    mac_input_key: "Tecla",
+    mac_input_mouse: "Mouse",
+    mac_event_down: "↓ Pressionar",
+    mac_event_up: "↑ Soltar",
+    mac_mouse_left: "Mouse Esq",
+    mac_mouse_right: "Mouse Dir",
+    mac_mouse_middle: "Mouse Meio",
+    mac_playback_label: "Modo de Execução",
+    mac_mode_once: "1×",
+    mac_mode_repeat: "N×",
+    mac_mode_hold: "Segurar",
+    mac_mode_toggle: "Alternar",
+    mac_repeat_label: "Repetições (2–255)",
+    mac_validation_empty_events: "Adicione ao menos 1 evento antes de salvar (1–62).",
+    mac_validation_empty_name: "Informe um nome para a macro.",
+    card_active_macro: "Macro Ativa",
+    card_triggers: "Atribuições",
+    card_events: "Eventos",
+    card_profile_slots: "Slots do Perfil",
+    modal_dirty_macro_title: "Alterações não salvas na macro",
+    modal_dirty_macro_body: "A macro atual possui alterações não salvas. Deseja salvar antes de continuar?",
+    modal_dirty_macro_save: "Salvar macro",
+    modal_dirty_macro_discard: "Descartar",
+    modal_delete_macro_title: "Excluir macro em uso?",
+    modal_delete_macro_confirm: "Excluir e restaurar teclas",
 };
 
 const EN_US: Strings = Strings {
@@ -529,4 +682,54 @@ const EN_US: Strings = Strings {
     modal_zero_fn_body: "No key on the Base Layer is bound to Fn. Without an Fn key, you will not be able to access the FN Layer or factory shortcuts on the Keyboard.",
     modal_zero_fn_confirm: "Apply Anyway",
     modal_cancel: "Cancel",
+    mac_title: "Macro Editor",
+    mac_new: "+ New",
+    mac_record: "Record",
+    mac_stop: "Stop",
+    mac_stop_recording: "Stop Recording",
+    mac_recording_indicator: "Recording",
+    mac_library_label: "Macro Library",
+    mac_library_empty: "No macros yet. Click + New to create one.",
+    mac_rename: "Rename",
+    mac_duplicate: "Duplicate",
+    mac_delete: "Delete",
+    mac_assigned_label: "Assigned in Profile",
+    mac_assigned_none: "No keys assigned in this profile.",
+    mac_assign_key: "Assign Key",
+    mac_cancel_pick: "Cancel Pick",
+    mac_slots_full_hint: "All 10/10 slots are full in this profile.",
+    mac_delay_real: "Real Timing",
+    mac_delay_fixed: "Fixed Delay",
+    mac_mouse_capture_hint: "Click here to record mouse clicks — Left / Right / Middle",
+    mac_sequence_label: "Event Sequence",
+    mac_events_unit: "events",
+    mac_sequence_empty: "No events yet. Click Record or + Add Event.",
+    mac_add_event: "+ Add Event",
+    mac_add_event_confirm: "Add",
+    mac_clear_events: "Clear Events",
+    mac_input_key: "Key",
+    mac_input_mouse: "Mouse",
+    mac_event_down: "↓ Down",
+    mac_event_up: "↑ Up",
+    mac_mouse_left: "Mouse Left",
+    mac_mouse_right: "Mouse Right",
+    mac_mouse_middle: "Mouse Middle",
+    mac_playback_label: "Playback Mode",
+    mac_mode_once: "1×",
+    mac_mode_repeat: "N×",
+    mac_mode_hold: "While Held",
+    mac_mode_toggle: "Toggle",
+    mac_repeat_label: "Repeats (2–255)",
+    mac_validation_empty_events: "Add at least 1 event before saving (1–62).",
+    mac_validation_empty_name: "Enter a name for the macro.",
+    card_active_macro: "Active Macro",
+    card_triggers: "Triggers",
+    card_events: "Events",
+    card_profile_slots: "Profile Slots",
+    modal_dirty_macro_title: "Unsaved macro changes",
+    modal_dirty_macro_body: "The current macro has unsaved changes. Save before switching?",
+    modal_dirty_macro_save: "Save Macro",
+    modal_dirty_macro_discard: "Discard",
+    modal_delete_macro_title: "Delete referenced macro?",
+    modal_delete_macro_confirm: "Delete & Reset Keys",
 };

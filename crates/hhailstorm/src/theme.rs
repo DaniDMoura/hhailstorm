@@ -199,6 +199,30 @@ pub fn modal_card(_theme: &Theme) -> container::Style {
     }
 }
 
+pub fn trigger_chip_container(_theme: &Theme) -> container::Style {
+    container::Style {
+        background: Some(with_alpha(STATUS_WARN, 0.14).into()),
+        border: Border {
+            color: with_alpha(STATUS_WARN, 0.45),
+            width: 1.0,
+            radius: 4.0.into(),
+        },
+        ..Default::default()
+    }
+}
+
+pub fn recording_bar_container(_theme: &Theme) -> container::Style {
+    container::Style {
+        background: Some(with_alpha(STATUS_ERROR, 0.08).into()),
+        border: Border {
+            color: with_alpha(STATUS_ERROR, 0.40),
+            width: 1.0,
+            radius: 8.0.into(),
+        },
+        ..Default::default()
+    }
+}
+
 pub fn danger_button(enabled: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_theme, status| {
         let bg = if !enabled {

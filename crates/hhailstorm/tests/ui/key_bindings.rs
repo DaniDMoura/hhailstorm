@@ -1,34 +1,31 @@
 use std::time::Duration;
 
-use hhailstorm::app::{App, Message, STAGE_CANVAS_ID, Screen, Shortcut};
+use hhailstorm::app::{App, Message, Screen, Shortcut};
 use hhailstorm::key_bindings::{
     KEY_SEARCH_INPUT_ID, KeyBindingsEvent, ModifierSide, ModifierSlot, iced_key_to_hid_usage,
 };
-use hhailstorm::stage::{BadgeCategory, KeyOverlay, StageEvent, StageTransform, key_shape};
+use hhailstorm::stage::{BadgeCategory, KeyOverlay, StageEvent};
 use hhailstorm_core::domain::{
-    ComboModifiers, HidModifier, KeyBinding, Layer, Locale, MediaAction, MouseAction, SyncState,
+    ComboModifiers, HidModifier, KeyBinding, Layer, MediaAction, MouseAction, SyncState,
 };
 use hhailstorm_core::matrix::{PHYSICAL_KEYS, PhysicalKey, RESERVED_FN_KEY_COUNT};
-use hhailstorm_core::protocol::{LAYER_PACKETS_PER_LAYER, LAYER_TOTAL_PACKETS, Opcode};
+use hhailstorm_core::protocol::{
+    LAYER_PACKETS_PER_LAYER, LAYER_TOTAL_PACKETS, MACRO_TOTAL_PACKETS, Opcode,
+};
 use hhailstorm_core::storage::ProfileStore;
-use hhailstorm_hid::mock::{MockHidTransport, MockHotplug, NoopClock};
-use hhailstorm_hid::transport::HardwareConnection;
-use hhailstorm_hid::worker::{HardwareEvent, HardwareWorker};
+use hhailstorm_hid::mock::{MockObserver, NoopClock};
+use hhailstorm_hid::worker::HardwareEvent;
 use iced::keyboard::key::{Code, Physical};
 use iced::keyboard::{Key, Location};
-use iced::{Point, Rectangle, mouse};
+use iced::{Point, mouse};
 use iced_test::selector::id as widget_id;
 use tempfile::TempDir;
 use uuid::Uuid;
 
-use super::common::{click_and_apply, click_at, pump_until, simulator_for};
-
-fn stage_key_point(stage_bounds: Rectangle, key: PhysicalKey) -> Point {
-    let tf = StageTransform::fit(Rectangle::new(Point::ORIGIN, stage_bounds.size()));
-    let (nx, ny) = key_shape(key).bounding_rect().center();
-    let local = tf.to_local(nx, ny);
-    Point::new(stage_bounds.x + local.x, stage_bounds.y + local.y)
-}
+use super::common::{
+    click_and_apply, click_at, click_stage_key, pump_until, setup_connected_app_with_store,
+    simulator_for,
+};
 
 fn extract_0x18_entry(packets: &[[u8; 64]], layer_offset: usize, pos: u8) -> [u8; 4] {
     let pos = usize::from(pos);
@@ -44,25 +41,8 @@ fn extract_0x18_entry(packets: &[[u8; 64]], layer_offset: usize, pos: u8) -> [u8
     ]
 }
 
-fn setup_connected_app() -> (TempDir, App, hhailstorm_hid::mock::MockObserver, NoopClock) {
-    let dir = TempDir::new().unwrap();
-    let mut store = ProfileStore::open(dir.path()).unwrap();
-    store.set_locale(Some(Locale::PtBr)).unwrap();
-
-    let mock = MockHidTransport::connected_hailstorm("/dev/hidraw6");
-    let observer = mock.observer();
-    let clock = NoopClock::new(0x3141);
-    let (hotplug, _hp_ctrl) = MockHotplug::new();
-    let handle = HardwareWorker::spawn(mock, clock.clone(), hotplug);
-
-    let mut app = App::new(store, handle);
-    pump_until(&mut app, |ev| {
-        matches!(
-            ev,
-            HardwareEvent::ConnectionChanged(HardwareConnection::Connected(_))
-        )
-    });
-    (dir, app, observer, clock)
+fn setup_connected_app() -> (TempDir, App, MockObserver, NoopClock) {
+    setup_connected_app_with_store(0x3141, |_| {})
 }
 
 #[test]
@@ -72,23 +52,7 @@ fn fn_layer_enforces_read_only_lockout_on_all_34_firmware_reserved_keys_and_disa
     // Navigate to Screen 3 (Remapeamento) and click PhysicalKey::W via real Simulator pointer event
     click_and_apply(&mut app, "Remapeamento");
     assert_eq!(app.screen(), Screen::KeyBindings);
-    {
-        let mut ui = simulator_for(&app);
-        let stage_bounds = ui
-            .find(widget_id(STAGE_CANVAS_ID))
-            .unwrap()
-            .visible_bounds()
-            .unwrap();
-        click_at(
-            &mut ui,
-            mouse::Button::Left,
-            stage_key_point(stage_bounds, PhysicalKey::W),
-        );
-        let msgs: Vec<Message> = ui.into_messages().collect();
-        for msg in msgs {
-            let _ = app.update(msg);
-        }
-    }
+    click_stage_key(&mut app, PhysicalKey::W);
     assert_eq!(app.key_bindings().selected_key(), PhysicalKey::W);
 
     click_and_apply(&mut app, "Camada FN");
@@ -547,11 +511,17 @@ fn zero_fn_base_layer_modal_gates_apply_and_end_to_end_apply_writes_20_packets_a
     assert_eq!(app.sync_state(), SyncState::Synced);
 
     let reports = observer.recorded_reports();
-    let layer_pkts = &reports[reports.len() - LAYER_TOTAL_PACKETS..];
+    let tail_start = reports.len() - (LAYER_TOTAL_PACKETS + MACRO_TOTAL_PACKETS);
+    let layer_pkts = &reports[tail_start..tail_start + LAYER_TOTAL_PACKETS];
     assert!(
         layer_pkts
             .iter()
             .all(|p| p[1] == Opcode::LayerBindings.wire_byte())
+    );
+    assert!(
+        reports[tail_start + LAYER_TOTAL_PACKETS..]
+            .iter()
+            .all(|p| p[1] == Opcode::Macro.wire_byte())
     );
 
     // Physical Fn is disabled on Base Layer ([0,0,0,0]) and ABNT2 defaults stay intact
@@ -607,7 +577,8 @@ fn zero_fn_base_layer_modal_gates_apply_and_end_to_end_apply_writes_20_packets_a
     assert_eq!(app.sync_state(), SyncState::Synced);
 
     let reports2 = observer.recorded_reports();
-    let second_layer_pkts = &reports2[reports2.len() - LAYER_TOTAL_PACKETS..];
+    let tail2_start = reports2.len() - (LAYER_TOTAL_PACKETS + MACRO_TOTAL_PACKETS);
+    let second_layer_pkts = &reports2[tail2_start..tail2_start + LAYER_TOTAL_PACKETS];
     assert_eq!(
         extract_0x18_entry(second_layer_pkts, 0, PhysicalKey::CapsLock.pos()),
         [0x01, 0x00, 0x00, 0x00]

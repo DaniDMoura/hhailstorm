@@ -987,7 +987,16 @@ fn key_path(tf: &StageTransform, shape: KeyShape) -> Path {
     }
 }
 
-fn rounded_rect_path(r: Rectangle, radius: f32) -> Path {
+pub(crate) fn truncate_macro_badge(name: &str) -> String {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        "Mac".to_string()
+    } else {
+        trimmed.chars().take(5).collect()
+    }
+}
+
+pub(crate) fn rounded_rect_path(r: Rectangle, radius: f32) -> Path {
     let rad = radius.min(r.width * 0.45).min(r.height * 0.45);
     Path::new(|b| {
         b.move_to(Point::new(r.x + rad, r.y));

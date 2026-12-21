@@ -3,4 +3,5 @@ disallowed-methods = [
     { path = "iced_core::color::Color::from_rgb8", reason = "Use theme::AG_* / theme::STATUS_* / theme::BADGE_* tokens; allow only in theme.rs and rgb_to_iced." },
     { path = "iced_core::color::Color::from_rgba", reason = "Derive alpha colors from theme::AG_* / theme::STATUS_* / theme::BADGE_* tokens; allow only in theme.rs." },
     { path = "iced_core::color::Color::from_rgba8", reason = "Derive alpha colors from theme::AG_* / theme::STATUS_* / theme::BADGE_* tokens; allow only in theme.rs." },
+    { path = "iced::keyboard::listen", reason = "Use iced::event::listen_with and check EventStatus::Ignored / EventStatus::Captured so focused text_input widgets are not hijacked." },
 ]

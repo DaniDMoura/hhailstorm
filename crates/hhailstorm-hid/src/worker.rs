@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, mpsc as std_mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use hhailstorm_core::domain::{Lighting, Profile};
+use hhailstorm_core::domain::{Lighting, MacroLibrary, Profile};
 use tokio::sync::mpsc as tokio_mpsc;
 
 use crate::hotplug::{HotplugEvent, HotplugWatcher};
@@ -34,8 +34,14 @@ pub enum HardwareCommand {
     CancelPreview,
     ApplyLighting(Lighting),
     RetryApplyLighting(Lighting),
-    ApplyProfile(Profile),
-    RetryApplyProfile(Profile),
+    ApplyProfile {
+        profile: Profile,
+        macros: MacroLibrary,
+    },
+    RetryApplyProfile {
+        profile: Profile,
+        macros: MacroLibrary,
+    },
     Shutdown,
 }
 
@@ -127,12 +133,12 @@ impl HardwareHandle {
         self.send(HardwareCommand::RetryApplyLighting(lighting));
     }
 
-    pub fn apply_profile(&self, profile: Profile) {
-        self.send(HardwareCommand::ApplyProfile(profile));
+    pub fn apply_profile(&self, profile: Profile, macros: MacroLibrary) {
+        self.send(HardwareCommand::ApplyProfile { profile, macros });
     }
 
-    pub fn retry_apply_profile(&self, profile: Profile) {
-        self.send(HardwareCommand::RetryApplyProfile(profile));
+    pub fn retry_apply_profile(&self, profile: Profile, macros: MacroLibrary) {
+        self.send(HardwareCommand::RetryApplyProfile { profile, macros });
     }
 
     pub fn shutdown(&self) {
@@ -348,15 +354,17 @@ impl<T: HidTransport, C: Clock> WorkerState<T, C> {
                     });
                     true
                 }
-                HardwareCommand::ApplyProfile(profile) => {
+                HardwareCommand::ApplyProfile { profile, macros } => {
                     self.pending_preview = None;
-                    self.run_apply(ApplyMode::Direct, |session| session.apply_profile(&profile));
+                    self.run_apply(ApplyMode::Direct, |session| {
+                        session.apply_profile(&profile, &macros)
+                    });
                     true
                 }
-                HardwareCommand::RetryApplyProfile(profile) => {
+                HardwareCommand::RetryApplyProfile { profile, macros } => {
                     self.pending_preview = None;
                     self.run_apply(ApplyMode::ReprobeIfClosed, |session| {
-                        session.apply_profile(&profile)
+                        session.apply_profile(&profile, &macros)
                     });
                     true
                 }

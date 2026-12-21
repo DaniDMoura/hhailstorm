@@ -7,14 +7,21 @@
 
 use std::time::Duration;
 
-use hhailstorm::app::{App, Message};
+use hhailstorm::app::{App, Message, STAGE_CANVAS_ID};
 use hhailstorm::assets::{FONT_INTER_BYTES, FONT_MONO_BYTES};
+use hhailstorm::stage::{StageTransform, key_shape};
 use hhailstorm::theme::FONT_UI;
-use hhailstorm_hid::worker::HardwareEvent;
+use hhailstorm_core::domain::Locale;
+use hhailstorm_core::matrix::PhysicalKey;
+use hhailstorm_core::storage::ProfileStore;
+use hhailstorm_hid::mock::{MockHidTransport, MockHotplug, MockObserver, NoopClock};
+use hhailstorm_hid::transport::HardwareConnection;
+use hhailstorm_hid::worker::{HardwareEvent, HardwareWorker};
 use iced::mouse;
-use iced::{Event, Point, Settings, Size};
+use iced::{Event, Point, Rectangle, Settings, Size};
 use iced_test::Simulator;
 use iced_test::selector::id as widget_id;
+use tempfile::TempDir;
 
 pub fn test_settings() -> Settings {
     Settings {
@@ -84,4 +91,54 @@ pub fn drag_across<M>(ui: &mut Simulator<'_, M>, button: mouse::Button, points: 
         ui.simulate([Event::Mouse(mouse::Event::CursorMoved { position: pt })]);
     }
     ui.simulate([Event::Mouse(mouse::Event::ButtonReleased(button))]);
+}
+
+pub fn stage_key_point(stage_bounds: Rectangle, key: PhysicalKey) -> Point {
+    let tf = StageTransform::fit(Rectangle::new(Point::ORIGIN, stage_bounds.size()));
+    let (nx, ny) = key_shape(key).bounding_rect().center();
+    let local = tf.to_local(nx, ny);
+    Point::new(stage_bounds.x + local.x, stage_bounds.y + local.y)
+}
+
+pub fn click_stage_key(app: &mut App, key: PhysicalKey) {
+    let mut ui = simulator_for(app);
+    let stage_bounds = ui
+        .find(widget_id(STAGE_CANVAS_ID))
+        .unwrap()
+        .visible_bounds()
+        .unwrap();
+    click_at(
+        &mut ui,
+        mouse::Button::Left,
+        stage_key_point(stage_bounds, key),
+    );
+    let msgs: Vec<Message> = ui.into_messages().collect();
+    for msg in msgs {
+        let _ = app.update(msg);
+    }
+}
+
+pub fn setup_connected_app_with_store(
+    epoch_ms: u16,
+    init_store: impl FnOnce(&mut ProfileStore),
+) -> (TempDir, App, MockObserver, NoopClock) {
+    let dir = TempDir::new().unwrap();
+    let mut store = ProfileStore::open(dir.path()).unwrap();
+    store.set_locale(Some(Locale::PtBr)).unwrap();
+    init_store(&mut store);
+
+    let mock = MockHidTransport::connected_hailstorm("/dev/hidraw6");
+    let observer = mock.observer();
+    let clock = NoopClock::new(epoch_ms);
+    let (hotplug, _hp_ctrl) = MockHotplug::new();
+    let handle = HardwareWorker::spawn(mock, clock.clone(), hotplug);
+
+    let mut app = App::new(store, handle);
+    pump_until(&mut app, |ev| {
+        matches!(
+            ev,
+            HardwareEvent::ConnectionChanged(HardwareConnection::Connected(_))
+        )
+    });
+    (dir, app, observer, clock)
 }

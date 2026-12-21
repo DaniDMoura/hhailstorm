@@ -523,13 +523,10 @@ fn format_combo_full(modifiers: ComboModifiers, usage: u8) -> String {
 }
 
 fn macro_badge_label(macro_id: Uuid, macros: &MacroLibrary) -> String {
-    if let Some(m) = macros.0.iter().find(|m| m.id == macro_id) {
-        let trimmed = m.name.trim();
-        if !trimmed.is_empty() {
-            return trimmed.chars().take(5).collect();
-        }
-    }
-    "Mac".to_string()
+    macros
+        .get(macro_id)
+        .map(|m| crate::stage::truncate_macro_badge(&m.name))
+        .unwrap_or_else(|| "Mac".to_string())
 }
 
 pub(crate) fn binding_summary(
@@ -557,9 +554,7 @@ pub(crate) fn binding_summary(
         KeyBinding::Media { action } => s.media_name(*action).to_string(),
         KeyBinding::Mouse { action } => s.mouse_name(*action).to_string(),
         KeyBinding::Macro { macro_id } => macros
-            .0
-            .iter()
-            .find(|m| m.id == *macro_id)
+            .get(*macro_id)
             .map(|m| format!("Macro: {}", m.name))
             .unwrap_or_else(|| "Macro".to_string()),
         KeyBinding::Disabled => s.kb_disabled_label.to_string(),
@@ -1133,7 +1128,7 @@ fn view_macro_section<'a>(
             .style(theme::recessed_card_container),
         );
     } else {
-        for m in &macros.0 {
+        for m in macros.ordered() {
             let selected = matches!(binding, KeyBinding::Macro { macro_id } if *macro_id == m.id);
             let disabled = locked || !can_bind;
             let mut btn = button(
