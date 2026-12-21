@@ -16,8 +16,7 @@ use thiserror::Error;
 use uuid::Uuid;
 
 use crate::domain::{
-    KeyBinding, LastApplied, Locale, Macro, MacroError, MacroEvent, MacroLibrary, PlaybackMode,
-    Profile,
+    LastApplied, Locale, Macro, MacroError, MacroEvent, MacroLibrary, PlaybackMode, Profile,
 };
 
 pub const SCHEMA_VERSION: u32 = 1;
@@ -266,112 +265,15 @@ impl ProfileStore {
             return Self::seed_fresh(root);
         }
 
+        // Pre-check top-level schema versions before any side-effecting migration/quarantine
+        // so fatal UnsupportedSchemaVersion errors never partially mutate disk state.
+        ensure_not_newer_schema(&state_path)?;
+        ensure_not_newer_schema(&macros_path)?;
+
         let mut warnings = Vec::new();
-        let mut state_needs_save = false;
-
-        let state_loaded: Option<AppState> = if state_path.exists() {
-            match load_versioned_file::<AppState>(&state_path)? {
-                LoadedFile::Ok { value, migrated } => {
-                    if let Some(w) = migrated {
-                        warnings.push(w);
-                    }
-                    Some(value)
-                }
-                LoadedFile::UnsupportedNewer { found } => {
-                    return Err(StorageError::UnsupportedSchemaVersion {
-                        path: state_path,
-                        found,
-                    });
-                }
-                LoadedFile::Corrupt { reason } => {
-                    let quarantine_path = quarantine_file(&state_path)?;
-                    warnings.push(StorageWarning::QuarantinedCorruptFile {
-                        path: state_path,
-                        quarantine_path,
-                        reason,
-                    });
-                    state_needs_save = true;
-                    None
-                }
-            }
-        } else {
-            state_needs_save = true;
-            None
-        };
-
-        let macros = if macros_path.exists() {
-            match load_versioned_file::<MacrosFile>(&macros_path)? {
-                LoadedFile::Ok { value, migrated } => {
-                    if let Some(w) = migrated {
-                        warnings.push(w);
-                    }
-                    let mut library = MacroLibrary::default();
-                    for (id, entry) in value.macros {
-                        library.insert(Macro {
-                            id,
-                            name: entry.name,
-                            playback_mode: entry.playback_mode,
-                            events: entry.events,
-                        });
-                    }
-                    library
-                }
-                LoadedFile::UnsupportedNewer { found } => {
-                    return Err(StorageError::UnsupportedSchemaVersion {
-                        path: macros_path,
-                        found,
-                    });
-                }
-                LoadedFile::Corrupt { reason } => {
-                    let quarantine_path = quarantine_file(&macros_path)?;
-                    warnings.push(StorageWarning::QuarantinedCorruptFile {
-                        path: macros_path.clone(),
-                        quarantine_path,
-                        reason,
-                    });
-                    let empty = MacrosFile {
-                        schema_version: SCHEMA_VERSION,
-                        macros: BTreeMap::new(),
-                    };
-                    write_json_atomic(&macros_path, &empty)?;
-                    MacroLibrary::default()
-                }
-            }
-        } else {
-            let empty = MacrosFile {
-                schema_version: SCHEMA_VERSION,
-                macros: BTreeMap::new(),
-            };
-            write_json_atomic(&macros_path, &empty)?;
-            MacroLibrary::default()
-        };
-
-        let mut loaded_by_id: HashMap<Uuid, Profile> = HashMap::new();
-        for path in profile_paths {
-            match load_versioned_file::<ProfileFile>(&path)? {
-                LoadedFile::Ok { value, migrated } => {
-                    if let Some(w) = migrated {
-                        warnings.push(w);
-                    }
-                    loaded_by_id.insert(value.profile.id, value.profile);
-                }
-                LoadedFile::UnsupportedNewer { found } => {
-                    warnings.push(StorageWarning::UnsupportedSchemaVersion {
-                        path,
-                        found,
-                        supported: SCHEMA_VERSION,
-                    });
-                }
-                LoadedFile::Corrupt { reason } => {
-                    let quarantine_path = quarantine_file(&path)?;
-                    warnings.push(StorageWarning::QuarantinedCorruptFile {
-                        path,
-                        quarantine_path,
-                        reason,
-                    });
-                }
-            }
-        }
+        let (state_loaded, mut state_needs_save) = load_state_file(&state_path, &mut warnings)?;
+        let macros = load_macros_file(&macros_path, &mut warnings)?;
+        let mut loaded_by_id = load_profile_files(&profile_paths, &mut warnings)?;
 
         let mut ordered = Vec::new();
         if let Some(ref state) = state_loaded {
@@ -387,7 +289,7 @@ impl ProfileStore {
 
         // Repair dangling macro_id references across loaded profiles.
         for profile in &mut ordered {
-            let reverted = strip_dangling_macro_refs(profile, &macros);
+            let reverted = profile.layers.remove_dangling_macro_references(&macros);
             if reverted > 0 {
                 write_profile_file_at(&root, profile)?;
                 warnings.push(StorageWarning::RepairedDanglingMacroRefs {
@@ -516,7 +418,7 @@ impl ProfileStore {
         }
         let mut next_state = self.state.clone();
         next_state.active_profile_id = id;
-        write_json_atomic(&self.root.join("state.json"), &next_state)?;
+        self.write_state(&next_state)?;
         self.state = next_state;
         Ok(self.active_profile())
     }
@@ -533,7 +435,7 @@ impl ProfileStore {
 
         let mut next_state = self.state.clone();
         next_state.profile_order.push(profile.id);
-        write_json_atomic(&self.root.join("state.json"), &next_state)?;
+        self.write_state(&next_state)?;
 
         self.state = next_state;
         self.profiles.push(profile.clone());
@@ -591,7 +493,7 @@ impl ProfileStore {
 
         let mut next_state = self.state.clone();
         next_state.profile_order = next_profiles.iter().map(|p| p.id).collect();
-        write_json_atomic(&self.root.join("state.json"), &next_state)?;
+        self.write_state(&next_state)?;
 
         self.profiles = next_profiles;
         self.state = next_state;
@@ -608,13 +510,7 @@ impl ProfileStore {
         if idx == 0 {
             return Ok(false);
         }
-        let mut next_order: Vec<Uuid> = self.profiles.iter().map(|p| p.id).collect();
-        next_order.swap(idx - 1, idx);
-        let mut next_state = self.state.clone();
-        next_state.profile_order = next_order;
-        write_json_atomic(&self.root.join("state.json"), &next_state)?;
-        self.profiles.swap(idx - 1, idx);
-        self.state = next_state;
+        self.swap_profile_order(idx - 1, idx)?;
         Ok(true)
     }
 
@@ -628,14 +524,19 @@ impl ProfileStore {
         if idx + 1 >= self.profiles.len() {
             return Ok(false);
         }
+        self.swap_profile_order(idx, idx + 1)?;
+        Ok(true)
+    }
+
+    fn swap_profile_order(&mut self, a: usize, b: usize) -> Result<(), StorageError> {
         let mut next_order: Vec<Uuid> = self.profiles.iter().map(|p| p.id).collect();
-        next_order.swap(idx, idx + 1);
+        next_order.swap(a, b);
         let mut next_state = self.state.clone();
         next_state.profile_order = next_order;
-        write_json_atomic(&self.root.join("state.json"), &next_state)?;
-        self.profiles.swap(idx, idx + 1);
+        self.write_state(&next_state)?;
+        self.profiles.swap(a, b);
         self.state = next_state;
-        Ok(true)
+        Ok(())
     }
 
     /// Deletes a Profile unless it is the last remaining one, updating `state.json` atomically
@@ -663,7 +564,7 @@ impl ProfileStore {
         let mut next_state = self.state.clone();
         next_state.active_profile_id = next_active;
         next_state.profile_order = next_profiles.iter().map(|p| p.id).collect();
-        write_json_atomic(&self.root.join("state.json"), &next_state)?;
+        self.write_state(&next_state)?;
 
         let profile_path = self.root.join("profiles").join(format!("{id}.json"));
         match fs::remove_file(&profile_path) {
@@ -768,8 +669,11 @@ impl ProfileStore {
     }
 
     pub fn save_state(&self) -> Result<(), StorageError> {
-        let path = self.root.join("state.json");
-        write_json_atomic(&path, &self.state)
+        self.write_state(&self.state)
+    }
+
+    fn write_state(&self, state: &AppState) -> Result<(), StorageError> {
+        write_json_atomic(&self.root.join("state.json"), state)
     }
 
     fn write_profile_file(&self, profile: &Profile) -> Result<(), StorageError> {
@@ -804,6 +708,137 @@ impl ProfileStore {
     }
 }
 
+fn ensure_not_newer_schema(path: &Path) -> Result<(), StorageError> {
+    if !path.exists() {
+        return Ok(());
+    }
+    let raw = fs::read_to_string(path).map_err(|source| StorageError::Io {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    if let Ok(header) = serde_json::from_str::<SchemaHeader>(&raw)
+        && header.schema_version > SCHEMA_VERSION
+    {
+        return Err(StorageError::UnsupportedSchemaVersion {
+            path: path.to_path_buf(),
+            found: header.schema_version,
+        });
+    }
+    Ok(())
+}
+
+fn load_state_file(
+    state_path: &Path,
+    warnings: &mut Vec<StorageWarning>,
+) -> Result<(Option<AppState>, bool), StorageError> {
+    if !state_path.exists() {
+        return Ok((None, true));
+    }
+    match load_versioned_file::<AppState>(state_path)? {
+        LoadedFile::Ok { value, migrated } => {
+            if let Some(w) = migrated {
+                warnings.push(w);
+            }
+            Ok((Some(value), false))
+        }
+        LoadedFile::UnsupportedNewer { found } => Err(StorageError::UnsupportedSchemaVersion {
+            path: state_path.to_path_buf(),
+            found,
+        }),
+        LoadedFile::Corrupt { reason } => {
+            let quarantine_path = quarantine_file(state_path)?;
+            warnings.push(StorageWarning::QuarantinedCorruptFile {
+                path: state_path.to_path_buf(),
+                quarantine_path,
+                reason,
+            });
+            Ok((None, true))
+        }
+    }
+}
+
+fn write_empty_macros_file(macros_path: &Path) -> Result<(), StorageError> {
+    let empty = MacrosFile {
+        schema_version: SCHEMA_VERSION,
+        macros: BTreeMap::new(),
+    };
+    write_json_atomic(macros_path, &empty)
+}
+
+fn load_macros_file(
+    macros_path: &Path,
+    warnings: &mut Vec<StorageWarning>,
+) -> Result<MacroLibrary, StorageError> {
+    if !macros_path.exists() {
+        write_empty_macros_file(macros_path)?;
+        return Ok(MacroLibrary::default());
+    }
+    match load_versioned_file::<MacrosFile>(macros_path)? {
+        LoadedFile::Ok { value, migrated } => {
+            if let Some(w) = migrated {
+                warnings.push(w);
+            }
+            let mut library = MacroLibrary::default();
+            for (id, entry) in value.macros {
+                library.insert(Macro {
+                    id,
+                    name: entry.name,
+                    playback_mode: entry.playback_mode,
+                    events: entry.events,
+                });
+            }
+            Ok(library)
+        }
+        LoadedFile::UnsupportedNewer { found } => Err(StorageError::UnsupportedSchemaVersion {
+            path: macros_path.to_path_buf(),
+            found,
+        }),
+        LoadedFile::Corrupt { reason } => {
+            let quarantine_path = quarantine_file(macros_path)?;
+            warnings.push(StorageWarning::QuarantinedCorruptFile {
+                path: macros_path.to_path_buf(),
+                quarantine_path,
+                reason,
+            });
+            write_empty_macros_file(macros_path)?;
+            Ok(MacroLibrary::default())
+        }
+    }
+}
+
+fn load_profile_files(
+    profile_paths: &[PathBuf],
+    warnings: &mut Vec<StorageWarning>,
+) -> Result<HashMap<Uuid, Profile>, StorageError> {
+    let mut loaded_by_id = HashMap::new();
+    for path in profile_paths {
+        match load_versioned_file::<ProfileFile>(path)? {
+            LoadedFile::Ok { value, migrated } => {
+                if let Some(w) = migrated {
+                    warnings.push(w);
+                }
+                loaded_by_id.insert(value.profile.id, value.profile);
+            }
+            LoadedFile::UnsupportedNewer { found } => {
+                warnings.push(StorageWarning::UnsupportedSchemaVersion {
+                    path: path.clone(),
+                    found,
+                    supported: SCHEMA_VERSION,
+                });
+            }
+            LoadedFile::Corrupt { reason } => {
+                let quarantine_path = quarantine_file(path)?;
+                warnings.push(StorageWarning::QuarantinedCorruptFile {
+                    path: path.clone(),
+                    quarantine_path,
+                    reason,
+                });
+            }
+        }
+    }
+    Ok(loaded_by_id)
+}
+
 fn write_profile_file_at(root: &Path, profile: &Profile) -> Result<(), StorageError> {
     let path = root.join("profiles").join(format!("{}.json", profile.id));
     let wrapped = ProfileFile {
@@ -811,23 +846,6 @@ fn write_profile_file_at(root: &Path, profile: &Profile) -> Result<(), StorageEr
         profile: profile.clone(),
     };
     write_json_atomic(&path, &wrapped)
-}
-
-fn strip_dangling_macro_refs(profile: &mut Profile, macros: &MacroLibrary) -> usize {
-    let before = profile.layers.custom_binding_count();
-    profile.layers.base.0.retain(|_, binding| match binding {
-        KeyBinding::Macro { macro_id } => macros.get(*macro_id).is_some(),
-        _ => true,
-    });
-    profile
-        .layers
-        .fn_layer
-        .0
-        .retain(|_, binding| match binding {
-            KeyBinding::Macro { macro_id } => macros.get(*macro_id).is_some(),
-            _ => true,
-        });
-    before - profile.layers.custom_binding_count()
 }
 
 enum LoadedFile<T> {
@@ -952,7 +970,7 @@ fn quarantine_file(path: &Path) -> Result<PathBuf, StorageError> {
     Ok(candidate)
 }
 
-fn utc_compact_timestamp() -> String {
+fn utc_now_parts() -> (i64, u64, u64, u64, u64, u64) {
     let secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
@@ -963,6 +981,7 @@ fn utc_compact_timestamp() -> String {
     let minute = (rem % 3_600) / 60;
     let second = rem % 60;
 
+    // Howard Hinnant's civil_from_days algorithm (Gregorian UTC date from Unix epoch days).
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z.rem_euclid(146_097) as u64;
@@ -974,6 +993,17 @@ fn utc_compact_timestamp() -> String {
     let month = if mp < 10 { mp + 3 } else { mp - 9 };
     let year = y + i64::from(month <= 2);
 
+    (year, month, day, hour, minute, second)
+}
+
+/// Returns current UTC timestamp in ISO-8601 format (`YYYY-MM-DDTHH:MM:SSZ`).
+pub fn utc_iso8601_now() -> String {
+    let (year, month, day, hour, minute, second) = utc_now_parts();
+    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z")
+}
+
+fn utc_compact_timestamp() -> String {
+    let (year, month, day, hour, minute, second) = utc_now_parts();
     format!("{year:04}{month:02}{day:02}T{hour:02}{minute:02}{second:02}Z")
 }
 

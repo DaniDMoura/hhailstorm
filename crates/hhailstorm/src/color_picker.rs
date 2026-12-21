@@ -116,6 +116,7 @@ pub enum ColorPickerEvent {
     ToggleExpanded,
     SetSv { s: f32, v: f32 },
     SetHue(f32),
+    DragEnded,
     HexChanged(String),
     SelectPreset(RgbColor),
 }
@@ -207,6 +208,7 @@ impl ColorPickerState {
                 self.hex_valid = true;
                 Some(rgb)
             }
+            ColorPickerEvent::DragEnded => None,
             ColorPickerEvent::HexChanged(raw) => {
                 self.hex_input = raw;
                 if let Some(rgb) = parse_hex_color(&self.hex_input) {
@@ -390,7 +392,7 @@ impl DragState {
             }
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if self.dragging => {
                 self.dragging = false;
-                None
+                Some(Action::publish(ColorPickerEvent::DragEnded))
             }
             _ => None,
         }

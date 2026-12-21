@@ -14,10 +14,13 @@ use hhailstorm::theme::FONT_UI;
 use hhailstorm_core::domain::Locale;
 use hhailstorm_core::matrix::PhysicalKey;
 use hhailstorm_core::storage::ProfileStore;
-use hhailstorm_hid::mock::{MockHidTransport, MockHotplug, MockObserver, NoopClock};
+use hhailstorm_hid::mock::{
+    MockHidTransport, MockHotplug, MockHotplugController, MockObserver, NoopClock,
+};
 use hhailstorm_hid::transport::HardwareConnection;
 use hhailstorm_hid::worker::{HardwareEvent, HardwareWorker};
 use iced::mouse;
+use iced::widget::Id;
 use iced::{Event, Point, Rectangle, Settings, Size};
 use iced_test::Simulator;
 use iced_test::selector::id as widget_id;
@@ -45,10 +48,11 @@ pub fn click_and_apply(app: &mut App, label: &str) {
     }
 }
 
-pub fn click_id_and_apply(app: &mut App, id_str: &'static str) {
+pub fn click_id_and_apply(app: &mut App, id_val: impl Into<Id>) {
+    let id = id_val.into();
     let mut ui = simulator_for(app);
-    ui.click(widget_id(id_str))
-        .unwrap_or_else(|e| panic!("failed to click id {id_str:?}: {e:?}"));
+    ui.click(widget_id(id.clone()))
+        .unwrap_or_else(|e| panic!("failed to click id {id:?}: {e:?}"));
     let msgs: Vec<Message> = ui.into_messages().collect();
     for msg in msgs {
         let _ = app.update(msg);
@@ -118,19 +122,14 @@ pub fn click_stage_key(app: &mut App, key: PhysicalKey) {
     }
 }
 
-pub fn setup_connected_app_with_store(
+pub fn connect_mock_app(
+    store: ProfileStore,
     epoch_ms: u16,
-    init_store: impl FnOnce(&mut ProfileStore),
-) -> (TempDir, App, MockObserver, NoopClock) {
-    let dir = TempDir::new().unwrap();
-    let mut store = ProfileStore::open(dir.path()).unwrap();
-    store.set_locale(Some(Locale::PtBr)).unwrap();
-    init_store(&mut store);
-
+) -> (App, MockObserver, NoopClock, MockHotplugController) {
     let mock = MockHidTransport::connected_hailstorm("/dev/hidraw6");
     let observer = mock.observer();
     let clock = NoopClock::new(epoch_ms);
-    let (hotplug, _hp_ctrl) = MockHotplug::new();
+    let (hotplug, hp_ctrl) = MockHotplug::new();
     let handle = HardwareWorker::spawn(mock, clock.clone(), hotplug);
 
     let mut app = App::new(store, handle);
@@ -140,5 +139,18 @@ pub fn setup_connected_app_with_store(
             HardwareEvent::ConnectionChanged(HardwareConnection::Connected(_))
         )
     });
+    (app, observer, clock, hp_ctrl)
+}
+
+pub fn setup_connected_app_with_store(
+    epoch_ms: u16,
+    init_store: impl FnOnce(&mut ProfileStore),
+) -> (TempDir, App, MockObserver, NoopClock) {
+    let dir = TempDir::new().unwrap();
+    let mut store = ProfileStore::open(dir.path()).unwrap();
+    store.set_locale(Some(Locale::PtBr)).unwrap();
+    init_store(&mut store);
+
+    let (app, observer, clock, _hp_ctrl) = connect_mock_app(store, epoch_ms);
     (dir, app, observer, clock)
 }

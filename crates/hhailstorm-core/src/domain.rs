@@ -848,6 +848,19 @@ impl ProfileLayers {
         self.custom_binding_count() != before
     }
 
+    /// Reverts every Macro Key Binding whose `macro_id` is absent from `macros` back to `Default`.
+    /// Returns the number of bindings reverted.
+    pub fn remove_dangling_macro_references(&mut self, macros: &MacroLibrary) -> usize {
+        let before = self.custom_binding_count();
+        let keep = |binding: &KeyBinding| match binding {
+            KeyBinding::Macro { macro_id } => macros.get(*macro_id).is_some(),
+            _ => true,
+        };
+        self.base.0.retain(|_, binding| keep(binding));
+        self.fn_layer.0.retain(|_, binding| keep(binding));
+        before - self.custom_binding_count()
+    }
+
     pub fn validate(&self) -> Result<(), KeyBindingError> {
         for (layer, map) in [(Layer::Base, &self.base), (Layer::Fn, &self.fn_layer)] {
             for (&key, binding) in &map.0 {
@@ -1156,14 +1169,38 @@ impl MacroLibrary {
 }
 
 /// Named host-side configuration bundling Lighting, Base/FN Layers, and Macro references.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Profile {
     pub id: Uuid,
     pub name: String,
     pub lighting: Lighting,
     #[serde(default)]
     pub layers: ProfileLayers,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawProfile {
+    id: Uuid,
+    name: String,
+    lighting: Lighting,
+    #[serde(default)]
+    layers: ProfileLayers,
+}
+
+impl<'de> Deserialize<'de> for Profile {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let raw = RawProfile::deserialize(deserializer)?;
+        if raw.name.trim().is_empty() {
+            return Err(de::Error::custom("Profile name cannot be empty"));
+        }
+        Ok(Self {
+            id: raw.id,
+            name: raw.name,
+            lighting: raw.lighting,
+            layers: raw.layers,
+        })
+    }
 }
 
 impl Profile {

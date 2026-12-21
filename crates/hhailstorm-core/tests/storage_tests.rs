@@ -706,3 +706,51 @@ fn multi_profile_crud_reorder_and_last_profile_delete_guard_persist_to_disk() {
         Err(StorageError::CannotDeleteLastProfile)
     ));
 }
+
+#[test]
+fn blank_profile_name_json_is_rejected_at_deserialize_and_quarantined() {
+    let dir = TempDir::new().unwrap();
+    let mut store = ProfileStore::open(dir.path()).unwrap();
+    let keep_id = store.active_profile().id;
+    let second = store.create_profile("Gaming").unwrap();
+    drop(store);
+
+    let bad_path = dir
+        .path()
+        .join("profiles")
+        .join(format!("{}.json", second.id));
+    let blank_name_json = fs::read_to_string(&bad_path)
+        .unwrap()
+        .replace("\"Gaming\"", "\"   \"");
+    fs::write(&bad_path, blank_name_json).unwrap();
+
+    let reopened = ProfileStore::open(dir.path()).unwrap();
+    assert_eq!(reopened.profiles().len(), 1);
+    assert_eq!(reopened.profiles()[0].id, keep_id);
+    assert!(reopened.warnings().iter().any(|w| matches!(
+        w,
+        StorageWarning::QuarantinedCorruptFile { path, reason, .. }
+            if path == &bad_path && reason.contains("cannot be empty")
+    )));
+}
+
+#[test]
+fn unsupported_macros_schema_aborts_before_mutating_corrupt_or_old_state_json() {
+    let dir = TempDir::new().unwrap();
+    let _store = ProfileStore::open(dir.path()).unwrap();
+
+    let state_path = dir.path().join("state.json");
+    let macros_path = dir.path().join("macros.json");
+    let broken_state = "{ broken state json";
+    fs::write(&state_path, broken_state).unwrap();
+    fs::write(&macros_path, r#"{"schema_version": 9, "macros": {}}"#).unwrap();
+
+    let err = ProfileStore::open(dir.path()).unwrap_err();
+    assert!(matches!(
+        err,
+        StorageError::UnsupportedSchemaVersion { found: 9, .. }
+    ));
+    // state.json must NOT have been quarantined or overwritten because open() aborted early
+    assert!(state_path.exists());
+    assert_eq!(fs::read_to_string(&state_path).unwrap(), broken_state);
+}

@@ -3,12 +3,12 @@
 use std::collections::BTreeSet;
 
 use hhailstorm_core::domain::{
-    ColorMode, Draft, DraftHistory, KeyBinding, Layer, Lighting, LightingEffect, Locale,
-    MAX_BRIGHTNESS, MAX_MACRO_EVENTS, MAX_MACRO_SLOTS, MAX_SPEED, Macro, MacroLibrary, Profile,
-    RgbColor, SyncState,
+    ColorMode, Draft, DraftHistory, DraftSnapshot, KeyBinding, Layer, Lighting, LightingEffect,
+    Locale, MAX_BRIGHTNESS, MAX_MACRO_EVENTS, MAX_MACRO_SLOTS, MAX_SPEED, Macro, MacroLibrary,
+    Profile, RgbColor, SyncState,
 };
 use hhailstorm_core::matrix::{PHYSICAL_KEY_COUNT, PhysicalKey};
-use hhailstorm_core::storage::{ProfileStore, StorageWarning};
+use hhailstorm_core::storage::{ProfileStore, StorageWarning, utc_iso8601_now};
 use hhailstorm_hid::transport::HardwareConnection;
 use hhailstorm_hid::worker::{HardwareEvent, HardwareHandle, PreviewMode};
 use iced::clipboard;
@@ -96,6 +96,18 @@ pub const fn status_pill(connection: &HardwareConnection, sync_state: SyncState)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PerKeyPaintAction {
+    Paint,
+    Erase,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StrokePhase {
+    Start,
+    Continue,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ApplyStrategy {
     Direct,
     Retry,
@@ -180,6 +192,7 @@ pub struct App {
     draft: Draft,
     draft_history: DraftHistory,
     in_per_key_stroke: bool,
+    in_color_drag: bool,
     hardware: HardwareHandle,
     connection: HardwareConnection,
     sync_state: SyncState,
@@ -187,9 +200,11 @@ pub struct App {
     screen: Screen,
     applying: bool,
     closing: bool,
+    pending_close: Option<window::Id>,
     pending_apply: Option<AppliedSnapshot>,
     last_applied: Option<AppliedSnapshot>,
     hardware_lighting: Option<Lighting>,
+    preview_revert_lighting: Option<Lighting>,
     active_modal: Option<ActiveModal>,
     profiles_ui: ProfilesUiState,
     macros: MacrosState,
@@ -225,6 +240,7 @@ impl App {
             draft,
             draft_history: DraftHistory::new(),
             in_per_key_stroke: false,
+            in_color_drag: false,
             hardware,
             connection: HardwareConnection::Disconnected,
             sync_state: SyncState::Disconnected,
@@ -232,9 +248,11 @@ impl App {
             screen: Screen::Lighting,
             applying: false,
             closing: false,
+            pending_close: None,
             pending_apply: None,
             last_applied: None,
             hardware_lighting: None,
+            preview_revert_lighting: None,
             active_modal: None,
             profiles_ui: ProfilesUiState::default(),
             macros,
@@ -338,6 +356,10 @@ impl App {
         self.closing
     }
 
+    pub fn has_pending_close(&self) -> bool {
+        self.pending_close.is_some()
+    }
+
     pub fn profiles(&self) -> &[Profile] {
         self.store.profiles()
     }
@@ -370,11 +392,20 @@ impl App {
         self.active_modal.is_some()
     }
 
+    fn is_ui_locked(&self) -> bool {
+        self.applying || self.closing || self.is_modal_open()
+    }
+
+    fn reset_drag_coalescing(&mut self) {
+        self.in_per_key_stroke = false;
+        self.in_color_drag = false;
+    }
+
     fn open_modal(&mut self, modal: ActiveModal) {
         self.key_bindings.collapse_popups();
         self.key_bindings.set_hovered(None);
         self.stage_hovered = None;
-        self.in_per_key_stroke = false;
+        self.reset_drag_coalescing();
         self.macros.stop_interactive_modes();
         self.profiles_ui.close_transient();
         self.active_modal = Some(modal);
@@ -402,7 +433,9 @@ impl App {
     }
 
     fn can_apply(&self) -> bool {
-        matches!(self.connection, HardwareConnection::Connected(_)) && !self.applying
+        matches!(self.connection, HardwareConnection::Connected(_))
+            && !self.applying
+            && !self.closing
     }
 
     fn can_live_preview(&self) -> bool {
@@ -413,21 +446,43 @@ impl App {
 
     fn send_live_preview(&mut self, mode: PreviewMode) {
         if self.can_live_preview() {
+            if self.preview_revert_lighting.is_none() {
+                self.preview_revert_lighting = Some(
+                    self.hardware_lighting
+                        .clone()
+                        .unwrap_or_else(|| self.draft.saved().lighting.clone()),
+                );
+            }
             let lighting = self.draft.working().lighting.clone();
             self.hardware_lighting = Some(lighting.clone());
             self.hardware.preview_lighting(lighting, mode);
         }
     }
 
-    fn revert_live_preview_to_saved(&mut self, lighting_changed: bool) {
+    /// Reverts temporary Live Preview LEDs on Draft discard. Returns `true` when an immediate
+    /// hardware revert packet was queued on the worker thread.
+    fn revert_live_preview_on_discard(&mut self, lighting_changed: bool) -> bool {
+        let target = self
+            .preview_revert_lighting
+            .take()
+            .unwrap_or_else(|| self.draft.saved().lighting.clone());
         if lighting_changed && self.can_live_preview() {
-            let saved = self.draft.saved().lighting.clone();
-            self.hardware_lighting = Some(saved.clone());
+            self.hardware_lighting = Some(target.clone());
             self.hardware
-                .preview_lighting(saved, PreviewMode::Immediate);
+                .preview_lighting(target, PreviewMode::Immediate);
+            true
         } else {
             self.hardware.cancel_preview();
+            false
         }
+    }
+
+    fn discard_draft_and_revert_preview(&mut self) -> bool {
+        let lighting_changed = self.draft.working().lighting != self.draft.saved().lighting;
+        self.draft.discard();
+        self.draft_history.clear();
+        self.reset_drag_coalescing();
+        self.revert_live_preview_on_discard(lighting_changed)
     }
 
     fn is_profile_synced(&self, profile: &Profile) -> bool {
@@ -469,15 +524,21 @@ impl App {
         }
     }
 
+    fn record_snapshot_before(&mut self, before: DraftSnapshot) {
+        self.reset_drag_coalescing();
+        self.draft_history.record_before_edit(before);
+    }
+
     fn record_draft_snapshot(&mut self) {
-        self.in_per_key_stroke = false;
-        self.draft_history.record_before_edit(self.draft.snapshot());
+        let before = self.draft.snapshot();
+        self.record_snapshot_before(before);
     }
 
     fn load_active_profile_into_draft(&mut self) {
         self.draft = Draft::new(self.store.active_profile().clone());
         self.draft_history.clear();
-        self.in_per_key_stroke = false;
+        self.reset_drag_coalescing();
+        self.preview_revert_lighting = None;
         self.lighting_color_picker
             .sync_external(self.draft.working().lighting.color);
         let _ = self.lighting_color_picker.collapse();
@@ -612,10 +673,14 @@ impl App {
     }
 
     fn apply_draft_undo_redo(&mut self, undo: bool) {
-        if self.applying || self.is_modal_open() {
+        if self.is_ui_locked()
+            || self.profiles_ui.is_renaming()
+            || self.macros.is_renaming()
+            || self.macros.is_recording()
+        {
             return;
         }
-        self.in_per_key_stroke = false;
+        self.reset_drag_coalescing();
         let current = self.draft.snapshot();
         let next = if undo {
             self.draft_history.undo(current)
@@ -837,8 +902,7 @@ impl App {
                     .is_ok()
                 {
                     if self.draft.snapshot() != before {
-                        self.in_per_key_stroke = false;
-                        self.draft_history.record_before_edit(before);
+                        self.record_snapshot_before(before);
                     }
                     self.key_bindings
                         .sync_from_layers(&self.draft.working().layers);
@@ -866,8 +930,7 @@ impl App {
             .is_ok()
         {
             if self.draft.snapshot() != before {
-                self.in_per_key_stroke = false;
-                self.draft_history.record_before_edit(before);
+                self.record_snapshot_before(before);
             }
             self.macros.stop_interactive_modes();
             self.key_bindings
@@ -902,6 +965,7 @@ impl App {
         match self.store.save_profile(self.draft.working()) {
             Ok(()) => {
                 self.draft.mark_saved();
+                self.preview_revert_lighting = None;
                 self.storage_error = None;
                 true
             }
@@ -978,14 +1042,19 @@ impl App {
     /// Direct brush painting or erasing clears any active Quick Zone / multi-selection so
     /// subsequent color changes adjust the brush without overwriting previously painted or
     /// erased keys.
-    fn paint_or_erase_stage_key(&mut self, key: PhysicalKey, erase: bool, continuing_drag: bool) {
-        let color = if erase {
-            RgbColor::BLACK
-        } else {
-            self.per_key.brush_color()
+    fn paint_or_erase_stage_key(
+        &mut self,
+        key: PhysicalKey,
+        action: PerKeyPaintAction,
+        phase: StrokePhase,
+    ) {
+        let color = match action {
+            PerKeyPaintAction::Paint => self.per_key.brush_color(),
+            PerKeyPaintAction::Erase => RgbColor::BLACK,
         };
         self.clear_stage_selection();
-        if !continuing_drag {
+        self.in_color_drag = false;
+        if phase == StrokePhase::Start {
             self.in_per_key_stroke = false;
         }
         let record_undo = !self.in_per_key_stroke;
@@ -996,16 +1065,15 @@ impl App {
         }
     }
 
-    fn apply_active_per_key_tool(
-        &mut self,
-        key: PhysicalKey,
-        allow_eyedropper: bool,
-        continuing_drag: bool,
-    ) {
+    fn apply_active_per_key_tool(&mut self, key: PhysicalKey, phase: StrokePhase) {
         match self.per_key.tool {
-            PerKeyTool::Paint => self.paint_or_erase_stage_key(key, false, continuing_drag),
-            PerKeyTool::Erase => self.paint_or_erase_stage_key(key, true, continuing_drag),
-            PerKeyTool::Eyedropper if allow_eyedropper => {
+            PerKeyTool::Paint => {
+                self.paint_or_erase_stage_key(key, PerKeyPaintAction::Paint, phase)
+            }
+            PerKeyTool::Erase => {
+                self.paint_or_erase_stage_key(key, PerKeyPaintAction::Erase, phase)
+            }
+            PerKeyTool::Eyedropper if phase == StrokePhase::Start => {
                 let sampled = self.draft.working().lighting.per_key.color_or_black(key);
                 self.per_key.sample_color(sampled);
             }
@@ -1016,10 +1084,10 @@ impl App {
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::SelectScreen(screen) => {
-                if !self.applying && !self.is_modal_open() {
+                if !self.is_ui_locked() {
                     self.screen = screen;
                     self.stage_hovered = None;
-                    self.in_per_key_stroke = false;
+                    self.reset_drag_coalescing();
                     let _ = self.lighting_color_picker.collapse();
                     self.key_bindings.collapse_popups();
                     self.key_bindings.set_hovered(None);
@@ -1040,7 +1108,7 @@ impl App {
                 }
             }
             Message::SelectEffect(effect) => {
-                if !self.applying && self.draft.working().lighting.effect != effect {
+                if !self.is_ui_locked() && self.draft.working().lighting.effect != effect {
                     self.record_draft_snapshot();
                     self.draft.working_mut().lighting.effect = effect;
                     let lighting = &self.draft.working().lighting;
@@ -1052,7 +1120,7 @@ impl App {
                 }
             }
             Message::SelectColorMode(mode) => {
-                if !self.applying
+                if !self.is_ui_locked()
                     && self.draft.working().lighting.effect.supports_color_mode()
                     && self.draft.working().lighting.color_mode != mode
                 {
@@ -1066,19 +1134,33 @@ impl App {
                 }
             }
             Message::ColorPicker(ev) => {
+                if matches!(ev, ColorPickerEvent::DragEnded) {
+                    self.in_color_drag = false;
+                    return Task::none();
+                }
+                let is_drag = is_color_picker_drag(&ev);
                 let preview_mode = color_picker_preview_mode(&ev);
-                if !self.applying
+                if !self.is_ui_locked()
                     && let Some(color) = self.lighting_color_picker.update(ev)
                     && self.draft.working().lighting.color != color
                 {
-                    self.record_draft_snapshot();
+                    if is_drag {
+                        self.in_per_key_stroke = false;
+                        if !self.in_color_drag {
+                            self.draft_history.record_before_edit(self.draft.snapshot());
+                            self.in_color_drag = true;
+                        }
+                    } else {
+                        self.record_draft_snapshot();
+                    }
                     self.draft.working_mut().lighting.color = color;
                     self.send_live_preview(preview_mode);
                     self.refresh_sync_after_edit();
                 }
             }
             Message::ActivateCustomEffect => {
-                if !self.applying && self.draft.working().lighting.effect != LightingEffect::Custom
+                if !self.is_ui_locked()
+                    && self.draft.working().lighting.effect != LightingEffect::Custom
                 {
                     self.record_draft_snapshot();
                     self.draft.working_mut().lighting.effect = LightingEffect::Custom;
@@ -1087,27 +1169,35 @@ impl App {
                 }
             }
             Message::SelectPerKeyTool(tool) => {
-                if !self.applying {
+                if !self.is_ui_locked() {
+                    self.reset_drag_coalescing();
                     self.per_key.tool = tool;
                 }
             }
             Message::SelectQuickZone(zone) => {
-                if !self.applying {
+                if !self.is_ui_locked() {
+                    self.reset_drag_coalescing();
                     self.stage_selection
                         .select_keys(zone.keys().iter().copied());
                     self.per_key.active_zone = Some(zone);
                 }
             }
             Message::PerKeyColorPicker(ev) => {
+                if matches!(ev, ColorPickerEvent::DragEnded) {
+                    self.in_color_drag = false;
+                    return Task::none();
+                }
+                let is_drag = is_color_picker_drag(&ev);
                 let preview_mode = color_picker_preview_mode(&ev);
-                if !self.applying
+                if !self.is_ui_locked()
                     && let Some(color) = self.per_key.color_picker.update(ev)
                     && !self.stage_selection.is_empty()
                 {
                     let keys: Vec<PhysicalKey> =
                         self.stage_selection.keys().iter().copied().collect();
                     self.in_per_key_stroke = false;
-                    let _ = self.apply_per_key_mutation(preview_mode, true, |map| {
+                    let record_undo = !is_drag || !self.in_color_drag;
+                    if self.apply_per_key_mutation(preview_mode, record_undo, |map| {
                         let mut changed = false;
                         for key in keys {
                             if map.set(key, color) {
@@ -1115,19 +1205,21 @@ impl App {
                             }
                         }
                         changed
-                    });
+                    }) {
+                        self.in_color_drag = is_drag;
+                    }
                 }
             }
             Message::ClearAllPerKey => {
-                if !self.applying {
-                    self.in_per_key_stroke = false;
+                if !self.is_ui_locked() {
+                    self.reset_drag_coalescing();
                     let _ = self
                         .apply_per_key_mutation(PreviewMode::Immediate, true, |map| map.clear());
                 }
             }
             Message::FillAllPerKey => {
-                if !self.applying {
-                    self.in_per_key_stroke = false;
+                if !self.is_ui_locked() {
+                    self.reset_drag_coalescing();
                     let color = self.per_key.brush_color();
                     let _ = self.apply_per_key_mutation(PreviewMode::Immediate, true, |map| {
                         map.fill_all(color)
@@ -1135,7 +1227,7 @@ impl App {
                 }
             }
             Message::ToggleLedPower(on) => {
-                if !self.applying && self.draft.working().lighting.is_led_on() != on {
+                if !self.is_ui_locked() && self.draft.working().lighting.is_led_on() != on {
                     self.record_draft_snapshot();
                     self.draft.set_led_power(on);
                     self.send_live_preview(PreviewMode::Immediate);
@@ -1144,7 +1236,7 @@ impl App {
             }
             Message::SetBrightness(bright) => {
                 let clamped = bright.min(MAX_BRIGHTNESS);
-                if !self.applying && self.draft.working().lighting.brightness != clamped {
+                if !self.is_ui_locked() && self.draft.working().lighting.brightness != clamped {
                     self.record_draft_snapshot();
                     self.draft.set_brightness(clamped);
                     self.send_live_preview(PreviewMode::Debounced);
@@ -1153,7 +1245,7 @@ impl App {
             }
             Message::SetSpeed(speed) => {
                 let clamped = speed.min(MAX_SPEED);
-                if !self.applying
+                if !self.is_ui_locked()
                     && self.draft.working().lighting.effect.supports_speed()
                     && self.draft.working().lighting.speed != clamped
                 {
@@ -1164,26 +1256,25 @@ impl App {
                 }
             }
             Message::KeyBindings(ev) => {
-                if !self.applying {
+                if !self.is_ui_locked() {
                     let before = self.draft.snapshot();
                     let changed = self
                         .key_bindings
                         .update(ev, &mut self.draft.working_mut().layers);
                     if changed {
-                        self.in_per_key_stroke = false;
-                        self.draft_history.record_before_edit(before);
+                        self.record_snapshot_before(before);
                         self.refresh_sync_after_edit();
                     }
                     self.refresh_stage_state();
                 }
             }
             Message::Macros(ev) => {
-                if !self.applying && !self.is_modal_open() {
+                if !self.is_ui_locked() {
                     self.update_macros(ev);
                 }
             }
             Message::Profile(ev) => {
-                if !self.applying && !self.is_modal_open() {
+                if !self.is_ui_locked() {
                     self.update_profiles(ev);
                 }
             }
@@ -1196,12 +1287,7 @@ impl App {
             }
             Message::ConfirmProfileSwitchDiscard => {
                 if let Some(ActiveModal::DirtyProfileSwitch(target)) = self.active_modal.take() {
-                    let lighting_changed =
-                        self.draft.working().lighting != self.draft.saved().lighting;
-                    self.draft.discard();
-                    self.draft_history.clear();
-                    self.in_per_key_stroke = false;
-                    self.revert_live_preview_to_saved(lighting_changed);
+                    let _ = self.discard_draft_and_revert_preview();
                     self.perform_profile_switch(target);
                 }
             }
@@ -1229,15 +1315,16 @@ impl App {
                     if self.is_macro_dirty() {
                         self.macros.discard_working(self.store.macros());
                     }
-                    if self.draft.is_dirty() {
-                        let lighting_changed =
-                            self.draft.working().lighting != self.draft.saved().lighting;
-                        self.draft.discard();
-                        self.draft_history.clear();
-                        self.in_per_key_stroke = false;
-                        self.revert_live_preview_to_saved(lighting_changed);
-                    }
+                    let awaiting_preview_revert = if self.draft.is_dirty() {
+                        self.discard_draft_and_revert_preview()
+                    } else {
+                        false
+                    };
                     self.closing = true;
+                    if awaiting_preview_revert {
+                        self.pending_close = Some(window_id);
+                        return Task::none();
+                    }
                     return window::close(window_id);
                 }
             }
@@ -1263,17 +1350,13 @@ impl App {
                 }
             }
             Message::DiscardDraft => {
-                if !self.applying && self.is_macro_dirty() {
+                if !self.is_ui_locked() && self.is_macro_dirty() {
                     self.macros.discard_working(self.store.macros());
                     self.storage_error = None;
                     self.refresh_stage_state();
                 }
-                if !self.applying && self.draft.is_dirty() {
-                    let lighting_changed =
-                        self.draft.working().lighting != self.draft.saved().lighting;
-                    self.draft.discard();
-                    self.draft_history.clear();
-                    self.in_per_key_stroke = false;
+                if !self.is_ui_locked() && self.draft.is_dirty() {
+                    let _ = self.discard_draft_and_revert_preview();
                     self.lighting_color_picker
                         .sync_external(self.draft.working().lighting.color);
                     let _ = self.lighting_color_picker.collapse();
@@ -1282,21 +1365,20 @@ impl App {
                     self.key_bindings
                         .sync_from_layers(&self.draft.working().layers);
                     self.refresh_stage_state();
-                    self.revert_live_preview_to_saved(lighting_changed);
                     self.refresh_sync_after_edit();
                 }
             }
             Message::SaveDraft => {
-                if !self.applying && self.is_macro_dirty() {
+                if !self.is_ui_locked() && self.is_macro_dirty() {
                     let _ = self.persist_working_macro();
                     self.refresh_stage_state();
                 }
-                if !self.applying && self.draft.is_dirty() {
+                if !self.is_ui_locked() && self.draft.is_dirty() {
                     let _ = self.persist_draft();
                 }
             }
             Message::ApplyToKeyboard => {
-                if self.can_apply() {
+                if !self.is_modal_open() && self.can_apply() {
                     self.request_apply(ApplyStrategy::Direct);
                 }
             }
@@ -1304,7 +1386,7 @@ impl App {
                 if let Some(ActiveModal::ZeroFnApply(strategy)) = self.active_modal.take() {
                     let allowed = match strategy {
                         ApplyStrategy::Direct => self.can_apply(),
-                        ApplyStrategy::Retry => !self.applying,
+                        ApplyStrategy::Retry => !self.applying && !self.closing,
                     };
                     if allowed {
                         self.start_apply(strategy);
@@ -1315,7 +1397,7 @@ impl App {
                 self.active_modal = None;
             }
             Message::RetryApply => {
-                if !self.applying {
+                if !self.is_ui_locked() {
                     self.request_apply(ApplyStrategy::Retry);
                 }
             }
@@ -1326,7 +1408,7 @@ impl App {
                 }
             }
             Message::RecheckHardware => {
-                if !self.applying {
+                if !self.is_ui_locked() {
                     self.udev_command_copied = false;
                     self.hardware.probe();
                 }
@@ -1378,6 +1460,7 @@ impl App {
                             self.sync_state = SyncState::Unknown;
                             self.last_applied = None;
                             self.hardware_lighting = None;
+                            self.preview_revert_lighting = None;
                         }
                         HardwareConnection::Disconnected
                         | HardwareConnection::PermissionDenied(_) => {
@@ -1392,14 +1475,23 @@ impl App {
                             self.pending_apply = None;
                             self.last_applied = None;
                             self.hardware_lighting = None;
+                            self.preview_revert_lighting = None;
+                            if let Some(window_id) = self.pending_close.take() {
+                                self.connection = conn;
+                                return window::close(window_id);
+                            }
                         }
                     }
                     self.connection = conn;
                 }
-                HardwareEvent::LivePreviewSent => {}
+                HardwareEvent::LivePreviewSent => {
+                    if let Some(window_id) = self.pending_close.take() {
+                        return window::close(window_id);
+                    }
+                }
                 HardwareEvent::ApplyStarted => {
                     self.applying = true;
-                    self.in_per_key_stroke = false;
+                    self.reset_drag_coalescing();
                     self.key_bindings.collapse_popups();
                     self.key_bindings.set_hovered(None);
                     self.macros.stop_interactive_modes();
@@ -1417,6 +1509,7 @@ impl App {
                         .last_applied
                         .as_ref()
                         .map(|a| a.profile.lighting.clone());
+                    self.preview_revert_lighting = None;
                     self.sync_state = SyncState::Synced;
                     self.apply_error = None;
                     let profile_id = self.draft.working().id;
@@ -1432,6 +1525,7 @@ impl App {
                     self.pending_apply = None;
                     self.last_applied = None;
                     self.hardware_lighting = None;
+                    self.preview_revert_lighting = None;
                     self.connection = connection;
                     self.sync_state = match self.connection {
                         HardwareConnection::Connected(_) => SyncState::Unknown,
@@ -1448,13 +1542,14 @@ impl App {
                 }
             },
             Message::StageEvent(event) => {
-                if self.applying || self.is_modal_open() {
+                if self.is_ui_locked() {
                     return Task::none();
                 }
                 match (self.screen, event) {
                     (Screen::Lighting, StageEvent::StageClicked) => {
                         self.screen = Screen::PerKeyRgb;
                         self.stage_hovered = None;
+                        self.reset_drag_coalescing();
                         let _ = self.lighting_color_picker.collapse();
                         self.refresh_stage_state();
                     }
@@ -1473,20 +1568,28 @@ impl App {
                         },
                     ) => {
                         if right_button {
-                            self.paint_or_erase_stage_key(key, true, false);
+                            self.paint_or_erase_stage_key(
+                                key,
+                                PerKeyPaintAction::Erase,
+                                StrokePhase::Start,
+                            );
                         } else if shift {
-                            self.in_per_key_stroke = false;
+                            self.reset_drag_coalescing();
                             self.stage_selection.click(key, true);
                             self.per_key.active_zone = None;
                         } else {
-                            self.apply_active_per_key_tool(key, true, false);
+                            self.apply_active_per_key_tool(key, StrokePhase::Start);
                         }
                     }
                     (Screen::PerKeyRgb, StageEvent::DragKey { key, erase }) => {
                         if erase {
-                            self.paint_or_erase_stage_key(key, true, true);
+                            self.paint_or_erase_stage_key(
+                                key,
+                                PerKeyPaintAction::Erase,
+                                StrokePhase::Continue,
+                            );
                         } else {
-                            self.apply_active_per_key_tool(key, false, true);
+                            self.apply_active_per_key_tool(key, StrokePhase::Continue);
                         }
                     }
                     (Screen::PerKeyRgb, StageEvent::DragEnded) => {
@@ -1637,74 +1740,41 @@ impl App {
     }
 
     fn view_profile_switch_modal(&self, s: Strings) -> Element<'_, Message> {
-        confirm_modal(
+        dirty_choice_modal(
             s.modal_dirty_profile_title,
-            s.modal_dirty_profile_body.to_string(),
-            vec![
-                modal_button(
-                    s.modal_cancel,
-                    ModalButtonKind::Secondary,
-                    Message::CancelModal,
-                ),
-                modal_button(
-                    s.modal_dirty_profile_discard,
-                    ModalButtonKind::Secondary,
-                    Message::ConfirmProfileSwitchDiscard,
-                ),
-                modal_button(
-                    s.modal_dirty_profile_save,
-                    ModalButtonKind::Primary,
-                    Message::ConfirmProfileSwitchSave,
-                ),
-            ],
+            s.modal_dirty_profile_body,
+            s.modal_cancel,
+            (
+                s.modal_dirty_profile_discard,
+                Message::ConfirmProfileSwitchDiscard,
+            ),
+            (
+                s.modal_dirty_profile_save,
+                Message::ConfirmProfileSwitchSave,
+            ),
         )
     }
 
     fn view_window_close_modal(&self, s: Strings) -> Element<'_, Message> {
-        confirm_modal(
+        dirty_choice_modal(
             s.modal_dirty_close_title,
-            s.modal_dirty_close_body.to_string(),
-            vec![
-                modal_button(
-                    s.modal_cancel,
-                    ModalButtonKind::Secondary,
-                    Message::CancelModal,
-                ),
-                modal_button(
-                    s.modal_dirty_close_discard,
-                    ModalButtonKind::Secondary,
-                    Message::ConfirmCloseDiscard,
-                ),
-                modal_button(
-                    s.modal_dirty_close_save,
-                    ModalButtonKind::Primary,
-                    Message::ConfirmCloseSave,
-                ),
-            ],
+            s.modal_dirty_close_body,
+            s.modal_cancel,
+            (s.modal_dirty_close_discard, Message::ConfirmCloseDiscard),
+            (s.modal_dirty_close_save, Message::ConfirmCloseSave),
         )
     }
 
     fn view_macro_switch_modal(&self, s: Strings) -> Element<'_, Message> {
-        confirm_modal(
+        dirty_choice_modal(
             s.modal_dirty_macro_title,
-            s.modal_dirty_macro_body.to_string(),
-            vec![
-                modal_button(
-                    s.modal_cancel,
-                    ModalButtonKind::Secondary,
-                    Message::CancelModal,
-                ),
-                modal_button(
-                    s.modal_dirty_macro_discard,
-                    ModalButtonKind::Secondary,
-                    Message::ConfirmMacroSwitchDiscard,
-                ),
-                modal_button(
-                    s.modal_dirty_macro_save,
-                    ModalButtonKind::Primary,
-                    Message::ConfirmMacroSwitchSave,
-                ),
-            ],
+            s.modal_dirty_macro_body,
+            s.modal_cancel,
+            (
+                s.modal_dirty_macro_discard,
+                Message::ConfirmMacroSwitchDiscard,
+            ),
+            (s.modal_dirty_macro_save, Message::ConfirmMacroSwitchSave),
         )
     }
 
@@ -2574,10 +2644,18 @@ impl App {
     }
 }
 
+fn is_color_picker_drag(ev: &ColorPickerEvent) -> bool {
+    matches!(
+        ev,
+        ColorPickerEvent::SetSv { .. } | ColorPickerEvent::SetHue(_)
+    )
+}
+
 fn color_picker_preview_mode(ev: &ColorPickerEvent) -> PreviewMode {
     match ev {
         ColorPickerEvent::SetSv { .. } | ColorPickerEvent::SetHue(_) => PreviewMode::Debounced,
         ColorPickerEvent::ToggleExpanded
+        | ColorPickerEvent::DragEnded
         | ColorPickerEvent::HexChanged(_)
         | ColorPickerEvent::SelectPreset(_) => PreviewMode::Immediate,
     }
@@ -2601,32 +2679,6 @@ pub(crate) fn telemetry_card<'a>(label: &'static str, value: String) -> Element<
     .padding(Padding::from([10, 12]))
     .style(theme::card_container)
     .into()
-}
-
-fn utc_iso8601_now() -> String {
-    let secs = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    let days = (secs / 86_400) as i64;
-    let rem = secs % 86_400;
-    let hour = rem / 3_600;
-    let minute = (rem % 3_600) / 60;
-    let second = rem % 60;
-
-    // Howard Hinnant's civil_from_days algorithm (Gregorian UTC date from Unix epoch days).
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097) as u64;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let y = yoe as i64 + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = y + i64::from(month <= 2);
-
-    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z")
 }
 
 #[derive(Clone)]
@@ -2658,11 +2710,8 @@ fn hardware_event_stream(
     ))
 }
 
-fn shortcut_key_event(
-    event: Event,
-    status: EventStatus,
-    _window: iced::window::Id,
-) -> Option<Message> {
+/// Maps a keyboard window event to an application [`Shortcut`] when uncaptured by a widget.
+pub fn shortcut_from_event(event: Event, status: EventStatus) -> Option<Shortcut> {
     if status == EventStatus::Captured {
         return None;
     }
@@ -2676,16 +2725,10 @@ fn shortcut_key_event(
             repeat: false,
             ..
         } => match key {
-            Key::Character(ref c) if c.eq_ignore_ascii_case("s") => {
-                Some(Message::Shortcut(Shortcut::Save))
-            }
-            Key::Named(Named::Enter) => Some(Message::Shortcut(Shortcut::Apply)),
-            Key::Character(ref c) if c.eq_ignore_ascii_case("z") => {
-                Some(Message::Shortcut(Shortcut::Undo))
-            }
-            Key::Character(ref c) if c.eq_ignore_ascii_case("y") => {
-                Some(Message::Shortcut(Shortcut::Redo))
-            }
+            Key::Character(ref c) if c.eq_ignore_ascii_case("s") => Some(Shortcut::Save),
+            Key::Named(Named::Enter) => Some(Shortcut::Apply),
+            Key::Character(ref c) if c.eq_ignore_ascii_case("z") => Some(Shortcut::Undo),
+            Key::Character(ref c) if c.eq_ignore_ascii_case("y") => Some(Shortcut::Redo),
             _ => None,
         },
         keyboard::Event::KeyPressed {
@@ -2694,16 +2737,24 @@ fn shortcut_key_event(
             repeat: false,
             ..
         } if modifiers == (Modifiers::CTRL | Modifiers::SHIFT) && c.eq_ignore_ascii_case("z") => {
-            Some(Message::Shortcut(Shortcut::Redo))
+            Some(Shortcut::Redo)
         }
         keyboard::Event::KeyPressed {
             key: Key::Named(Named::Escape),
             modifiers,
             repeat: false,
             ..
-        } if modifiers.is_empty() => Some(Message::Shortcut(Shortcut::Escape)),
+        } if modifiers.is_empty() => Some(Shortcut::Escape),
         _ => None,
     }
+}
+
+fn shortcut_key_event(
+    event: Event,
+    status: EventStatus,
+    _window: iced::window::Id,
+) -> Option<Message> {
+    shortcut_from_event(event, status).map(Message::Shortcut)
 }
 
 fn record_key_event(
@@ -2769,6 +2820,28 @@ fn modal_button(
         ModalButtonKind::Primary => btn.style(theme::primary_button(true)).into(),
         ModalButtonKind::Danger => btn.style(theme::danger_button(true)).into(),
     }
+}
+
+fn dirty_choice_modal<'a>(
+    title: &'static str,
+    body: &'static str,
+    cancel_label: &'static str,
+    discard: (&'static str, Message),
+    save: (&'static str, Message),
+) -> Element<'a, Message> {
+    confirm_modal(
+        title,
+        body.to_string(),
+        vec![
+            modal_button(
+                cancel_label,
+                ModalButtonKind::Secondary,
+                Message::CancelModal,
+            ),
+            modal_button(discard.0, ModalButtonKind::Secondary, discard.1),
+            modal_button(save.0, ModalButtonKind::Primary, save.1),
+        ],
+    )
 }
 
 fn confirm_modal<'a>(

@@ -3,11 +3,14 @@
 //! Matches `docs/design/ui-spec.md` §3.1.
 
 use hhailstorm_core::domain::Profile;
-use iced::widget::{Id, button, column, container, row, scrollable, space, text, text_input};
+use iced::widget::{
+    Id, button, column, container, mouse_area, row, scrollable, space, text, text_input,
+};
 use iced::{Alignment, Element, Fill, Padding};
 use uuid::Uuid;
 
 use crate::i18n::Strings;
+use crate::macros::next_duplicate_label;
 use crate::theme::{
     self, AG_TEXT, AG_TEXT_MUTED, FONT_MONO, FONT_UI, FONT_UI_MEDIUM, FONT_UI_SEMIBOLD,
     STATUS_SYNCED, STATUS_WARN,
@@ -63,6 +66,10 @@ impl ProfilesUiState {
     pub(crate) fn close_transient(&mut self) {
         self.open_menu = None;
         self.rename = None;
+    }
+
+    pub(crate) fn is_renaming(&self) -> bool {
+        self.rename.is_some()
     }
 
     pub(crate) fn cancel_transient(&mut self) -> bool {
@@ -152,17 +159,9 @@ pub(crate) fn next_duplicate_profile_name(
     suffix: &str,
     profiles: &[Profile],
 ) -> String {
-    let first = format!("{base_name} ({suffix})");
-    if !profiles.iter().any(|p| p.name == first) {
-        return first;
-    }
-    for n in 2usize.. {
-        let candidate = format!("{base_name} ({suffix} {n})");
-        if !profiles.iter().any(|p| p.name == candidate) {
-            return candidate;
-        }
-    }
-    first
+    next_duplicate_label(base_name, suffix, |candidate| {
+        profiles.iter().any(|p| p.name == candidate)
+    })
 }
 
 pub(crate) fn view_profiles_section<'a>(
@@ -263,6 +262,11 @@ pub(crate) fn view_profiles_section<'a>(
             select_btn = select_btn.on_press(ProfileEvent::Select(profile.id));
         }
 
+        let mut select_area = mouse_area(select_btn);
+        if !locked {
+            select_area = select_area.on_right_press(ProfileEvent::ToggleMenu(profile.id));
+        }
+
         let mut menu_btn = button(text("···").size(12).font(FONT_MONO))
             .padding(Padding::from([7, 7]))
             .style(theme::nav_button(menu_open));
@@ -273,7 +277,7 @@ pub(crate) fn view_profiles_section<'a>(
         let menu_trigger = container(menu_btn).id(Id::from(profile_menu_button_id(idx)));
 
         let mut entry = column![
-            row![select_btn, menu_trigger]
+            row![select_area, menu_trigger]
                 .spacing(4)
                 .align_y(Alignment::Center)
                 .width(Fill)

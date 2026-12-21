@@ -1,6 +1,7 @@
 use std::fs;
 
-use hhailstorm::app::{App, Message, STAGE_CANVAS_ID, Screen, Shortcut};
+use hhailstorm::app::{App, Message, STAGE_CANVAS_ID, Screen, Shortcut, shortcut_from_event};
+use hhailstorm::color_picker::ColorPickerEvent;
 use hhailstorm::key_bindings::KeyBindingsEvent;
 use hhailstorm::profiles::{PROFILE_RENAME_INPUT_ID, ProfileEvent, profile_menu_button_id};
 use hhailstorm_core::domain::{
@@ -9,29 +10,24 @@ use hhailstorm_core::domain::{
 use hhailstorm_core::matrix::PhysicalKey;
 use hhailstorm_core::protocol::Opcode;
 use hhailstorm_core::storage::{ProfileStore, StorageWarning};
-use hhailstorm_hid::mock::{MockHidTransport, MockHotplug, NoopClock};
 use hhailstorm_hid::transport::HardwareConnection;
-use hhailstorm_hid::worker::{HardwareEvent, HardwareWorker};
+use hhailstorm_hid::worker::HardwareEvent;
+use iced::event::Status as EventStatus;
+use iced::keyboard::{self, Key, Modifiers, key::Named};
 use iced::mouse;
 use iced::window;
+use iced::{Event, Point};
 use iced_test::selector::id as widget_id;
 use tempfile::TempDir;
 use uuid::Uuid;
 
 use super::common::{
-    click_and_apply, click_stage_key, drag_across, pump_until, setup_connected_app_with_store,
-    simulator_for, stage_key_point,
+    click_and_apply, click_at, click_id_and_apply, click_stage_key, connect_mock_app, drag_across,
+    pump_until, setup_connected_app_with_store, simulator_for, stage_key_point,
 };
 
 fn click_profile_menu(app: &mut App, index: usize) {
-    let menu_id = profile_menu_button_id(index);
-    let mut ui = simulator_for(app);
-    ui.click(widget_id(menu_id.clone()))
-        .unwrap_or_else(|e| panic!("failed to click {menu_id}: {e:?}"));
-    let msgs: Vec<Message> = ui.into_messages().collect();
-    for msg in msgs {
-        let _ = app.update(msg);
-    }
+    click_id_and_apply(app, profile_menu_button_id(index));
 }
 
 #[test]
@@ -133,7 +129,24 @@ fn sidebar_crud_create_rename_duplicate_reorder_and_delete_guard() {
     click_profile_menu(&mut app, 1);
     click_and_apply(&mut app, "Excluir");
     assert_eq!(app.profiles().len(), 1);
-    click_profile_menu(&mut app, 0);
+
+    // Right-clicking the remaining profile row also opens its action menu
+    {
+        let mut ui = simulator_for(&app);
+        let bounds = ui.find("Padrão").unwrap().visible_bounds().unwrap();
+        click_at(
+            &mut ui,
+            mouse::Button::Right,
+            Point::new(
+                bounds.x + bounds.width * 0.5,
+                bounds.y + bounds.height * 0.5,
+            ),
+        );
+        let msgs: Vec<Message> = ui.into_messages().collect();
+        for msg in msgs {
+            let _ = app.update(msg);
+        }
+    }
     click_and_apply(&mut app, "Excluir");
     assert_eq!(app.profiles().len(), 1);
 
@@ -151,18 +164,7 @@ fn synced_marker_and_sync_state_restore_on_unmodified_switch_back() {
     store.save_profile(&gaming).unwrap();
     let gaming_id = gaming.id;
 
-    let mock = MockHidTransport::connected_hailstorm("/dev/hidraw6");
-    let observer = mock.observer();
-    let (hotplug, hp_ctrl) = MockHotplug::new();
-    let handle = HardwareWorker::spawn(mock, NoopClock::new(0x2222), hotplug);
-
-    let mut app = App::new(store, handle);
-    pump_until(&mut app, |ev| {
-        matches!(
-            ev,
-            HardwareEvent::ConnectionChanged(HardwareConnection::Connected(_))
-        )
-    });
+    let (mut app, observer, _clock, hp_ctrl) = connect_mock_app(store, 0x2222);
 
     // Apply Padrão -> Synced
     click_and_apply(&mut app, "Aplicar no Teclado");
@@ -288,6 +290,31 @@ fn dirty_profile_switch_modal_handles_esc_discard_with_preview_revert_and_save()
     click_and_apply(&mut app, "Padrão");
     assert_eq!(app.sync_state(), SyncState::Synced);
 
+    // Switch to unapplied Gaming (Aurora), make a dirty Neon edit (Live Preview -> Neon),
+    // then switch back to Padrão via "Descartar e trocar": hardware LEDs must revert to
+    // Padrão's previously applied Wave (not Gaming's unapplied Aurora) so Padrão stays Synced!
+    click_and_apply(&mut app, "Gaming");
+    assert_eq!(app.sync_state(), SyncState::OutOfSync);
+    click_and_apply(&mut app, "Neon");
+    pump_until(&mut app, |ev| matches!(ev, HardwareEvent::LivePreviewSent));
+    click_and_apply(&mut app, "Padrão");
+    assert!(app.is_profile_switch_modal_open());
+    // Clicking "Cancelar" keeps us on Gaming with dirty Neon Draft
+    click_and_apply(&mut app, "Cancelar");
+    assert!(!app.is_profile_switch_modal_open());
+    assert_eq!(app.draft().working().id, gaming_id);
+    assert!(app.draft().is_dirty());
+    // Now discard and switch back to Padrão
+    click_and_apply(&mut app, "Padrão");
+    click_and_apply(&mut app, "Descartar e trocar");
+    pump_until(&mut app, |ev| matches!(ev, HardwareEvent::LivePreviewSent));
+    assert_eq!(app.draft().working().id, padrao_id);
+    assert_eq!(
+        observer.recorded_reports().last().unwrap()[6],
+        LightingEffect::Wave.wire_id()
+    );
+    assert_eq!(app.sync_state(), SyncState::Synced);
+
     // Dirty Padrão with Radar, switch to Gaming, and choose "Salvar e trocar"
     click_and_apply(&mut app, "Radar");
     pump_until(&mut app, |ev| matches!(ev, HardwareEvent::LivePreviewSent));
@@ -344,8 +371,16 @@ fn dirty_window_close_modal_handles_clean_close_esc_discard_and_save() {
 
         let _ = app.update(Message::WindowCloseRequested(win_id));
         click_and_apply(&mut app, "Descartar e sair");
-        pump_until(&mut app, |ev| matches!(ev, HardwareEvent::LivePreviewSent));
         assert!(app.is_closing());
+        assert!(
+            app.has_pending_close(),
+            "close must wait for LivePreviewSent before terminating process"
+        );
+        pump_until(&mut app, |ev| matches!(ev, HardwareEvent::LivePreviewSent));
+        assert!(
+            !app.has_pending_close(),
+            "pending close must complete once LivePreviewSent arrives"
+        );
         assert_eq!(
             observer.recorded_reports().last().unwrap()[6],
             LightingEffect::Wave.wire_id()
@@ -507,6 +542,78 @@ fn draft_undo_redo_50_steps_across_lighting_per_key_strokes_key_bindings_and_res
     assert!(!app.can_undo());
     assert!(!app.can_redo());
 
+    // Color picker SV/Hue drag coalesces into ONE Undo snapshot instead of flooding the 50-step stack
+    click_and_apply(&mut app, "Estático");
+    click_id_and_apply(&mut app, "swatch-1"); // saturated Ice Cyan so Hue changes RGB
+    click_and_apply(&mut app, "Salvar");
+    let initial_color = app.draft().working().lighting.color;
+    for step in 1..=20u8 {
+        let _ = app.update(Message::ColorPicker(ColorPickerEvent::SetHue(
+            f32::from(step) * 15.0,
+        )));
+    }
+    let _ = app.update(Message::ColorPicker(ColorPickerEvent::DragEnded));
+    assert_ne!(app.draft().working().lighting.color, initial_color);
+    let _ = app.update(Message::Shortcut(Shortcut::Undo));
+    assert_eq!(
+        app.draft().working().lighting.color,
+        initial_color,
+        "continuous Hue drag must undo in a single step"
+    );
+
+    // Verify real keyboard shortcut mapping for Ctrl+Z, Ctrl+Shift+Z, Ctrl+Y, and Esc
+    let key_press = |key: Key, modifiers: Modifiers| {
+        Event::Keyboard(keyboard::Event::KeyPressed {
+            key: key.clone(),
+            modified_key: key,
+            physical_key: keyboard::key::Physical::Unidentified(
+                keyboard::key::NativeCode::Unidentified,
+            ),
+            location: keyboard::Location::Standard,
+            modifiers,
+            text: None,
+            repeat: false,
+        })
+    };
+    assert_eq!(
+        shortcut_from_event(
+            key_press(Key::Character("z".into()), Modifiers::CTRL),
+            EventStatus::Ignored
+        ),
+        Some(Shortcut::Undo)
+    );
+    assert_eq!(
+        shortcut_from_event(
+            key_press(
+                Key::Character("Z".into()),
+                Modifiers::CTRL | Modifiers::SHIFT
+            ),
+            EventStatus::Ignored
+        ),
+        Some(Shortcut::Redo)
+    );
+    assert_eq!(
+        shortcut_from_event(
+            key_press(Key::Character("y".into()), Modifiers::CTRL),
+            EventStatus::Ignored
+        ),
+        Some(Shortcut::Redo)
+    );
+    assert_eq!(
+        shortcut_from_event(
+            key_press(Key::Named(Named::Escape), Modifiers::empty()),
+            EventStatus::Ignored
+        ),
+        Some(Shortcut::Escape)
+    );
+    assert_eq!(
+        shortcut_from_event(
+            key_press(Key::Character("z".into()), Modifiers::CTRL),
+            EventStatus::Captured
+        ),
+        None
+    );
+
     app.hardware().shutdown();
 }
 
@@ -560,16 +667,7 @@ fn storage_warnings_surface_in_non_blocking_stage_banner_and_dismiss() {
     let recovered = ProfileStore::open(dir.path()).unwrap();
     assert!(recovered.warnings().len() >= 3);
 
-    let mock = MockHidTransport::connected_hailstorm("/dev/hidraw6");
-    let (hotplug, _hp_ctrl) = MockHotplug::new();
-    let handle = HardwareWorker::spawn(mock, NoopClock::new(0x6666), hotplug);
-    let mut app = App::new(recovered, handle);
-    pump_until(&mut app, |ev| {
-        matches!(
-            ev,
-            HardwareEvent::ConnectionChanged(HardwareConnection::Connected(_))
-        )
-    });
+    let (mut app, _observer, _clock, _hp_ctrl) = connect_mock_app(recovered, 0x6666);
 
     assert!(
         app.storage_warnings()
