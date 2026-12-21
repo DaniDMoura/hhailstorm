@@ -1,0 +1,935 @@
+//! Main Elm application state, 3-column dark studio shell, and Screen 1 (`Iluminação`).
+
+use hhailstorm_core::domain::{
+    ColorMode, Draft, LightingEffect, Locale, MAX_BRIGHTNESS, MAX_SPEED, PRESET_COLORS, RgbColor,
+    SyncState,
+};
+use hhailstorm_core::storage::ProfileStore;
+use hhailstorm_hid::transport::HardwareConnection;
+use hhailstorm_hid::worker::{HardwareEvent, HardwareHandle};
+use iced::keyboard::{self, Key, Modifiers, key::Named};
+use iced::widget::{
+    Canvas, Id, button, column, container, image, row, scrollable, shader as shader_widget, slider,
+    space, stack, text, toggler,
+};
+use iced::{Alignment, Color, Element, Fill, Length, Padding, Subscription, Task, Theme};
+
+use crate::assets::{APP_VERSION, STAGE_PHOTO_PNG};
+use crate::i18n::Strings;
+use crate::stage::{StageCanvas, preview_colors, rgb_to_iced};
+use crate::stage_shader::StageShaderProgram;
+use crate::theme::{
+    self, AG_BORDER, AG_CARD, AG_TEXT, AG_TEXT_MUTED, FONT_MONO, FONT_UI, FONT_UI_MEDIUM,
+    FONT_UI_SEMIBOLD, STATUS_ERROR, STATUS_SYNCED, STATUS_WARN,
+};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Screen {
+    Lighting,
+    PerKeyRgb,
+    KeyBindings,
+    Macros,
+    Settings,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shortcut {
+    Save,
+    Apply,
+}
+
+/// Top-left status pill state enforcing strict 5-state precedence (ADR-0005).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StatusPillKind {
+    Disconnected,
+    PermissionDenied,
+    Unknown,
+    OutOfSync,
+    Synced,
+}
+
+/// Maps orthogonal `HardwareConnection` and domain `SyncState` to one status pill state.
+///
+/// Strict precedence:
+/// `Disconnected` > `PermissionDenied` > `Unknown` > `OutOfSync` > `Synced`.
+pub const fn status_pill(connection: &HardwareConnection, sync_state: SyncState) -> StatusPillKind {
+    match connection {
+        HardwareConnection::Disconnected => StatusPillKind::Disconnected,
+        HardwareConnection::PermissionDenied(_) => StatusPillKind::PermissionDenied,
+        HardwareConnection::Connected(_) => match sync_state {
+            SyncState::Disconnected => StatusPillKind::Disconnected,
+            SyncState::Unknown => StatusPillKind::Unknown,
+            SyncState::OutOfSync => StatusPillKind::OutOfSync,
+            SyncState::Synced => StatusPillKind::Synced,
+        },
+    }
+}
+
+#[derive(Debug, Clone)]
+pub enum Message {
+    SelectScreen(Screen),
+    SelectEffect(LightingEffect),
+    SelectColorMode(ColorMode),
+    SelectPresetColor(RgbColor),
+    ToggleLedPower(bool),
+    SetBrightness(u8),
+    SetSpeed(u8),
+    DiscardDraft,
+    SaveDraft,
+    ApplyToKeyboard,
+    Shortcut(Shortcut),
+    HardwareEvent(HardwareEvent),
+    DismissBanner,
+}
+
+pub struct App {
+    store: ProfileStore,
+    draft: Draft,
+    hardware: HardwareHandle,
+    connection: HardwareConnection,
+    sync_state: SyncState,
+    locale: Locale,
+    screen: Screen,
+    applying: bool,
+    error_banner: Option<String>,
+    photo_handle: image::Handle,
+}
+
+impl App {
+    pub fn new(store: ProfileStore, hardware: HardwareHandle) -> Self {
+        let locale = store.state().locale.unwrap_or_else(Locale::detect_from_env);
+        let draft = Draft::new(store.active_profile().clone());
+        hardware.probe();
+
+        Self {
+            store,
+            draft,
+            hardware,
+            connection: HardwareConnection::Disconnected,
+            sync_state: SyncState::Disconnected,
+            locale,
+            screen: Screen::Lighting,
+            applying: false,
+            error_banner: None,
+            photo_handle: image::Handle::from_bytes(STAGE_PHOTO_PNG),
+        }
+    }
+
+    pub fn title(&self) -> String {
+        "Husky Hailstorm".to_string()
+    }
+
+    pub fn theme(&self) -> Theme {
+        theme::hailstorm_theme()
+    }
+
+    pub fn hardware(&self) -> &HardwareHandle {
+        &self.hardware
+    }
+
+    pub fn draft(&self) -> &Draft {
+        &self.draft
+    }
+
+    pub fn sync_state(&self) -> SyncState {
+        self.sync_state
+    }
+
+    pub fn is_applying(&self) -> bool {
+        self.applying
+    }
+
+    pub fn error_banner(&self) -> Option<&str> {
+        self.error_banner.as_deref()
+    }
+
+    fn can_apply(&self) -> bool {
+        matches!(self.connection, HardwareConnection::Connected(_)) && !self.applying
+    }
+
+    fn mark_lighting_edited(&mut self) {
+        if self.sync_state == SyncState::Synced {
+            self.sync_state = SyncState::OutOfSync;
+        }
+    }
+
+    fn persist_draft(&mut self) -> bool {
+        match self.store.save_profile(self.draft.working()) {
+            Ok(()) => {
+                self.draft.mark_saved();
+                self.error_banner = None;
+                true
+            }
+            Err(err) => {
+                self.error_banner = Some(err.to_string());
+                false
+            }
+        }
+    }
+
+    pub fn update(&mut self, message: Message) -> Task<Message> {
+        match message {
+            Message::SelectScreen(screen) => {
+                if !self.applying {
+                    self.screen = screen;
+                }
+            }
+            Message::SelectEffect(effect) => {
+                if !self.applying {
+                    self.draft.working_mut().lighting.effect = effect;
+                    self.mark_lighting_edited();
+                }
+            }
+            Message::SelectColorMode(mode) => {
+                if !self.applying && self.draft.working().lighting.effect.supports_color_mode() {
+                    self.draft.working_mut().lighting.color_mode = mode;
+                    self.mark_lighting_edited();
+                }
+            }
+            Message::SelectPresetColor(color) => {
+                if !self.applying {
+                    self.draft.working_mut().lighting.color = color;
+                    self.mark_lighting_edited();
+                }
+            }
+            Message::ToggleLedPower(on) => {
+                if !self.applying {
+                    self.draft.set_led_power(on);
+                    self.mark_lighting_edited();
+                }
+            }
+            Message::SetBrightness(bright) => {
+                if !self.applying {
+                    self.draft.set_brightness(bright);
+                    self.mark_lighting_edited();
+                }
+            }
+            Message::SetSpeed(speed) => {
+                if !self.applying && self.draft.working().lighting.effect.supports_speed() {
+                    self.draft.working_mut().lighting.speed = speed.min(MAX_SPEED);
+                    self.mark_lighting_edited();
+                }
+            }
+            Message::DiscardDraft => {
+                if !self.applying && self.draft.is_dirty() {
+                    self.draft.discard();
+                }
+            }
+            Message::SaveDraft => {
+                if !self.applying && self.draft.is_dirty() {
+                    let _ = self.persist_draft();
+                }
+            }
+            Message::ApplyToKeyboard => {
+                if self.can_apply() {
+                    // Disk-save-before-write invariant: persist Draft before sending 0x07.
+                    if self.persist_draft() {
+                        self.applying = true;
+                        let lighting = self.draft.working().lighting.clone();
+                        self.hardware.apply_lighting(lighting);
+                    }
+                }
+            }
+            Message::Shortcut(Shortcut::Save) => {
+                return self.update(Message::SaveDraft);
+            }
+            Message::Shortcut(Shortcut::Apply) => {
+                return self.update(Message::ApplyToKeyboard);
+            }
+            Message::HardwareEvent(event) => match event {
+                HardwareEvent::ConnectionChanged(conn) => {
+                    match &conn {
+                        HardwareConnection::Connected(_) => {
+                            if self.sync_state == SyncState::Disconnected {
+                                self.sync_state = SyncState::Unknown;
+                            }
+                        }
+                        HardwareConnection::Disconnected
+                        | HardwareConnection::PermissionDenied(_) => {
+                            self.sync_state = SyncState::Disconnected;
+                            self.applying = false;
+                        }
+                    }
+                    self.connection = conn;
+                }
+                HardwareEvent::ApplyStarted => {
+                    self.applying = true;
+                }
+                HardwareEvent::ApplySucceeded => {
+                    self.applying = false;
+                    self.sync_state = SyncState::Synced;
+                    self.error_banner = None;
+                    let profile_id = self.draft.working().id;
+                    let _ = self
+                        .store
+                        .record_applied(profile_id, unix_timestamp_string());
+                }
+                HardwareEvent::ApplyFailed {
+                    message,
+                    connection,
+                } => {
+                    self.applying = false;
+                    self.connection = connection;
+                    self.sync_state = match self.connection {
+                        HardwareConnection::Connected(_) => SyncState::Unknown,
+                        _ => SyncState::Disconnected,
+                    };
+                    self.error_banner = Some(message);
+                }
+            },
+            Message::DismissBanner => {
+                self.error_banner = None;
+            }
+        }
+        Task::none()
+    }
+
+    pub fn subscription(&self) -> Subscription<Message> {
+        let hw_sub = Subscription::run_with(
+            HardwareStreamId(self.hardware.clone()),
+            hardware_event_stream,
+        );
+
+        let key_sub = keyboard::listen().filter_map(|event| match event {
+            keyboard::Event::KeyPressed {
+                key,
+                modifiers: Modifiers::CTRL,
+                ..
+            } => match key {
+                Key::Character(ref c) if c.eq_ignore_ascii_case("s") => {
+                    Some(Message::Shortcut(Shortcut::Save))
+                }
+                Key::Named(Named::Enter) => Some(Message::Shortcut(Shortcut::Apply)),
+                _ => None,
+            },
+            _ => None,
+        });
+
+        Subscription::batch([hw_sub, key_sub])
+    }
+
+    pub fn view(&self) -> Element<'_, Message> {
+        let s = Strings::for_locale(self.locale);
+
+        let sidebar = self.view_sidebar(s);
+        let stage = self.view_stage_column(s);
+        let inspector = self.view_inspector(s);
+
+        let layout = row![sidebar, stage, inspector]
+            .spacing(14)
+            .width(Fill)
+            .height(Fill);
+
+        container(layout)
+            .padding(14)
+            .width(Fill)
+            .height(Fill)
+            .style(theme::shell_container)
+            .into()
+    }
+
+    fn view_sidebar(&self, s: Strings) -> Element<'_, Message> {
+        let brand = column![
+            text("Husky Hailstorm")
+                .size(16)
+                .font(FONT_UI_SEMIBOLD)
+                .color(AG_TEXT),
+            text(format!("v{APP_VERSION}"))
+                .size(11)
+                .font(FONT_MONO)
+                .color(AG_TEXT_MUTED),
+        ]
+        .spacing(2);
+
+        let nav_items = [
+            (Screen::Lighting, s.nav_lighting),
+            (Screen::PerKeyRgb, s.nav_per_key),
+            (Screen::KeyBindings, s.nav_remap),
+            (Screen::Macros, s.nav_macros),
+            (Screen::Settings, s.nav_settings),
+        ];
+
+        let mut nav_col = column![].spacing(4);
+        for (screen, label) in nav_items {
+            let active = self.screen == screen;
+            let mut btn =
+                button(
+                    text(label)
+                        .size(13)
+                        .font(if active { FONT_UI_MEDIUM } else { FONT_UI }),
+                )
+                .width(Fill)
+                .padding(Padding::from([9, 12]))
+                .style(theme::nav_button(active));
+            if !self.applying {
+                btn = btn.on_press(Message::SelectScreen(screen));
+            }
+            nav_col = nav_col.push(btn);
+        }
+
+        let divider = container(space::horizontal())
+            .width(Fill)
+            .height(1)
+            .style(theme::divider_rule);
+
+        let active_id = self.draft.working().id;
+        let mut profiles_list = column![].spacing(4);
+        for profile in self.store.profiles() {
+            let is_active = profile.id == active_id;
+            let is_dirty = is_active && self.draft.is_dirty();
+            let is_synced = is_active && self.sync_state == SyncState::Synced;
+
+            let mut row_items = row![
+                text(&profile.name)
+                    .size(13)
+                    .font(if is_active { FONT_UI_MEDIUM } else { FONT_UI })
+                    .color(if is_active { AG_TEXT } else { AG_TEXT_MUTED }),
+                space::horizontal(),
+            ]
+            .align_y(Alignment::Center)
+            .spacing(6);
+
+            if is_dirty {
+                row_items = row_items.push(text("●").size(10).color(STATUS_WARN));
+            }
+            if is_synced {
+                row_items = row_items.push(text("●").size(10).color(STATUS_SYNCED));
+            }
+
+            profiles_list = profiles_list.push(
+                container(row_items)
+                    .width(Fill)
+                    .padding(Padding::from([8, 12]))
+                    .style(move |_t| container::Style {
+                        background: Some(if is_active {
+                            theme::AG_ELEVATED.into()
+                        } else {
+                            Color::TRANSPARENT.into()
+                        }),
+                        border: iced::Border {
+                            radius: 8.0.into(),
+                            ..Default::default()
+                        },
+                        ..Default::default()
+                    }),
+            );
+        }
+
+        let profiles_section = column![
+            text(s.profiles_header)
+                .size(11)
+                .font(FONT_UI_SEMIBOLD)
+                .color(AG_TEXT_MUTED),
+            scrollable(profiles_list).height(Fill),
+        ]
+        .spacing(8)
+        .height(Fill);
+
+        container(
+            column![brand, nav_col, divider, profiles_section]
+                .spacing(16)
+                .height(Fill),
+        )
+        .width(Length::Fixed(232.0))
+        .height(Fill)
+        .padding(Padding::from([10, 6]))
+        .into()
+    }
+
+    fn view_stage_column(&self, s: Strings) -> Element<'_, Message> {
+        let pill_kind = status_pill(&self.connection, self.sync_state);
+        let (pill_color, pill_label) = match pill_kind {
+            StatusPillKind::Disconnected => (STATUS_ERROR, s.status_disconnected),
+            StatusPillKind::PermissionDenied => (STATUS_ERROR, s.status_permission_denied),
+            StatusPillKind::Unknown => (STATUS_WARN, s.status_unknown),
+            StatusPillKind::OutOfSync => (STATUS_WARN, s.status_out_of_sync),
+            StatusPillKind::Synced => (STATUS_SYNCED, s.status_synced),
+        };
+
+        let status_pill_el = container(
+            row![
+                text("●").size(10).color(pill_color),
+                text(pill_label)
+                    .size(12)
+                    .font(FONT_UI_MEDIUM)
+                    .color(AG_TEXT),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+        )
+        .padding(Padding::from([6, 12]))
+        .style(theme::pill_container);
+
+        let header_pill_text = s.header_pill(&self.draft.working().name, self.draft.is_dirty());
+        let hardware_pill = container(
+            text(header_pill_text)
+                .size(12)
+                .font(FONT_MONO)
+                .color(AG_TEXT_MUTED),
+        )
+        .padding(Padding::from([6, 12]))
+        .style(theme::pill_container);
+
+        let top_bar = row![status_pill_el, space::horizontal(), hardware_pill]
+            .align_y(Alignment::Center)
+            .width(Fill);
+
+        let mut stage_col = column![top_bar].spacing(12).width(Fill).height(Fill);
+
+        // Inline banner slot (collapsed when empty)
+        if let HardwareConnection::PermissionDenied(diag) = &self.connection {
+            let banner = container(
+                row![
+                    text(format!("{} {}", s.udev_banner_prefix, diag.device_path))
+                        .size(12)
+                        .font(FONT_MONO)
+                        .color(STATUS_ERROR),
+                    space::horizontal(),
+                ]
+                .align_y(Alignment::Center),
+            )
+            .width(Fill)
+            .padding(Padding::from([8, 12]))
+            .style(theme::error_banner_container);
+            stage_col = stage_col.push(banner);
+        }
+
+        if let Some(err) = &self.error_banner {
+            let banner = container(
+                row![
+                    text(err).size(12).color(STATUS_ERROR),
+                    space::horizontal(),
+                    button(text(s.dismiss).size(11))
+                        .padding(Padding::from([4, 8]))
+                        .style(theme::secondary_button(true))
+                        .on_press(Message::DismissBanner),
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center),
+            )
+            .width(Fill)
+            .padding(Padding::from([8, 12]))
+            .style(theme::error_banner_container);
+            stage_col = stage_col.push(banner);
+        }
+
+        // Photo-overlay keyboard stage (WGSL shader + automatic tiny-skia CPU fallback)
+        let (colors, brightness) = preview_colors(&self.draft.working().lighting);
+        let stage_visual = stack![
+            shader_widget(StageShaderProgram { colors, brightness })
+                .width(Fill)
+                .height(Fill),
+            Canvas::new(StageCanvas {
+                photo_handle: &self.photo_handle,
+                colors,
+                brightness,
+            })
+            .width(Fill)
+            .height(Fill),
+        ]
+        .width(Fill)
+        .height(Fill);
+
+        stage_col = stage_col.push(stage_visual);
+        stage_col = stage_col.push(self.view_telemetry_cards(s));
+
+        container(stage_col)
+            .width(Fill)
+            .height(Fill)
+            .padding(16)
+            .style(theme::stage_panel)
+            .into()
+    }
+
+    fn view_telemetry_cards(&self, s: Strings) -> Element<'_, Message> {
+        let lighting = &self.draft.working().lighting;
+        let effect_val = s.effect_name(lighting.effect).to_string();
+        let color_val = if lighting.effect == LightingEffect::Custom {
+            s.card_color_per_key.to_string()
+        } else if lighting.effective_colourful() {
+            s.color_mode_rainbow.to_string()
+        } else {
+            lighting.color.to_hex()
+        };
+        let bright_val = s.brightness_value(lighting.brightness);
+        let speed_val = s.speed_value(lighting.effect, lighting.speed);
+
+        row![
+            telemetry_card(s.card_active_effect, effect_val),
+            telemetry_card(s.card_color, color_val),
+            telemetry_card(s.card_brightness, bright_val),
+            telemetry_card(s.card_speed, speed_val),
+        ]
+        .spacing(10)
+        .width(Fill)
+        .into()
+    }
+
+    fn view_inspector(&self, s: Strings) -> Element<'_, Message> {
+        if self.screen != Screen::Lighting {
+            let title = match self.screen {
+                Screen::Lighting => s.nav_lighting,
+                Screen::PerKeyRgb => s.nav_per_key,
+                Screen::KeyBindings => s.nav_remap,
+                Screen::Macros => s.nav_macros,
+                Screen::Settings => s.nav_settings,
+            };
+            let placeholder = column![
+                text(title).size(16).font(FONT_UI_SEMIBOLD).color(AG_TEXT),
+                text(s.placeholder_coming_soon)
+                    .size(13)
+                    .color(AG_TEXT_MUTED),
+            ]
+            .spacing(12);
+            return container(placeholder)
+                .width(Length::Fixed(376.0))
+                .height(Fill)
+                .padding(20)
+                .style(theme::inspector_panel)
+                .into();
+        }
+
+        let lighting = &self.draft.working().lighting;
+        let locked = self.applying;
+
+        // 1. Header + global LED power switch (mapped to bright = 0)
+        let mut power_toggle = toggler(lighting.is_led_on())
+            .size(20)
+            .style(theme::pill_toggler);
+        if !locked {
+            power_toggle = power_toggle.on_toggle(Message::ToggleLedPower);
+        }
+
+        let header = row![
+            text(s.global_lighting_title)
+                .size(16)
+                .font(FONT_UI_SEMIBOLD)
+                .color(AG_TEXT),
+            space::horizontal(),
+            power_toggle,
+        ]
+        .align_y(Alignment::Center)
+        .width(Fill);
+
+        // 2. 15 verified Lighting Effects in compact 2-column grid
+        let effects_header = row![
+            text(s.lighting_effect_label)
+                .size(12)
+                .font(FONT_UI_MEDIUM)
+                .color(AG_TEXT_MUTED),
+            space::horizontal(),
+            text(s.modes_count)
+                .size(11)
+                .font(FONT_MONO)
+                .color(AG_TEXT_MUTED),
+        ]
+        .width(Fill);
+
+        let mut effects_grid = column![].spacing(6).width(Fill);
+        for pair in LightingEffect::ALL.chunks(2) {
+            let mut row_el = row![].spacing(6).width(Fill);
+            for &effect in pair {
+                let selected = lighting.effect == effect;
+                let mut tile = button(text(s.effect_name(effect)).size(12).font(if selected {
+                    FONT_UI_MEDIUM
+                } else {
+                    FONT_UI
+                }))
+                .width(Fill)
+                .padding(Padding::from([8, 10]))
+                .style(theme::effect_tile_button(selected, locked));
+                if !locked {
+                    tile = tile.on_press(Message::SelectEffect(effect));
+                }
+                row_el = row_el.push(tile);
+            }
+            if pair.len() == 1 {
+                row_el = row_el.push(space::horizontal().width(Fill));
+            }
+            effects_grid = effects_grid.push(row_el);
+        }
+
+        let mut body = column![effects_header, effects_grid]
+            .spacing(12)
+            .width(Fill);
+
+        // 3. Color Mode (Cor Fixa / Arco-íris) — hidden on Static (0) and Custom (10)
+        if lighting.effect.supports_color_mode() {
+            let fixed_sel = lighting.color_mode == ColorMode::Fixed;
+            let rainbow_sel = lighting.color_mode == ColorMode::Rainbow;
+
+            let mut fixed_btn = button(text(s.color_mode_fixed).size(12).font(FONT_UI_MEDIUM))
+                .width(Fill)
+                .padding(Padding::from([8, 10]))
+                .style(theme::segmented_button(fixed_sel, locked));
+            let mut rainbow_btn = button(text(s.color_mode_rainbow).size(12).font(FONT_UI_MEDIUM))
+                .width(Fill)
+                .padding(Padding::from([8, 10]))
+                .style(theme::segmented_button(rainbow_sel, locked));
+
+            if !locked {
+                fixed_btn = fixed_btn.on_press(Message::SelectColorMode(ColorMode::Fixed));
+                rainbow_btn = rainbow_btn.on_press(Message::SelectColorMode(ColorMode::Rainbow));
+            }
+
+            body = body.push(
+                column![
+                    text(s.color_mode_label)
+                        .size(12)
+                        .font(FONT_UI_MEDIUM)
+                        .color(AG_TEXT_MUTED),
+                    row![fixed_btn, rainbow_btn].spacing(6).width(Fill),
+                ]
+                .spacing(6)
+                .width(Fill),
+            );
+        }
+
+        // 4. Base Color & 6 curated preset swatches (shown on Static or Fixed color mode)
+        if lighting.effect.supports_fixed_color() && !lighting.effective_colourful() {
+            let preview_swatch =
+                container(space::horizontal())
+                    .width(20)
+                    .height(20)
+                    .style(move |_t| container::Style {
+                        background: Some(rgb_to_iced(lighting.color).into()),
+                        border: iced::Border {
+                            color: AG_BORDER,
+                            width: 1.0,
+                            radius: 4.0.into(),
+                        },
+                        ..Default::default()
+                    });
+
+            let color_readout = container(
+                row![
+                    preview_swatch,
+                    text(lighting.color.to_hex())
+                        .size(12)
+                        .font(FONT_MONO)
+                        .color(AG_TEXT),
+                    space::horizontal(),
+                ]
+                .spacing(10)
+                .align_y(Alignment::Center),
+            )
+            .width(Fill)
+            .padding(Padding::from([8, 10]))
+            .style(theme::card_container);
+
+            let mut swatch_row = row![].spacing(8).width(Fill);
+            for (idx, &preset) in PRESET_COLORS.iter().enumerate() {
+                let selected = lighting.color == preset;
+                let mut sw = button(
+                    container(space::horizontal())
+                        .id(Id::new(swatch_id(idx)))
+                        .width(Fill)
+                        .height(Fill),
+                )
+                .width(Fill)
+                .height(26)
+                .padding(0)
+                .style(theme::swatch_button(rgb_to_iced(preset), selected));
+                if !locked {
+                    sw = sw.on_press(Message::SelectPresetColor(preset));
+                }
+                swatch_row = swatch_row.push(sw);
+            }
+
+            body = body.push(
+                column![
+                    text(s.base_color_label)
+                        .size(12)
+                        .font(FONT_UI_MEDIUM)
+                        .color(AG_TEXT_MUTED),
+                    color_readout,
+                    swatch_row,
+                ]
+                .spacing(8)
+                .width(Fill),
+            );
+        }
+
+        // 5. Discrete Brightness (0..=4) slider
+        let bright_row = row![
+            text(s.brightness_label)
+                .size(12)
+                .font(FONT_UI_MEDIUM)
+                .color(AG_TEXT_MUTED),
+            space::horizontal(),
+            text(s.brightness_value(lighting.brightness))
+                .size(12)
+                .font(FONT_MONO)
+                .color(AG_TEXT),
+        ]
+        .width(Fill);
+
+        let bright_slider = slider(0..=MAX_BRIGHTNESS, lighting.brightness, move |v| {
+            if locked {
+                Message::SetBrightness(lighting.brightness)
+            } else {
+                Message::SetBrightness(v)
+            }
+        })
+        .step(1u8)
+        .style(theme::discrete_slider)
+        .width(Fill);
+
+        body = body.push(column![bright_row, bright_slider].spacing(6).width(Fill));
+
+        // 6. Discrete Speed (0..=4) slider — hidden on Static (0) and Custom (10)
+        if lighting.effect.supports_speed() {
+            let speed_row = row![
+                text(s.speed_label)
+                    .size(12)
+                    .font(FONT_UI_MEDIUM)
+                    .color(AG_TEXT_MUTED),
+                space::horizontal(),
+                text(s.speed_value(lighting.effect, lighting.speed))
+                    .size(12)
+                    .font(FONT_MONO)
+                    .color(AG_TEXT),
+            ]
+            .width(Fill);
+
+            let speed_slider = slider(0..=MAX_SPEED, lighting.speed, move |v| {
+                if locked {
+                    Message::SetSpeed(lighting.speed)
+                } else {
+                    Message::SetSpeed(v)
+                }
+            })
+            .step(1u8)
+            .style(theme::discrete_slider)
+            .width(Fill);
+
+            body = body.push(column![speed_row, speed_slider].spacing(6).width(Fill));
+        }
+
+        // 7. Pinned 3-action footer (Descartar / Salvar / Aplicar no Teclado)
+        let dirty = self.draft.is_dirty();
+        let can_discard = dirty && !locked;
+        let can_save = dirty && !locked;
+        let can_apply = self.can_apply();
+
+        let mut discard_btn = button(text(s.action_discard).size(12).font(FONT_UI_MEDIUM))
+            .padding(Padding::from([9, 12]))
+            .style(theme::secondary_button(can_discard));
+        if can_discard {
+            discard_btn = discard_btn.on_press(Message::DiscardDraft);
+        }
+
+        let mut save_btn = button(text(s.action_save).size(12).font(FONT_UI_MEDIUM))
+            .padding(Padding::from([9, 12]))
+            .style(theme::secondary_button(can_save));
+        if can_save {
+            save_btn = save_btn.on_press(Message::SaveDraft);
+        }
+
+        let apply_label = if self.applying {
+            s.action_applying
+        } else {
+            s.action_apply
+        };
+        let mut apply_btn = button(text(apply_label).size(12).font(FONT_UI_SEMIBOLD))
+            .width(Fill)
+            .padding(Padding::from([9, 14]))
+            .style(theme::primary_button(can_apply));
+        if can_apply {
+            apply_btn = apply_btn.on_press(Message::ApplyToKeyboard);
+        }
+
+        let footer = row![discard_btn, save_btn, apply_btn]
+            .spacing(8)
+            .width(Fill);
+
+        let inspector_col = column![
+            header,
+            scrollable(body).height(Fill),
+            container(space::horizontal())
+                .width(Fill)
+                .height(1)
+                .style(theme::divider_rule),
+            footer,
+        ]
+        .spacing(14)
+        .height(Fill);
+
+        container(inspector_col)
+            .width(Length::Fixed(376.0))
+            .height(Fill)
+            .padding(20)
+            .style(theme::inspector_panel)
+            .into()
+    }
+}
+
+fn telemetry_card<'a>(label: &'static str, value: String) -> Element<'a, Message> {
+    container(
+        column![
+            text(label).size(11).font(FONT_UI).color(AG_TEXT_MUTED),
+            text(value).size(13).font(FONT_MONO).color(AG_TEXT),
+        ]
+        .spacing(4),
+    )
+    .width(Fill)
+    .padding(Padding::from([10, 12]))
+    .style(move |_t| container::Style {
+        background: Some(AG_CARD.into()),
+        border: iced::Border {
+            color: Color::TRANSPARENT,
+            width: 0.0,
+            radius: 12.0.into(),
+        },
+        ..Default::default()
+    })
+    .into()
+}
+
+fn swatch_id(idx: usize) -> &'static str {
+    match idx {
+        0 => "swatch-0",
+        1 => "swatch-1",
+        2 => "swatch-2",
+        3 => "swatch-3",
+        4 => "swatch-4",
+        _ => "swatch-5",
+    }
+}
+
+fn unix_timestamp_string() -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    format!("{secs}")
+}
+
+#[derive(Clone)]
+struct HardwareStreamId(HardwareHandle);
+
+impl std::hash::Hash for HardwareStreamId {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        "hhailstorm-hardware-stream".hash(state);
+    }
+}
+
+fn hardware_event_stream(
+    id: &HardwareStreamId,
+) -> std::pin::Pin<Box<dyn iced::futures::Stream<Item = Message> + Send>> {
+    let handle = id.0.clone();
+    Box::pin(iced::stream::channel(
+        32,
+        move |mut output: iced::futures::channel::mpsc::Sender<Message>| async move {
+            use iced::futures::SinkExt;
+            if let Some(mut rx) = handle.take_event_receiver() {
+                while let Some(event) = rx.recv().await {
+                    if output.send(Message::HardwareEvent(event)).await.is_err() {
+                        break;
+                    }
+                }
+            }
+            std::future::pending::<()>().await;
+        },
+    ))
+}

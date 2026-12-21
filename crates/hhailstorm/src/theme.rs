@@ -1,0 +1,341 @@
+//! Deepened dark-only `hailstorm-antigravity` visual tokens and `iced 0.14` widget styles.
+//!
+//! Matches `docs/design/ui-spec.md` §1 and §4.
+
+use iced::widget::{button, container, slider, toggler};
+use iced::{Border, Color, Font, Shadow, Theme, font, theme};
+
+// Surface ramp
+pub const AG_STAGE: Color = Color::from_rgb(5.0 / 255.0, 5.0 / 255.0, 7.0 / 255.0); // #050507
+pub const AG_INPUT: Color = Color::from_rgb(8.0 / 255.0, 8.0 / 255.0, 10.0 / 255.0); // #08080A
+pub const AG_SHELL: Color = Color::from_rgb(13.0 / 255.0, 13.0 / 255.0, 16.0 / 255.0); // #0D0D10
+pub const AG_CARD: Color = Color::from_rgb(19.0 / 255.0, 19.0 / 255.0, 22.0 / 255.0); // #131316
+pub const AG_ELEVATED: Color = Color::from_rgb(26.0 / 255.0, 27.0 / 255.0, 32.0 / 255.0); // #1A1B20
+pub const AG_HOVER: Color = Color::from_rgb(32.0 / 255.0, 33.0 / 255.0, 39.0 / 255.0); // #202127
+
+// Borders & hairlines
+pub const AG_BORDER: Color = Color::from_rgb(38.0 / 255.0, 39.0 / 255.0, 45.0 / 255.0); // #26272D
+pub const AG_BORDER_STRONG: Color = Color::from_rgb(53.0 / 255.0, 54.0 / 255.0, 63.0 / 255.0); // #35363F
+
+// Ink & primary
+pub const AG_TEXT: Color = Color::from_rgb(242.0 / 255.0, 242.0 / 255.0, 244.0 / 255.0); // #F2F2F4
+pub const AG_TEXT_MUTED: Color = Color::from_rgb(138.0 / 255.0, 140.0 / 255.0, 148.0 / 255.0); // #8A8C94
+pub const AG_PRIMARY: Color = Color::WHITE; // #FFFFFF
+pub const AG_ON_PRIMARY: Color = AG_INPUT; // #08080A
+
+// Status indicators
+pub const STATUS_SYNCED: Color = Color::from_rgb(52.0 / 255.0, 211.0 / 255.0, 153.0 / 255.0); // #34D399
+pub const STATUS_WARN: Color = Color::from_rgb(251.0 / 255.0, 191.0 / 255.0, 36.0 / 255.0); // #FBBF24
+pub const STATUS_ERROR: Color = Color::from_rgb(248.0 / 255.0, 113.0 / 255.0, 113.0 / 255.0); // #F87171
+
+pub const FONT_UI: Font = Font::with_name("Inter");
+pub const FONT_UI_MEDIUM: Font = Font {
+    weight: font::Weight::Medium,
+    ..Font::with_name("Inter")
+};
+pub const FONT_UI_SEMIBOLD: Font = Font {
+    weight: font::Weight::Semibold,
+    ..Font::with_name("Inter")
+};
+pub const FONT_MONO: Font = Font::with_name("Spline Sans Mono");
+
+pub fn hailstorm_theme() -> Theme {
+    Theme::custom(
+        "hailstorm-antigravity".to_string(),
+        theme::Palette {
+            background: AG_SHELL,
+            text: AG_TEXT,
+            primary: AG_PRIMARY,
+            success: STATUS_SYNCED,
+            warning: STATUS_WARN,
+            danger: STATUS_ERROR,
+        },
+    )
+}
+
+pub fn shell_container(_theme: &Theme) -> container::Style {
+    container::Style {
+        background: Some(AG_SHELL.into()),
+        text_color: Some(AG_TEXT),
+        ..Default::default()
+    }
+}
+
+pub fn stage_panel(_theme: &Theme) -> container::Style {
+    container::Style {
+        background: Some(AG_STAGE.into()),
+        border: Border {
+            color: AG_BORDER,
+            width: 1.0,
+            radius: 16.0.into(),
+        },
+        ..Default::default()
+    }
+}
+
+pub fn inspector_panel(_theme: &Theme) -> container::Style {
+    container::Style {
+        background: Some(AG_SHELL.into()),
+        border: Border {
+            color: AG_BORDER,
+            width: 1.0,
+            radius: 16.0.into(),
+        },
+        ..Default::default()
+    }
+}
+
+pub fn card_container(_theme: &Theme) -> container::Style {
+    container::Style {
+        background: Some(AG_CARD.into()),
+        border: Border {
+            color: Color::TRANSPARENT,
+            width: 0.0,
+            radius: 12.0.into(),
+        },
+        ..Default::default()
+    }
+}
+
+pub fn pill_container(_theme: &Theme) -> container::Style {
+    container::Style {
+        background: Some(AG_CARD.into()),
+        border: Border {
+            color: AG_BORDER,
+            width: 1.0,
+            radius: 9999.0.into(),
+        },
+        ..Default::default()
+    }
+}
+
+pub fn error_banner_container(_theme: &Theme) -> container::Style {
+    container::Style {
+        background: Some(
+            Color::from_rgba(248.0 / 255.0, 113.0 / 255.0, 113.0 / 255.0, 0.12).into(),
+        ),
+        border: Border {
+            color: Color::from_rgba(248.0 / 255.0, 113.0 / 255.0, 113.0 / 255.0, 0.45),
+            width: 1.0,
+            radius: 8.0.into(),
+        },
+        ..Default::default()
+    }
+}
+
+pub fn divider_rule(_theme: &Theme) -> container::Style {
+    container::Style {
+        background: Some(AG_HOVER.into()),
+        ..Default::default()
+    }
+}
+
+pub fn nav_button(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |_theme, status| {
+        let bg = if active {
+            AG_ELEVATED
+        } else if matches!(status, button::Status::Hovered | button::Status::Pressed) {
+            AG_HOVER
+        } else {
+            Color::TRANSPARENT
+        };
+        let text_color = if active { AG_TEXT } else { AG_TEXT_MUTED };
+        button::Style {
+            background: Some(bg.into()),
+            text_color,
+            border: Border {
+                color: Color::TRANSPARENT,
+                width: 0.0,
+                radius: 8.0.into(),
+            },
+            shadow: Shadow::default(),
+            snap: true,
+        }
+    }
+}
+
+pub fn effect_tile_button(
+    selected: bool,
+    disabled: bool,
+) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |_theme, status| {
+        let bg = if selected {
+            AG_ELEVATED
+        } else if !disabled && matches!(status, button::Status::Hovered | button::Status::Pressed) {
+            AG_HOVER
+        } else {
+            AG_CARD
+        };
+        let border_color = if selected {
+            AG_BORDER_STRONG
+        } else {
+            Color::TRANSPARENT
+        };
+        button::Style {
+            background: Some(bg.into()),
+            text_color: if disabled {
+                AG_TEXT_MUTED
+            } else if selected {
+                AG_TEXT
+            } else {
+                Color::from_rgb(200.0 / 255.0, 202.0 / 255.0, 210.0 / 255.0)
+            },
+            border: Border {
+                color: border_color,
+                width: if selected { 1.0 } else { 0.0 },
+                radius: 8.0.into(),
+            },
+            shadow: Shadow::default(),
+            snap: true,
+        }
+    }
+}
+
+pub fn segmented_button(
+    selected: bool,
+    disabled: bool,
+) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |_theme, status| {
+        let bg = if selected {
+            AG_ELEVATED
+        } else if !disabled && matches!(status, button::Status::Hovered | button::Status::Pressed) {
+            AG_HOVER
+        } else {
+            AG_INPUT
+        };
+        button::Style {
+            background: Some(bg.into()),
+            text_color: if selected { AG_TEXT } else { AG_TEXT_MUTED },
+            border: Border {
+                color: if selected {
+                    AG_BORDER_STRONG
+                } else {
+                    AG_BORDER
+                },
+                width: 1.0,
+                radius: 6.0.into(),
+            },
+            shadow: Shadow::default(),
+            snap: true,
+        }
+    }
+}
+
+pub fn swatch_button(
+    color: Color,
+    selected: bool,
+) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |_theme, _status| button::Style {
+        background: Some(color.into()),
+        text_color: Color::TRANSPARENT,
+        border: Border {
+            color: if selected {
+                AG_PRIMARY
+            } else {
+                AG_BORDER_STRONG
+            },
+            width: if selected { 2.0 } else { 1.0 },
+            radius: 4.0.into(),
+        },
+        shadow: Shadow::default(),
+        snap: true,
+    }
+}
+
+pub fn primary_button(enabled: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |_theme, status| {
+        let bg = if !enabled {
+            AG_ELEVATED
+        } else if matches!(status, button::Status::Hovered) {
+            Color::from_rgb(230.0 / 255.0, 230.0 / 255.0, 235.0 / 255.0)
+        } else {
+            AG_PRIMARY
+        };
+        button::Style {
+            background: Some(bg.into()),
+            text_color: if enabled {
+                AG_ON_PRIMARY
+            } else {
+                AG_TEXT_MUTED
+            },
+            border: Border {
+                color: Color::TRANSPARENT,
+                width: 0.0,
+                radius: 6.0.into(),
+            },
+            shadow: Shadow::default(),
+            snap: true,
+        }
+    }
+}
+
+pub fn secondary_button(enabled: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |_theme, status| {
+        let bg = if !enabled {
+            AG_INPUT
+        } else if matches!(status, button::Status::Hovered | button::Status::Pressed) {
+            AG_HOVER
+        } else {
+            AG_CARD
+        };
+        button::Style {
+            background: Some(bg.into()),
+            text_color: if enabled { AG_TEXT } else { AG_TEXT_MUTED },
+            border: Border {
+                color: AG_BORDER,
+                width: 1.0,
+                radius: 6.0.into(),
+            },
+            shadow: Shadow::default(),
+            snap: true,
+        }
+    }
+}
+
+pub fn discrete_slider(_theme: &Theme, _status: slider::Status) -> slider::Style {
+    slider::Style {
+        rail: slider::Rail {
+            backgrounds: (AG_TEXT.into(), AG_BORDER.into()),
+            width: 3.0,
+            border: Border {
+                color: Color::TRANSPARENT,
+                width: 0.0,
+                radius: 9999.0.into(),
+            },
+        },
+        handle: slider::Handle {
+            shape: slider::HandleShape::Circle { radius: 6.0 },
+            background: AG_TEXT.into(),
+            border_width: 2.0,
+            border_color: AG_INPUT,
+        },
+    }
+}
+
+pub fn pill_toggler(_theme: &Theme, status: toggler::Status) -> toggler::Style {
+    let is_toggled = matches!(
+        status,
+        toggler::Status::Active { is_toggled: true }
+            | toggler::Status::Hovered { is_toggled: true }
+            | toggler::Status::Disabled { is_toggled: true }
+    );
+    toggler::Style {
+        background: if is_toggled {
+            AG_PRIMARY.into()
+        } else {
+            AG_ELEVATED.into()
+        },
+        background_border_width: 1.0,
+        background_border_color: if is_toggled { AG_PRIMARY } else { AG_BORDER },
+        foreground: if is_toggled {
+            AG_ON_PRIMARY.into()
+        } else {
+            AG_TEXT_MUTED.into()
+        },
+        foreground_border_width: 0.0,
+        foreground_border_color: Color::TRANSPARENT,
+        text_color: Some(AG_TEXT),
+        border_radius: Some(9999.0.into()),
+        padding_ratio: 0.15,
+    }
+}
