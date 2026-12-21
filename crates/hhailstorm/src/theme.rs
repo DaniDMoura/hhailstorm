@@ -2,7 +2,9 @@
 //!
 //! Matches `docs/design/ui-spec.md` §1 and §4.
 
-use iced::widget::{button, container, slider, toggler};
+#![allow(clippy::disallowed_methods)]
+
+use iced::widget::{button, container, slider, text_input, toggler};
 use iced::{Border, Color, Font, Shadow, Theme, font, theme};
 
 // Surface ramp
@@ -27,6 +29,11 @@ pub const AG_ON_PRIMARY: Color = AG_INPUT; // #08080A
 pub const STATUS_SYNCED: Color = Color::from_rgb(52.0 / 255.0, 211.0 / 255.0, 153.0 / 255.0); // #34D399
 pub const STATUS_WARN: Color = Color::from_rgb(251.0 / 255.0, 191.0 / 255.0, 36.0 / 255.0); // #FBBF24
 pub const STATUS_ERROR: Color = Color::from_rgb(248.0 / 255.0, 113.0 / 255.0, 113.0 / 255.0); // #F87171
+
+// Variant A Key Binding badge category accents (ui-spec.md §1.2)
+pub const BADGE_COMBO: Color = Color::from_rgb(167.0 / 255.0, 139.0 / 255.0, 250.0 / 255.0); // #A78BFA
+pub const BADGE_MEDIA: Color = Color::from_rgb(56.0 / 255.0, 189.0 / 255.0, 248.0 / 255.0); // #38BDF8
+pub const BADGE_MOUSE: Color = Color::from_rgb(45.0 / 255.0, 212.0 / 255.0, 191.0 / 255.0); // #2DD4BF
 
 pub const FONT_UI: Font = Font::with_name("Inter");
 pub const FONT_UI_MEDIUM: Font = Font {
@@ -337,5 +344,29 @@ pub fn pill_toggler(_theme: &Theme, status: toggler::Status) -> toggler::Style {
         text_color: Some(AG_TEXT),
         border_radius: Some(9999.0.into()),
         padding_ratio: 0.15,
+    }
+}
+
+pub fn hex_text_input(valid: bool) -> impl Fn(&Theme, text_input::Status) -> text_input::Style {
+    move |_theme, status| {
+        let border_color = if !valid {
+            STATUS_ERROR
+        } else if matches!(status, text_input::Status::Focused { .. }) {
+            AG_BORDER_STRONG
+        } else {
+            AG_BORDER
+        };
+        text_input::Style {
+            background: AG_INPUT.into(),
+            border: Border {
+                color: border_color,
+                width: 1.0,
+                radius: 6.0.into(),
+            },
+            icon: AG_TEXT_MUTED,
+            placeholder: AG_TEXT_MUTED,
+            value: AG_TEXT,
+            selection: Color::from_rgba(56.0 / 255.0, 189.0 / 255.0, 248.0 / 255.0, 0.35),
+        }
     }
 }

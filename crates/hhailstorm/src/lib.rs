@@ -2,6 +2,7 @@
 
 pub mod app;
 pub mod assets;
+pub mod color_picker;
 pub mod i18n;
 pub mod platform;
 pub mod stage;

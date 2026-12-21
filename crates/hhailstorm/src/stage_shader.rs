@@ -262,16 +262,9 @@ impl shader::Primitive for StagePrimitive {
     ) {
         let local_bounds = Rectangle::new(Point::ORIGIN, bounds.size());
         let tf = StageTransform::fit(local_bounds);
-        let bw = bounds.width.max(1.0);
-        let bh = bounds.height.max(1.0);
 
         let uniforms = Uniforms {
-            stage_uv: [
-                tf.photo_rect.x / bw,
-                tf.photo_rect.y / bh,
-                tf.photo_rect.width / bw,
-                tf.photo_rect.height / bh,
-            ],
+            stage_uv: tf.photo_uv(bounds.size()),
             params: [
                 self.brightness,
                 if pipeline.target_is_srgb { 1.0 } else { 0.0 },

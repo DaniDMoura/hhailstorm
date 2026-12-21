@@ -1,20 +1,27 @@
-//! Normalized (`0.0..=1.0`) 69-key ABNT2 photo-overlay stage geometry and automatic
-//! `tiny-skia` CPU fallback renderer.
+//! Normalized (`0.0..=1.0`) 69-key ABNT2 photo-overlay stage geometry, reusable Variant A
+//! interactive overlay canvas, and automatic `tiny-skia` CPU fallback renderer.
+
+use std::collections::BTreeSet;
 
 use hhailstorm_core::domain::{Lighting, LightingEffect, RgbColor};
-use hhailstorm_core::matrix::{PHYSICAL_KEY_COUNT, PHYSICAL_KEYS};
+use hhailstorm_core::matrix::{PHYSICAL_KEY_COUNT, PHYSICAL_KEYS, PhysicalKey};
+use iced::alignment;
 use iced::mouse;
-use iced::widget::canvas::{self, Frame, Geometry, Path, Stroke};
+use iced::widget::canvas::{self, Action, Event, Frame, Geometry, Path, Stroke, Text};
 use iced::widget::image;
 use iced::{Color, Point, Rectangle, Size};
 
-use crate::theme::AG_STAGE;
+use crate::color_picker::HsvColor;
+use crate::theme::{
+    AG_BORDER_STRONG, AG_CARD, AG_INPUT, AG_STAGE, AG_TEXT, AG_TEXT_MUTED, BADGE_COMBO,
+    BADGE_MEDIA, BADGE_MOUSE, FONT_MONO, STATUS_ERROR, STATUS_SYNCED, STATUS_WARN,
+};
 
 pub const PHOTO_WIDTH: f32 = 2080.0;
 pub const PHOTO_HEIGHT: f32 = 1170.0;
 pub const PHOTO_ASPECT: f32 = PHOTO_WIDTH / PHOTO_HEIGHT;
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct NormRect {
     pub x0: f32,
     pub y0: f32,
@@ -27,15 +34,32 @@ impl NormRect {
         Self { x0, y0, x1, y1 }
     }
 
+    pub fn contains(self, nx: f32, ny: f32) -> bool {
+        nx >= self.x0 && nx <= self.x1 && ny >= self.y0 && ny <= self.y1
+    }
+
+    pub const fn center(self) -> (f32, f32) {
+        ((self.x0 + self.x1) * 0.5, (self.y0 + self.y1) * 0.5)
+    }
+
     pub const fn center_x(self) -> f32 {
         (self.x0 + self.x1) * 0.5
     }
+
+    pub const fn width(self) -> f32 {
+        self.x1 - self.x0
+    }
+
+    pub const fn height(self) -> f32 {
+        self.y1 - self.y0
+    }
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum KeyShape {
     Rect(NormRect),
-    /// 6-vertex clockwise L-polygon for ISO Enter at `(3, 14)` plus two seamless rects.
+    /// 6-vertex clockwise L-polygon for ISO Enter at `(3, 14)`, plus two seamless
+    /// component rects for exact hit-testing and WGSL 2-rect SDF union.
     IsoEnter {
         poly: [(f32, f32); 6],
         top_rect: NormRect,
@@ -44,6 +68,41 @@ pub enum KeyShape {
 }
 
 impl KeyShape {
+    pub fn contains_norm(self, nx: f32, ny: f32) -> bool {
+        match self {
+            Self::Rect(r) => r.contains(nx, ny),
+            Self::IsoEnter {
+                top_rect, bot_rect, ..
+            } => top_rect.contains(nx, ny) || bot_rect.contains(nx, ny),
+        }
+    }
+
+    pub fn bounding_rect(self) -> NormRect {
+        match self {
+            Self::Rect(r) => r,
+            Self::IsoEnter {
+                top_rect, bot_rect, ..
+            } => NormRect::new(
+                top_rect.x0.min(bot_rect.x0),
+                top_rect.y0.min(bot_rect.y0),
+                top_rect.x1.max(bot_rect.x1),
+                top_rect.y1.max(bot_rect.y1),
+            ),
+        }
+    }
+
+    /// Preferred anchor rect for keycap pills/badges.
+    /// For ISO Enter, uses the right-hand vertical body spanning both rows so badges
+    /// never collide with the left L-notch.
+    pub fn badge_rect(self) -> NormRect {
+        match self {
+            Self::Rect(r) => r,
+            Self::IsoEnter {
+                top_rect, bot_rect, ..
+            } => NormRect::new(bot_rect.x0, top_rect.y0, bot_rect.x1, bot_rect.y1),
+        }
+    }
+
     pub const fn center_x(self) -> f32 {
         match self {
             Self::Rect(r) => r.center_x(),
@@ -52,10 +111,21 @@ impl KeyShape {
             } => (top_rect.x0 + bot_rect.x1) * 0.5,
         }
     }
+
+    pub const fn is_iso_enter(self) -> bool {
+        matches!(self, Self::IsoEnter { .. })
+    }
 }
 
-/// Shared transform mapping normalized photo coordinates `(0..1)` onto widget-local coordinates.
-#[derive(Debug, Clone, Copy)]
+/// Returns the normalized hitbox shape for any verified Physical Key.
+pub const fn key_shape(key: PhysicalKey) -> KeyShape {
+    KEY_SHAPES[key.index()]
+}
+
+/// Shared single-source-of-truth transform mapping normalized photo coordinates `(0..1)`
+/// onto widget-local coordinates. Drives WGSL UVs, `tiny-skia` fallback drawing,
+/// hit-testing, and Variant A badge placement identically across resizes and HiDPI viewports.
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct StageTransform {
     pub photo_rect: Rectangle,
 }
@@ -93,9 +163,47 @@ impl StageTransform {
         let br = self.to_local(r.x1, r.y1);
         Rectangle::new(tl, Size::new(br.x - tl.x, br.y - tl.y))
     }
+
+    pub fn to_norm(&self, local: Point) -> (f32, f32) {
+        let w = self.photo_rect.width.max(1.0);
+        let h = self.photo_rect.height.max(1.0);
+        (
+            (local.x - self.photo_rect.x) / w,
+            (local.y - self.photo_rect.y) / h,
+        )
+    }
+
+    /// Normalized `[ox, oy, sw, sh]` UV rectangle inside the widget viewport for WGSL.
+    pub fn photo_uv(&self, bounds_size: Size) -> [f32; 4] {
+        let bw = bounds_size.width.max(1.0);
+        let bh = bounds_size.height.max(1.0);
+        [
+            self.photo_rect.x / bw,
+            self.photo_rect.y / bh,
+            self.photo_rect.width / bw,
+            self.photo_rect.height / bh,
+        ]
+    }
+
+    pub fn hit_test_norm(nx: f32, ny: f32) -> Option<PhysicalKey> {
+        if !(0.0..=1.0).contains(&nx) || !(0.0..=1.0).contains(&ny) {
+            return None;
+        }
+        for meta in &PHYSICAL_KEYS {
+            if KEY_SHAPES[meta.index].contains_norm(nx, ny) {
+                return Some(meta.key);
+            }
+        }
+        None
+    }
+
+    pub fn hit_test(&self, local: Point) -> Option<PhysicalKey> {
+        let (nx, ny) = self.to_norm(local);
+        Self::hit_test_norm(nx, ny)
+    }
 }
 
-/// Normalized 69-key geometry anchored to `assets/husky-hailstorm-stage.png` (exact 16:9).
+/// Normalized 69-key geometry anchored to `assets/husky-hailstorm-stage.png` (`2080×1170`, 16:9).
 pub const KEY_SHAPES: [KeyShape; PHYSICAL_KEY_COUNT] = [
     // Row 1 (15 keys)
     KeyShape::Rect(NormRect::new(0.115809, 0.362745, 0.162868, 0.447712)),
@@ -184,8 +292,214 @@ pub const KEY_SHAPES: [KeyShape; PHYSICAL_KEY_COUNT] = [
     KeyShape::Rect(NormRect::new(0.882353, 0.722876, 0.929044, 0.811111)),
 ];
 
+pub const fn zone_wasd() -> &'static [PhysicalKey] {
+    &[
+        PhysicalKey::W,
+        PhysicalKey::A,
+        PhysicalKey::S,
+        PhysicalKey::D,
+    ]
+}
+
+pub const fn zone_arrows() -> &'static [PhysicalKey] {
+    &[
+        PhysicalKey::Up,
+        PhysicalKey::Left,
+        PhysicalKey::Down,
+        PhysicalKey::Right,
+    ]
+}
+
+pub const fn zone_numbers() -> &'static [PhysicalKey] {
+    &[
+        PhysicalKey::Num1,
+        PhysicalKey::Num2,
+        PhysicalKey::Num3,
+        PhysicalKey::Num4,
+        PhysicalKey::Num5,
+        PhysicalKey::Num6,
+        PhysicalKey::Num7,
+        PhysicalKey::Num8,
+        PhysicalKey::Num9,
+        PhysicalKey::Num0,
+        PhysicalKey::Minus,
+        PhysicalKey::Equal,
+    ]
+}
+
+pub const fn zone_modifiers() -> &'static [PhysicalKey] {
+    &[
+        PhysicalKey::Esc,
+        PhysicalKey::Tab,
+        PhysicalKey::CapsLock,
+        PhysicalKey::LeftShift,
+        PhysicalKey::RightShift,
+        PhysicalKey::LeftCtrl,
+        PhysicalKey::Win,
+        PhysicalKey::LeftAlt,
+        PhysicalKey::RightAlt,
+        PhysicalKey::Fn,
+        PhysicalKey::RightCtrl,
+        PhysicalKey::Backspace,
+        PhysicalKey::Enter,
+    ]
+}
+
+/// Reusable single and `Shift+Click` multi-key selection state for interactive stage screens.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StageSelection {
+    keys: BTreeSet<PhysicalKey>,
+    primary: Option<PhysicalKey>,
+}
+
+impl StageSelection {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn keys(&self) -> &BTreeSet<PhysicalKey> {
+        &self.keys
+    }
+
+    pub fn primary(&self) -> Option<PhysicalKey> {
+        self.primary
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.keys.is_empty()
+    }
+
+    pub fn len(&self) -> usize {
+        self.keys.len()
+    }
+
+    pub fn contains(&self, key: PhysicalKey) -> bool {
+        self.keys.contains(&key)
+    }
+
+    pub fn click(&mut self, key: PhysicalKey, shift: bool) {
+        if shift {
+            if !self.keys.remove(&key) {
+                self.keys.insert(key);
+                self.primary = Some(key);
+            } else if self.primary == Some(key) {
+                self.primary = self.keys.iter().next_back().copied();
+            }
+        } else {
+            self.keys.clear();
+            self.keys.insert(key);
+            self.primary = Some(key);
+        }
+    }
+
+    pub fn select_keys(&mut self, keys: impl IntoIterator<Item = PhysicalKey>) {
+        self.keys.clear();
+        self.primary = None;
+        for key in keys {
+            if self.primary.is_none() {
+                self.primary = Some(key);
+            }
+            self.keys.insert(key);
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.keys.clear();
+        self.primary = None;
+    }
+}
+
+/// Interaction mode governing how `StageCanvas` responds to pointer input.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StageInteractionMode {
+    /// Non-interactive passive preview.
+    Passive,
+    /// Passive preview where clicking the keyboard jumps to `RGB per-key`.
+    ClickToEdit,
+    /// Interactive key inspection/selection (`Click` and `Shift+Click` multi-selection).
+    Select,
+    /// Interactive per-key painting (left click/drag paint, right click/drag erase, `Shift+Click` select).
+    PaintDrag,
+}
+
+/// High-level pointer events emitted by `StageCanvas`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StageEvent {
+    HoverChanged(Option<PhysicalKey>),
+    KeyClicked {
+        key: PhysicalKey,
+        shift: bool,
+        right_button: bool,
+    },
+    DragKey {
+        key: PhysicalKey,
+        erase: bool,
+    },
+    DragEnded,
+    StageClicked,
+}
+
+/// Variant A `2px` left category bar accent categories (`docs/design/ui-spec.md` §1.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BadgeCategory {
+    Standard,
+    Combo,
+    Media,
+    Mouse,
+    Macro,
+    Fn,
+    Disabled,
+}
+
+impl BadgeCategory {
+    pub const fn accent_color(self) -> Color {
+        match self {
+            Self::Standard => AG_TEXT,
+            Self::Combo => BADGE_COMBO,
+            Self::Media => BADGE_MEDIA,
+            Self::Mouse => BADGE_MOUSE,
+            Self::Macro => STATUS_WARN,
+            Self::Fn => STATUS_SYNCED,
+            Self::Disabled => STATUS_ERROR,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeyBadge {
+    pub category: BadgeCategory,
+    pub short_label: String,
+    pub dimmed: bool,
+}
+
+/// Per-key Variant A stage overlay drawn in the lower half of a keycap, leaving stock top
+/// ABNT2 legends unobstructed.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum KeyOverlay {
+    #[default]
+    None,
+    Badge(KeyBadge),
+    /// Dimmed read-only lock chip for firmware-reserved factory `Fn` keys (`· <sub-legend>`).
+    LockedFn {
+        legend: &'static str,
+    },
+}
+
+pub fn empty_overlays() -> [KeyOverlay; PHYSICAL_KEY_COUNT] {
+    std::array::from_fn(|_| KeyOverlay::None)
+}
+
+#[allow(clippy::disallowed_methods)]
 pub fn rgb_to_iced(c: RgbColor) -> Color {
     Color::from_rgb8(c.r, c.g, c.b)
+}
+
+fn rgb_to_lit_iced(c: RgbColor) -> Option<Color> {
+    if c == RgbColor::new(0, 0, 0) {
+        None
+    } else {
+        Some(rgb_to_iced(c))
+    }
 }
 
 /// Representative static preview colors for Screen 1 (`Iluminação`, zero idle animation ticks).
@@ -200,22 +514,20 @@ pub fn preview_colors(lighting: &Lighting) -> ([Option<Color>; PHYSICAL_KEY_COUN
     match lighting.effect {
         LightingEffect::Custom => {
             for meta in &PHYSICAL_KEYS {
-                colors[meta.index] = lighting.per_key.get(meta.key).map(rgb_to_iced);
+                colors[meta.index] = lighting.per_key.get(meta.key).and_then(rgb_to_lit_iced);
             }
         }
         LightingEffect::Static => {
-            let c = rgb_to_iced(lighting.color);
-            colors.fill(Some(c));
+            colors.fill(rgb_to_lit_iced(lighting.color));
         }
         _ => {
             if lighting.effective_colourful() {
                 for (idx, shape) in KEY_SHAPES.iter().enumerate() {
                     let t = ((shape.center_x() - 0.115) / (0.930 - 0.115)).clamp(0.0, 1.0);
-                    colors[idx] = Some(hsv_to_color(t * 320.0, 0.82, 1.0));
+                    colors[idx] = Some(HsvColor::new(t * 320.0, 0.82, 1.0).to_iced());
                 }
             } else {
-                let c = rgb_to_iced(lighting.color);
-                colors.fill(Some(c));
+                colors.fill(rgb_to_lit_iced(lighting.color));
             }
         }
     }
@@ -223,78 +535,396 @@ pub fn preview_colors(lighting: &Lighting) -> ([Option<Color>; PHYSICAL_KEY_COUN
     (colors, brightness)
 }
 
-fn hsv_to_color(hue_deg: f32, sat: f32, val: f32) -> Color {
-    let h = (hue_deg % 360.0) / 60.0;
-    let c = val * sat;
-    let x = c * (1.0 - (h % 2.0 - 1.0).abs());
-    let (r1, g1, b1) = match h as u32 {
-        0 => (c, x, 0.0),
-        1 => (x, c, 0.0),
-        2 => (0.0, c, x),
-        3 => (0.0, x, c),
-        4 => (x, 0.0, c),
-        _ => (c, 0.0, x),
-    };
-    let m = val - c;
-    Color::from_rgb(r1 + m, g1 + m, b1 + m)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DragMode {
+    Paint,
+    Erase,
+}
+
+#[derive(Debug, Default)]
+pub struct StageCanvasState {
+    active_drag: Option<(DragMode, PhysicalKey)>,
+    last_hovered: Option<PhysicalKey>,
+    shift_held: bool,
 }
 
 pub struct StageCanvas<'a> {
     pub photo_handle: &'a image::Handle,
     pub colors: [Option<Color>; PHYSICAL_KEY_COUNT],
     pub brightness: f32,
+    pub mode: StageInteractionMode,
+    pub hovered: Option<PhysicalKey>,
+    pub selected: &'a BTreeSet<PhysicalKey>,
+    pub overlays: &'a [KeyOverlay; PHYSICAL_KEY_COUNT],
 }
 
-impl<Message> canvas::Program<Message> for StageCanvas<'_> {
-    type State = ();
+impl canvas::Program<StageEvent> for StageCanvas<'_> {
+    type State = StageCanvasState;
+
+    fn update(
+        &self,
+        state: &mut Self::State,
+        event: &Event,
+        bounds: Rectangle,
+        cursor: mouse::Cursor,
+    ) -> Option<Action<StageEvent>> {
+        if let Event::Keyboard(iced::keyboard::Event::ModifiersChanged(mods)) = event {
+            state.shift_held = mods.shift();
+            return None;
+        }
+
+        if self.mode != StageInteractionMode::PaintDrag {
+            state.active_drag = None;
+        }
+
+        if self.mode == StageInteractionMode::Passive {
+            state.last_hovered = None;
+            return None;
+        }
+
+        let local_bounds = Rectangle::new(Point::ORIGIN, bounds.size());
+        let tf = StageTransform::fit(local_bounds);
+
+        if self.mode == StageInteractionMode::ClickToEdit {
+            state.last_hovered = None;
+            if let Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) = event {
+                let local_pos = cursor.position_in(bounds)?;
+                if tf.photo_rect.contains(local_pos) {
+                    return Some(Action::publish(StageEvent::StageClicked).and_capture());
+                }
+            }
+            return None;
+        }
+
+        match event {
+            Event::Mouse(mouse::Event::CursorMoved { .. }) => {
+                let local_pos = cursor.position_in(bounds);
+                let hit = local_pos.and_then(|p| tf.hit_test(p));
+
+                if let Some((drag_mode, last_key)) = state.active_drag {
+                    if let Some(key) = hit
+                        && last_key != key
+                    {
+                        state.active_drag = Some((drag_mode, key));
+                        state.last_hovered = Some(key);
+                        return Some(
+                            Action::publish(StageEvent::DragKey {
+                                key,
+                                erase: drag_mode == DragMode::Erase,
+                            })
+                            .and_capture(),
+                        );
+                    }
+                    if hit != state.last_hovered {
+                        state.last_hovered = hit;
+                        return Some(Action::publish(StageEvent::HoverChanged(hit)));
+                    }
+                    return None;
+                }
+
+                if hit != state.last_hovered {
+                    state.last_hovered = hit;
+                    return Some(Action::publish(StageEvent::HoverChanged(hit)));
+                }
+                None
+            }
+            Event::Mouse(mouse::Event::CursorLeft) => {
+                if state.last_hovered.is_some() {
+                    state.last_hovered = None;
+                    return Some(Action::publish(StageEvent::HoverChanged(None)));
+                }
+                None
+            }
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
+                let local_pos = cursor.position_in(bounds)?;
+                let key = tf.hit_test(local_pos)?;
+                if self.mode == StageInteractionMode::PaintDrag && !state.shift_held {
+                    state.active_drag = Some((DragMode::Paint, key));
+                }
+                Some(
+                    Action::publish(StageEvent::KeyClicked {
+                        key,
+                        shift: state.shift_held,
+                        right_button: false,
+                    })
+                    .and_capture(),
+                )
+            }
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) => {
+                let local_pos = cursor.position_in(bounds)?;
+                let key = tf.hit_test(local_pos)?;
+                if self.mode == StageInteractionMode::PaintDrag {
+                    state.active_drag = Some((DragMode::Erase, key));
+                }
+                Some(
+                    Action::publish(StageEvent::KeyClicked {
+                        key,
+                        shift: false,
+                        right_button: true,
+                    })
+                    .and_capture(),
+                )
+            }
+            Event::Mouse(mouse::Event::ButtonReleased(btn)) => {
+                let matches_drag = matches!(
+                    (btn, state.active_drag),
+                    (mouse::Button::Left, Some((DragMode::Paint, _)))
+                        | (mouse::Button::Right, Some((DragMode::Erase, _)))
+                );
+                if matches_drag {
+                    state.active_drag = None;
+                    return Some(Action::publish(StageEvent::DragEnded));
+                }
+                None
+            }
+            _ => None,
+        }
+    }
+
+    fn mouse_interaction(
+        &self,
+        state: &Self::State,
+        bounds: Rectangle,
+        cursor: mouse::Cursor,
+    ) -> mouse::Interaction {
+        match self.mode {
+            StageInteractionMode::Passive => mouse::Interaction::default(),
+            StageInteractionMode::ClickToEdit => {
+                if let Some(local_pos) = cursor.position_in(bounds) {
+                    let tf = StageTransform::fit(Rectangle::new(Point::ORIGIN, bounds.size()));
+                    if tf.photo_rect.contains(local_pos) {
+                        return mouse::Interaction::Pointer;
+                    }
+                }
+                mouse::Interaction::default()
+            }
+            StageInteractionMode::Select | StageInteractionMode::PaintDrag => {
+                if self.mode == StageInteractionMode::PaintDrag && state.active_drag.is_some() {
+                    return mouse::Interaction::Crosshair;
+                }
+                if let Some(local_pos) = cursor.position_in(bounds) {
+                    let tf = StageTransform::fit(Rectangle::new(Point::ORIGIN, bounds.size()));
+                    if tf.hit_test(local_pos).is_some() {
+                        return mouse::Interaction::Pointer;
+                    }
+                }
+                mouse::Interaction::default()
+            }
+        }
+    }
 
     fn draw(
         &self,
-        _state: &Self::State,
+        state: &Self::State,
         renderer: &iced::Renderer,
         _theme: &iced::Theme,
         bounds: Rectangle,
         _cursor: mouse::Cursor,
     ) -> Vec<Geometry> {
-        // Automatic tiny-skia CPU fallback when `Renderer::Secondary` is active.
-        if !matches!(renderer, iced::Renderer::Secondary(_)) {
-            return Vec::new();
-        }
-
         let mut frame = Frame::new(renderer, bounds.size());
         let local_bounds = Rectangle::new(Point::ORIGIN, bounds.size());
         let tf = StageTransform::fit(local_bounds);
 
-        frame.fill_rectangle(Point::ORIGIN, bounds.size(), AG_STAGE);
-        frame.draw_image(tf.photo_rect, self.photo_handle);
+        // 1. Automatic tiny-skia CPU fallback when `Renderer::Secondary` is active.
+        if matches!(renderer, iced::Renderer::Secondary(_)) {
+            frame.fill_rectangle(Point::ORIGIN, bounds.size(), AG_STAGE);
+            frame.draw_image(tf.photo_rect, self.photo_handle);
 
-        if self.brightness > 0.001 {
-            let stroke_w = (tf.photo_rect.width * 0.0055).clamp(2.5, 6.0);
-            for (idx, shape) in KEY_SHAPES.iter().enumerate() {
-                if let Some(c) = self.colors[idx] {
-                    let path = key_path(&tf, *shape);
-                    frame.stroke(
-                        &path,
-                        Stroke::default()
-                            .with_color(Color {
-                                a: 0.42 * self.brightness,
+            if self.brightness > 0.001 {
+                let stroke_w = (tf.photo_rect.width * 0.0055).clamp(2.5, 6.0);
+                for (idx, shape) in KEY_SHAPES.iter().enumerate() {
+                    if let Some(c) = self.colors[idx] {
+                        let path = key_path(&tf, *shape);
+                        frame.stroke(
+                            &path,
+                            Stroke::default()
+                                .with_color(Color {
+                                    a: 0.42 * self.brightness,
+                                    ..c
+                                })
+                                .with_width(stroke_w),
+                        );
+                        frame.fill(
+                            &path,
+                            Color {
+                                a: 0.24 * self.brightness,
                                 ..c
-                            })
-                            .with_width(stroke_w),
-                    );
-                    frame.fill(
-                        &path,
-                        Color {
-                            a: 0.24 * self.brightness,
-                            ..c
-                        },
-                    );
+                            },
+                        );
+                    }
                 }
             }
         }
 
+        // 2. Variant A lower-half obsidian pills & dimmed FN lock chips (drawn on both wgpu & tiny-skia)
+        for (idx, overlay) in self.overlays.iter().enumerate() {
+            let shape = KEY_SHAPES[idx];
+            match overlay {
+                KeyOverlay::None => {}
+                KeyOverlay::Badge(badge) => draw_variant_a_badge(&mut frame, &tf, shape, badge),
+                KeyOverlay::LockedFn { legend } => {
+                    draw_fn_locked_chip(&mut frame, &tf, shape, legend);
+                }
+            }
+        }
+
+        // 3. Variant A selection outlines
+        for &key in self.selected {
+            draw_selection(&mut frame, &tf, key_shape(key));
+        }
+
+        // 4. Hover outline (for interactive Select / PaintDrag modes)
+        let is_dragging =
+            self.mode == StageInteractionMode::PaintDrag && state.active_drag.is_some();
+        let active_hover = if is_dragging {
+            state.active_drag.map(|(_, k)| k).or(self.hovered)
+        } else {
+            self.hovered
+        };
+        if matches!(
+            self.mode,
+            StageInteractionMode::Select | StageInteractionMode::PaintDrag
+        ) && let Some(hov_key) = active_hover
+        {
+            let already_selected = self.selected.contains(&hov_key);
+            draw_hover(
+                &mut frame,
+                &tf,
+                key_shape(hov_key),
+                already_selected,
+                is_dragging,
+            );
+        }
+
         vec![frame.into_geometry()]
     }
+}
+
+const fn with_alpha(color: Color, a: f32) -> Color {
+    Color { a, ..color }
+}
+
+fn draw_variant_a_badge(frame: &mut Frame, tf: &StageTransform, shape: KeyShape, badge: &KeyBadge) {
+    let kr = tf.rect_to_local(shape.badge_rect());
+    let alpha_scale = if badge.dimmed { 0.55 } else { 1.0 };
+
+    let obsidian_bg = with_alpha(AG_INPUT, 0.88 * alpha_scale);
+    let obsidian_border = with_alpha(AG_BORDER_STRONG, alpha_scale);
+    let accent = with_alpha(badge.category.accent_color(), alpha_scale);
+
+    let pad_x = (kr.width * 0.08).clamp(2.5, 6.0);
+    let pill_w = (kr.width - pad_x * 2.0).max(16.0);
+    let pill_h = (kr.height * 0.37).clamp(13.0, 22.0);
+    let pill = Rectangle::new(
+        Point::new(
+            kr.x + (kr.width - pill_w) * 0.5,
+            kr.y + kr.height - pill_h - 3.5,
+        ),
+        Size::new(pill_w, pill_h),
+    );
+    let path = rounded_rect_path(pill, 4.0);
+    frame.fill(&path, obsidian_bg);
+    frame.stroke(
+        &path,
+        Stroke::default()
+            .with_color(obsidian_border)
+            .with_width(1.0),
+    );
+
+    // 2px left category accent bar inside pill
+    let bar = Rectangle::new(
+        Point::new(pill.x + 2.5, pill.y + 3.0),
+        Size::new(2.0, (pill.height - 6.0).max(4.0)),
+    );
+    frame.fill_rectangle(bar.position(), bar.size(), accent);
+
+    let font_px = (pill.height * 0.58).clamp(8.0, 11.5);
+    frame.fill_text(Text {
+        content: badge.short_label.clone(),
+        position: Point::new(pill.x + pill.width * 0.5 + 1.5, pill.y + pill.height * 0.5),
+        color: with_alpha(AG_TEXT, alpha_scale),
+        size: iced::Pixels(font_px),
+        font: FONT_MONO,
+        align_x: iced::widget::text::Alignment::Center,
+        align_y: alignment::Vertical::Center,
+        ..Text::default()
+    });
+}
+
+fn draw_fn_locked_chip(frame: &mut Frame, tf: &StageTransform, shape: KeyShape, legend: &str) {
+    let kr = tf.rect_to_local(shape.badge_rect());
+    let path = key_path(tf, shape);
+
+    // Subtle dark veil signaling firmware-reserved factory Fn precedence (read-only)
+    frame.fill(&path, with_alpha(AG_INPUT, 0.38));
+
+    let label = if legend.is_empty() { "FW" } else { legend };
+    let pill_h = (kr.height * 0.30).clamp(11.0, 17.0);
+    let pill_w = (kr.width * 0.80).clamp(18.0, 56.0);
+    let pill = Rectangle::new(
+        Point::new(
+            kr.x + (kr.width - pill_w) * 0.5,
+            kr.y + kr.height - pill_h - 3.5,
+        ),
+        Size::new(pill_w, pill_h),
+    );
+    let pill_path = rounded_rect_path(pill, 4.0);
+    frame.fill(&pill_path, with_alpha(AG_CARD, 0.88));
+    frame.stroke(
+        &pill_path,
+        Stroke::default()
+            .with_color(with_alpha(AG_BORDER_STRONG, 0.9))
+            .with_width(1.0),
+    );
+
+    let font_px = (pill.height * 0.58).clamp(7.5, 10.0);
+    frame.fill_text(Text {
+        content: format!("· {label}"),
+        position: Point::new(pill.x + pill.width * 0.5, pill.y + pill.height * 0.5),
+        color: with_alpha(AG_TEXT_MUTED, 0.55), // #8A8C94 @ 55%
+        size: iced::Pixels(font_px),
+        font: FONT_MONO,
+        align_x: iced::widget::text::Alignment::Center,
+        align_y: alignment::Vertical::Center,
+        ..Text::default()
+    });
+}
+
+fn draw_selection(frame: &mut Frame, tf: &StageTransform, shape: KeyShape) {
+    let path = key_path(tf, shape);
+    frame.fill(&path, with_alpha(Color::WHITE, 0.10));
+    frame.stroke(
+        &path,
+        Stroke::default().with_color(Color::WHITE).with_width(2.0),
+    );
+}
+
+fn draw_hover(
+    frame: &mut Frame,
+    tf: &StageTransform,
+    shape: KeyShape,
+    already_selected: bool,
+    is_dragging: bool,
+) {
+    let path = key_path(tf, shape);
+    let stroke_col = if is_dragging {
+        BadgeCategory::Media.accent_color()
+    } else if already_selected {
+        Color::WHITE
+    } else {
+        with_alpha(AG_TEXT, 0.78)
+    };
+
+    if !already_selected {
+        frame.fill(&path, with_alpha(Color::WHITE, 0.08));
+    }
+
+    frame.stroke(
+        &path,
+        Stroke::default()
+            .with_color(stroke_col)
+            .with_width(if is_dragging { 2.4 } else { 1.5 }),
+    );
 }
 
 fn key_path(tf: &StageTransform, shape: KeyShape) -> Path {
