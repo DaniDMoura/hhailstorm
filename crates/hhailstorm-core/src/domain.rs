@@ -2,7 +2,7 @@
 //!
 //! Terminology strictly follows `GLOSSARY.md`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
@@ -19,6 +19,7 @@ pub const MAX_MACRO_EVENTS: usize = 62;
 pub const MAX_MACRO_DELAY_MS: u16 = 9999;
 pub const DEFAULT_FIXED_MACRO_DELAY_MS: u16 = 20;
 pub const MIN_MACRO_REPEAT_COUNT: u8 = 2;
+pub const MAX_DRAFT_HISTORY: usize = 50;
 
 /// RGB color serialized as `#RRGGBB` hex for clean human-readable JSON.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -1253,6 +1254,103 @@ impl Draft {
         let saved_changed = self.saved.layers.remove_macro_references(macro_id);
         let working_changed = self.working.layers.remove_macro_references(macro_id);
         saved_changed || working_changed
+    }
+
+    /// Renames the Profile in both `saved` and `working` without altering dirty state.
+    pub fn rename_everywhere(&mut self, name: impl Into<String>) {
+        let name = name.into();
+        self.saved.name.clone_from(&name);
+        self.working.name = name;
+    }
+
+    pub fn snapshot(&self) -> DraftSnapshot {
+        DraftSnapshot {
+            lighting: self.working.lighting.clone(),
+            layers: self.working.layers.clone(),
+        }
+    }
+
+    pub fn apply_snapshot(&mut self, snapshot: DraftSnapshot) {
+        self.working.lighting = snapshot.lighting;
+        self.working.layers = snapshot.layers;
+        if self.working.lighting.brightness > 0 {
+            self.last_nonzero_brightness = self.working.lighting.clamped_brightness();
+        }
+    }
+}
+
+/// Editable Profile state captured for in-session Draft Undo/Redo.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DraftSnapshot {
+    pub lighting: Lighting,
+    pub layers: ProfileLayers,
+}
+
+/// Bounded 50-step in-session Undo/Redo stack for the active Profile Draft.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DraftHistory {
+    undo_stack: VecDeque<DraftSnapshot>,
+    redo_stack: Vec<DraftSnapshot>,
+}
+
+impl DraftHistory {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn record_before_edit(&mut self, before: DraftSnapshot) {
+        if self.undo_stack.len() >= MAX_DRAFT_HISTORY {
+            self.undo_stack.pop_front();
+        }
+        self.undo_stack.push_back(before);
+        self.redo_stack.clear();
+    }
+
+    pub fn undo(&mut self, current: DraftSnapshot) -> Option<DraftSnapshot> {
+        let prev = self.undo_stack.pop_back()?;
+        self.redo_stack.push(current);
+        Some(prev)
+    }
+
+    pub fn redo(&mut self, current: DraftSnapshot) -> Option<DraftSnapshot> {
+        let next = self.redo_stack.pop()?;
+        if self.undo_stack.len() >= MAX_DRAFT_HISTORY {
+            self.undo_stack.pop_front();
+        }
+        self.undo_stack.push_back(current);
+        Some(next)
+    }
+
+    pub fn clear(&mut self) {
+        self.undo_stack.clear();
+        self.redo_stack.clear();
+    }
+
+    pub fn can_undo(&self) -> bool {
+        !self.undo_stack.is_empty()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        !self.redo_stack.is_empty()
+    }
+
+    pub fn undo_len(&self) -> usize {
+        self.undo_stack.len()
+    }
+
+    pub fn redo_len(&self) -> usize {
+        self.redo_stack.len()
+    }
+
+    /// Removes references to a deleted Macro across all stored Undo/Redo snapshots so Undo
+    /// never resurrects a dangling `macro_id`.
+    pub fn remove_macro_references(&mut self, macro_id: Uuid) {
+        for snap in &mut self.undo_stack {
+            snap.layers.remove_macro_references(macro_id);
+        }
+        for snap in &mut self.redo_stack {
+            snap.layers.remove_macro_references(macro_id);
+        }
     }
 }
 

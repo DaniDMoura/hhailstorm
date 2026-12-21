@@ -57,6 +57,7 @@ fn main() -> ExitCode {
     let window_settings = window::Settings {
         size: Size::new(1360.0, 820.0),
         min_size: Some(Size::new(1120.0, 680.0)),
+        exit_on_close_request: false,
         platform_specific: window::settings::PlatformSpecific {
             application_id: APP_ID.to_string(),
             ..Default::default()
