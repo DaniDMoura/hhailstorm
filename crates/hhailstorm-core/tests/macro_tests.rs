@@ -281,6 +281,53 @@ fn pack_profile_macros_orders_base_then_fn_and_clears_unused_slots() {
             assert!(b[6..64].iter().all(|&byte| byte == 0));
         }
     }
+
+    // Missing referenced Macro fails pack_profile_macros explicitly
+    let missing_id = Uuid::new_v4();
+    let mut missing_profile = Profile::factory_default("MissingRef");
+    missing_profile
+        .layers
+        .set_binding(
+            Layer::Base,
+            PhysicalKey::Esc,
+            KeyBinding::Macro {
+                macro_id: missing_id,
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        pack_profile_macros(&missing_profile.layers, &library),
+        Err(MacroError::MissingMacro {
+            macro_id: missing_id
+        })
+    );
+
+    // >10 Macro bindings fails pack_profile_macros with TooManyMacroSlots
+    let mut overflow_profile = Profile::factory_default("Overflow");
+    let keys = [
+        PhysicalKey::Q,
+        PhysicalKey::W,
+        PhysicalKey::E,
+        PhysicalKey::R,
+        PhysicalKey::T,
+        PhysicalKey::Y,
+        PhysicalKey::U,
+        PhysicalKey::I,
+        PhysicalKey::O,
+        PhysicalKey::P,
+        PhysicalKey::A,
+    ];
+    for key in keys {
+        overflow_profile
+            .layers
+            .base
+            .0
+            .insert(key, KeyBinding::Macro { macro_id: m1.id });
+    }
+    assert_eq!(
+        pack_profile_macros(&overflow_profile.layers, &library),
+        Err(MacroError::TooManyMacroSlots { count: 11 })
+    );
 }
 
 #[test]

@@ -523,13 +523,10 @@ fn format_combo_full(modifiers: ComboModifiers, usage: u8) -> String {
 }
 
 fn macro_badge_label(macro_id: Uuid, macros: &MacroLibrary) -> String {
-    if let Some(m) = macros.get(macro_id) {
-        let trimmed = m.name.trim();
-        if !trimmed.is_empty() {
-            return trimmed.chars().take(5).collect();
-        }
-    }
-    "Mac".to_string()
+    macros
+        .get(macro_id)
+        .map(|m| crate::stage::truncate_macro_badge(&m.name))
+        .unwrap_or_else(|| "Mac".to_string())
 }
 
 pub(crate) fn binding_summary(

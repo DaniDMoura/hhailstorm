@@ -155,6 +155,9 @@ impl<T: HidTransport, C: Clock> KeyboardSession<T, C> {
                     break;
                 }
                 let remaining = (deadline - now).min(MACRO_ACK_TIMEOUT);
+                if remaining < Duration::from_millis(1) {
+                    break;
+                }
                 let Some(raw) = self.transport.read_report(remaining)? else {
                     break;
                 };

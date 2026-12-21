@@ -1,78 +1,31 @@
 use std::time::{Duration, Instant};
 
-use hhailstorm::app::{App, Message, STAGE_CANVAS_ID, Screen, Shortcut};
+use hhailstorm::app::{App, Message, Screen, Shortcut};
 use hhailstorm::macros::{
     AddEventKind, MACRO_MOUSE_CAPTURE_ID, MacrosEvent, PlaybackModeChoice, RecordingDelayMode,
 };
-use hhailstorm::stage::{BadgeCategory, KeyOverlay, StageTransform, key_shape};
+use hhailstorm::stage::{BadgeCategory, KeyOverlay};
 use hhailstorm_core::domain::{
-    KeyBinding, Layer, Locale, MAX_MACRO_DELAY_MS, MAX_MACRO_EVENTS, MAX_MACRO_SLOTS, Macro,
-    MacroEvent, MacroInput, MacroMouseButton, PlaybackMode, Profile, SyncState,
+    KeyBinding, Layer, MAX_MACRO_DELAY_MS, MAX_MACRO_EVENTS, MAX_MACRO_SLOTS, Macro, MacroEvent,
+    MacroInput, MacroMouseButton, PlaybackMode, Profile, SyncState,
 };
 use hhailstorm_core::matrix::PhysicalKey;
 use hhailstorm_core::protocol::{LAYER_TOTAL_PACKETS, MACRO_PACKETS_PER_SLOT, Opcode};
 use hhailstorm_core::storage::ProfileStore;
-use hhailstorm_hid::mock::{MockHidTransport, MockHotplug, NoopClock};
-use hhailstorm_hid::transport::HardwareConnection;
-use hhailstorm_hid::worker::{HardwareEvent, HardwareWorker};
-use iced::{Point, Rectangle, mouse};
+use hhailstorm_hid::mock::{MockObserver, NoopClock};
+use hhailstorm_hid::worker::HardwareEvent;
+use iced::{Point, mouse};
 use iced_test::selector::id as widget_id;
 use tempfile::TempDir;
 use uuid::Uuid;
 
-use super::common::{click_and_apply, click_at, pump_until, simulator_for};
+use super::common::{
+    click_and_apply, click_at, click_stage_key, pump_until, setup_connected_app_with_store,
+    simulator_for,
+};
 
-fn stage_key_point(stage_bounds: Rectangle, key: PhysicalKey) -> Point {
-    let tf = StageTransform::fit(Rectangle::new(Point::ORIGIN, stage_bounds.size()));
-    let (nx, ny) = key_shape(key).bounding_rect().center();
-    let local = tf.to_local(nx, ny);
-    Point::new(stage_bounds.x + local.x, stage_bounds.y + local.y)
-}
-
-fn setup_connected_app_with_store(
-    init_store: impl FnOnce(&mut ProfileStore),
-) -> (TempDir, App, hhailstorm_hid::mock::MockObserver, NoopClock) {
-    let dir = TempDir::new().unwrap();
-    let mut store = ProfileStore::open(dir.path()).unwrap();
-    store.set_locale(Some(Locale::PtBr)).unwrap();
-    init_store(&mut store);
-
-    let mock = MockHidTransport::connected_hailstorm("/dev/hidraw6");
-    let observer = mock.observer();
-    let clock = NoopClock::new(0x1357);
-    let (hotplug, _hp_ctrl) = MockHotplug::new();
-    let handle = HardwareWorker::spawn(mock, clock.clone(), hotplug);
-
-    let mut app = App::new(store, handle);
-    pump_until(&mut app, |ev| {
-        matches!(
-            ev,
-            HardwareEvent::ConnectionChanged(HardwareConnection::Connected(_))
-        )
-    });
-    (dir, app, observer, clock)
-}
-
-fn setup_connected_app() -> (TempDir, App, hhailstorm_hid::mock::MockObserver, NoopClock) {
-    setup_connected_app_with_store(|_| {})
-}
-
-fn click_stage_key(app: &mut App, key: PhysicalKey) {
-    let mut ui = simulator_for(app);
-    let stage_bounds = ui
-        .find(widget_id(STAGE_CANVAS_ID))
-        .unwrap()
-        .visible_bounds()
-        .unwrap();
-    click_at(
-        &mut ui,
-        mouse::Button::Left,
-        stage_key_point(stage_bounds, key),
-    );
-    let msgs: Vec<Message> = ui.into_messages().collect();
-    for msg in msgs {
-        let _ = app.update(msg);
-    }
+fn setup_connected_app() -> (TempDir, App, MockObserver, NoopClock) {
+    setup_connected_app_with_store(0x1357, |_| {})
 }
 
 #[test]
@@ -99,14 +52,30 @@ fn macro_recording_captures_esc_and_mouse_capture_box_timing_and_auto_stops_at_6
         "Esc shortcut must not stop or cancel recording"
     );
 
+    // Keystrokes consumed by a focused text input (e.g. typing in `Atraso fixo`) and their
+    // corresponding releases must NOT be recorded as Macro Events.
+    let _ = app.update(Message::Macros(MacrosEvent::RecordedKey {
+        usage: 0x22, // '5' consumed by text_input
+        pressed: true,
+        consumed: true,
+    }));
+    let _ = app.update(Message::Macros(MacrosEvent::RecordedKey {
+        usage: 0x22, // release ignored by text_input -> suppressed by recorder
+        pressed: false,
+        consumed: false,
+    }));
+    assert!(app.macros().working().unwrap().events.is_empty());
+
     // Record Esc press/release (usage 0x29)
     let _ = app.update(Message::Macros(MacrosEvent::RecordedKey {
         usage: 0x29,
         pressed: true,
+        consumed: false,
     }));
     let _ = app.update(Message::Macros(MacrosEvent::RecordedKey {
         usage: 0x29,
         pressed: false,
+        consumed: false,
     }));
 
     // Exercise the dedicated Mouse Capture Box Canvas with REAL Simulator pointer clicks
@@ -168,7 +137,12 @@ fn macro_recording_captures_esc_and_mouse_capture_box_timing_and_auto_stops_at_6
     assert!(!app.macros().is_recording());
     assert_eq!(app.macros().working().unwrap().events.len(), 8);
 
-    // Switch to Real Timing and verify deterministic elapsed ms + auto-stop cleanly at 62 events
+    // Edit last event's delay to 500 ms, then resume recording in Real Timing ->
+    // resuming must preserve the existing 500 ms delay on event 7 instead of clobbering it to 0.
+    let _ = app.update(Message::Macros(MacrosEvent::EventDelayChanged(
+        7,
+        "500".into(),
+    )));
     click_and_apply(&mut app, "Gravar");
     click_and_apply(&mut app, "Atraso real");
     assert_eq!(app.macros().delay_mode(), RecordingDelayMode::RealTiming);
@@ -182,6 +156,7 @@ fn macro_recording_captures_esc_and_mouse_capture_box_timing_and_auto_stops_at_6
         t0 + Duration::from_millis(350)
     ));
     let w_events = &state.working().unwrap().events;
+    assert_eq!(w_events[7].delay_ms, 500);
     assert_eq!(w_events[8].delay_ms, 350);
     assert_eq!(w_events[9].delay_ms, 0);
 
@@ -190,6 +165,7 @@ fn macro_recording_captures_esc_and_mouse_capture_box_timing_and_auto_stops_at_6
         let _ = app.update(Message::Macros(MacrosEvent::RecordedKey {
             usage: 0x04,
             pressed: i % 2 == 0,
+            consumed: false,
         }));
     }
     assert_eq!(
@@ -211,10 +187,20 @@ fn macro_event_editing_playback_modes_crud_and_dirty_switch_modal() {
     click_and_apply(&mut app, "Macros");
     click_and_apply(&mut app, "+ Nova");
 
-    // Trying to save with 0 events surfaces validation error and does not write to macros.json
+    // Trying to save with 0 events surfaces validation error and does not write to macros.json;
+    // navigating to Screen 1 and clicking Apply also surfaces the error in the shared banner.
     click_and_apply(&mut app, "Salvar");
     assert!(app.macros().validation_error().is_some());
     assert!(app.macro_library().is_empty());
+
+    click_and_apply(&mut app, "Iluminação");
+    click_and_apply(&mut app, "Aplicar no Teclado");
+    assert!(!app.is_applying());
+    assert!(
+        app.error_banner().is_some(),
+        "dirty invalid Macro must surface a visible banner error on Screens 1–3"
+    );
+    click_and_apply(&mut app, "Macros");
 
     // Manually add 2 events (+ Adicionar evento)
     click_and_apply(&mut app, "+ Adicionar evento");
@@ -403,7 +389,7 @@ fn macro_triggers_stage_pick_mode_fn_lockout_overlays_and_ten_slot_cap() {
     let alpha_id = alpha.id;
     let beta_id = beta.id;
 
-    let (_dir, mut app, _observer, _clock) = setup_connected_app_with_store(|store| {
+    let (_dir, mut app, _observer, _clock) = setup_connected_app_with_store(0x1357, |store| {
         store.save_macro(alpha).unwrap();
         store.save_macro(beta).unwrap();
     });
@@ -426,6 +412,24 @@ fn macro_triggers_stage_pick_mode_fn_lockout_overlays_and_ten_slot_cap() {
 
     // Switch target layer to FN, enter pick-key mode -> firmware-reserved keys show LockedFn and ignore clicks
     click_and_apply(&mut app, "FN");
+    click_and_apply(&mut app, "Atribuir tecla");
+    assert!(matches!(
+        app.stage_overlays()[PhysicalKey::Num1.index()],
+        KeyOverlay::LockedFn { .. }
+    ));
+
+    // Opening a blocking modal (e.g. Delete Referenced Macro) clears active FN pick-key mode & LockedFn chips
+    click_and_apply(&mut app, "Excluir");
+    assert!(app.is_delete_macro_modal_open());
+    assert!(!app.macros().is_picking_trigger_key());
+    assert!(matches!(
+        app.stage_overlays()[PhysicalKey::Num1.index()],
+        KeyOverlay::None
+    ));
+    click_and_apply(&mut app, "Cancelar");
+    assert!(!app.is_delete_macro_modal_open());
+
+    // Re-enter FN pick-key mode and test firmware-reserved lockout
     click_and_apply(&mut app, "Atribuir tecla");
     assert!(matches!(
         app.stage_overlays()[PhysicalKey::Num1.index()],
@@ -545,7 +549,7 @@ fn screen3_live_integration_sync_transitions_full_0x19_apply_and_affected_profil
     };
     let combo_id = combo.id;
 
-    let (dir, mut app, observer, _clock) = setup_connected_app_with_store(|store| {
+    let (dir, mut app, observer, _clock) = setup_connected_app_with_store(0x1357, |store| {
         store.save_macro(combo).unwrap();
         let mut second_profile = Profile::factory_default("Gaming");
         second_profile

@@ -1,23 +1,23 @@
-//! Main Elm application state, 3-column dark studio shell, and Screens 1–3 (`Iluminação`, `RGB per-key`, `Remapeamento`).
+//! Main Elm application state, 3-column dark studio shell, and Screens 1–4 (`Iluminação`, `RGB per-key`, `Remapeamento`, `Macros`).
 
 use std::collections::BTreeSet;
-use std::time::Instant;
 
 use hhailstorm_core::domain::{
     ColorMode, Draft, KeyBinding, Layer, LightingEffect, Locale, MAX_BRIGHTNESS, MAX_MACRO_EVENTS,
-    MAX_MACRO_SLOTS, MAX_SPEED, Macro, MacroInput, MacroLibrary, Profile, RgbColor, SyncState,
+    MAX_MACRO_SLOTS, MAX_SPEED, Macro, MacroLibrary, Profile, RgbColor, SyncState,
 };
 use hhailstorm_core::matrix::{PHYSICAL_KEY_COUNT, PhysicalKey};
 use hhailstorm_core::storage::ProfileStore;
 use hhailstorm_hid::transport::HardwareConnection;
 use hhailstorm_hid::worker::{HardwareEvent, HardwareHandle, PreviewMode};
 use iced::clipboard;
+use iced::event::{self, Status as EventStatus};
 use iced::keyboard::{self, Key, Modifiers, key::Named};
 use iced::widget::{
     Canvas, Id, button, column, container, image, opaque, row, scrollable, shader as shader_widget,
     slider, space, stack, text, toggler,
 };
-use iced::{Alignment, Color, Element, Fill, Length, Padding, Subscription, Task, Theme};
+use iced::{Alignment, Color, Element, Event, Fill, Length, Padding, Subscription, Task, Theme};
 use uuid::Uuid;
 
 use crate::assets::{APP_VERSION, STAGE_PHOTO_PNG};
@@ -28,7 +28,7 @@ use crate::key_bindings::{
     iced_key_to_hid_usage,
 };
 use crate::macros::{
-    self, MacrosEvent, MacrosState, PendingMacroSwitch, build_macro_stage_overlays,
+    self, MacrosEffect, MacrosEvent, MacrosState, build_macro_stage_overlays,
     format_triggers_summary, next_duplicate_name,
 };
 use crate::per_key::{self, PerKeyState, PerKeyTool, QuickZone};
@@ -93,6 +93,30 @@ enum ApplyStrategy {
     Retry,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PendingMacroSwitch {
+    CreateNew,
+    Select(Uuid),
+    Duplicate(Uuid),
+}
+
+#[derive(Debug, Clone)]
+enum ActiveModal {
+    ZeroFnApply(ApplyStrategy),
+    DirtyMacroSwitch(PendingMacroSwitch),
+    DeleteReferencedMacro {
+        id: Uuid,
+        name: String,
+        affected_profiles: Vec<String>,
+    },
+}
+
+#[derive(Debug, Clone)]
+struct AppliedSnapshot {
+    profile: Profile,
+    macros: MacroLibrary,
+}
+
 #[derive(Debug, Clone)]
 pub enum Message {
     SelectScreen(Screen),
@@ -136,13 +160,9 @@ pub struct App {
     locale: Locale,
     screen: Screen,
     applying: bool,
-    pending_apply_profile: Option<Profile>,
-    last_applied_profile: Option<Profile>,
-    pending_apply_macros: Option<MacroLibrary>,
-    last_applied_macros: Option<MacroLibrary>,
-    pending_zero_fn_apply: Option<ApplyStrategy>,
-    pending_macro_switch: Option<PendingMacroSwitch>,
-    pending_macro_delete: Option<(Uuid, String, Vec<String>)>,
+    pending_apply: Option<AppliedSnapshot>,
+    last_applied: Option<AppliedSnapshot>,
+    active_modal: Option<ActiveModal>,
     macros: MacrosState,
     apply_error: Option<String>,
     storage_error: Option<String>,
@@ -178,13 +198,9 @@ impl App {
             locale,
             screen: Screen::Lighting,
             applying: false,
-            pending_apply_profile: None,
-            last_applied_profile: None,
-            pending_apply_macros: None,
-            last_applied_macros: None,
-            pending_zero_fn_apply: None,
-            pending_macro_switch: None,
-            pending_macro_delete: None,
+            pending_apply: None,
+            last_applied: None,
+            active_modal: None,
             macros,
             apply_error: None,
             storage_error: None,
@@ -251,7 +267,7 @@ impl App {
     }
 
     pub fn is_zero_fn_modal_open(&self) -> bool {
-        self.pending_zero_fn_apply.is_some()
+        matches!(self.active_modal, Some(ActiveModal::ZeroFnApply(_)))
     }
 
     pub fn macros(&self) -> &MacrosState {
@@ -263,17 +279,27 @@ impl App {
     }
 
     pub fn is_macro_switch_modal_open(&self) -> bool {
-        self.pending_macro_switch.is_some()
+        matches!(self.active_modal, Some(ActiveModal::DirtyMacroSwitch(_)))
     }
 
     pub fn is_delete_macro_modal_open(&self) -> bool {
-        self.pending_macro_delete.is_some()
+        matches!(
+            self.active_modal,
+            Some(ActiveModal::DeleteReferencedMacro { .. })
+        )
     }
 
     fn is_modal_open(&self) -> bool {
-        self.pending_zero_fn_apply.is_some()
-            || self.pending_macro_switch.is_some()
-            || self.pending_macro_delete.is_some()
+        self.active_modal.is_some()
+    }
+
+    fn open_modal(&mut self, modal: ActiveModal) {
+        self.key_bindings.collapse_popups();
+        self.key_bindings.set_hovered(None);
+        self.stage_hovered = None;
+        self.macros.stop_interactive_modes();
+        self.active_modal = Some(modal);
+        self.refresh_stage_state();
     }
 
     fn is_macro_dirty(&self) -> bool {
@@ -317,21 +343,16 @@ impl App {
         if !matches!(self.connection, HardwareConnection::Connected(_)) {
             return;
         }
-        if let Some(applied) = &self.last_applied_profile {
+        if let Some(applied) = &self.last_applied {
             let working = self.draft.working();
             let library = self.store.macros();
-            let macros_match = self
-                .last_applied_macros
-                .as_ref()
-                .is_some_and(|applied_lib| {
-                    working
-                        .layers
-                        .macro_slot_assignments()
-                        .iter()
-                        .all(|(_, _, id)| applied_lib.get(*id) == library.get(*id))
-                });
-            self.sync_state = if working.lighting == applied.lighting
-                && working.layers == applied.layers
+            let macros_match = working
+                .layers
+                .macro_slot_assignments()
+                .iter()
+                .all(|(_, _, id)| applied.macros.get(*id) == library.get(*id));
+            self.sync_state = if working.lighting == applied.profile.lighting
+                && working.layers == applied.profile.layers
                 && macros_match
             {
                 SyncState::Synced
@@ -342,7 +363,7 @@ impl App {
     }
 
     /// Persists the dirty working Macro into `macros.json`. Returns `false` when validation or
-    /// storage fails (and surfaces the error inline).
+    /// storage fails (surfacing the error inline on Screen 4 and in the shared banner elsewhere).
     fn persist_working_macro(&mut self) -> bool {
         if !self.is_macro_dirty() {
             return true;
@@ -351,6 +372,9 @@ impl App {
             return true;
         };
         if let Err(err) = working.validate() {
+            if self.screen != Screen::Macros {
+                self.storage_error = Some(err.to_string());
+            }
             self.macros.set_validation_error(Some(err));
             return false;
         }
@@ -414,8 +438,7 @@ impl App {
             return;
         }
         if self.is_macro_dirty() {
-            self.macros.stop_interactive_modes();
-            self.pending_macro_switch = Some(target);
+            self.open_modal(ActiveModal::DirtyMacroSwitch(target));
         } else {
             self.perform_macro_switch(target);
         }
@@ -438,15 +461,19 @@ impl App {
     }
 
     fn update_macros(&mut self, ev: MacrosEvent) {
-        match ev {
-            MacrosEvent::NewMacro => self.request_macro_switch(PendingMacroSwitch::CreateNew),
-            MacrosEvent::SelectMacro(id) => {
+        match self.macros.update(ev) {
+            MacrosEffect::None => {}
+            MacrosEffect::RefreshStage => self.refresh_stage_state(),
+            MacrosEffect::RequestNewMacro => {
+                self.request_macro_switch(PendingMacroSwitch::CreateNew)
+            }
+            MacrosEffect::RequestSelectMacro(id) => {
                 self.request_macro_switch(PendingMacroSwitch::Select(id))
             }
-            MacrosEvent::DuplicateMacro(id) => {
-                self.request_macro_switch(PendingMacroSwitch::Duplicate(id));
+            MacrosEffect::RequestDuplicateMacro(id) => {
+                self.request_macro_switch(PendingMacroSwitch::Duplicate(id))
             }
-            MacrosEvent::StartRename(id) => {
+            MacrosEffect::StartRename(id) => {
                 let name = self
                     .macros
                     .working()
@@ -457,30 +484,30 @@ impl App {
                     self.macros.start_rename(id, &name);
                 }
             }
-            MacrosEvent::RenameInputChanged(val) => self.macros.set_rename_buffer(val),
-            MacrosEvent::CancelRename => self.macros.cancel_rename(),
-            MacrosEvent::CommitRename => {
-                if let Some((id, name)) = self.macros.take_rename() {
-                    let trimmed = name.trim().to_string();
-                    if trimmed.is_empty() {
-                        return;
-                    }
-                    if self.macros.selected_id() == Some(id) {
-                        let was_clean = !self.is_macro_dirty();
-                        self.macros.apply_working_rename(trimmed);
-                        if was_clean {
-                            let _ = self.persist_working_macro();
-                        }
-                    } else if let Some(mut m) = self.store.macros().get(id).cloned() {
-                        m.name = trimmed;
-                        if let Err(err) = self.store.save_macro(m) {
-                            self.storage_error = Some(err.to_string());
-                        }
-                    }
-                    self.refresh_stage_state();
+            MacrosEffect::CommitRename { id, name } => {
+                let trimmed = name.trim().to_string();
+                if trimmed.is_empty() {
+                    return;
                 }
+                if self.macros.selected_id() == Some(id) {
+                    let was_clean = !self.is_macro_dirty();
+                    self.macros.apply_working_rename(trimmed);
+                    if was_clean {
+                        let _ = self.persist_working_macro();
+                    }
+                } else if let Some(mut m) = self.store.macros().get(id).cloned() {
+                    m.name = trimmed;
+                    match self.store.save_macro(m) {
+                        Ok(()) => {
+                            self.storage_error = None;
+                            self.refresh_sync_after_edit();
+                        }
+                        Err(err) => self.storage_error = Some(err.to_string()),
+                    }
+                }
+                self.refresh_stage_state();
             }
-            MacrosEvent::RequestDeleteMacro(id) => {
+            MacrosEffect::RequestDeleteMacro(id) => {
                 if self.macros.is_new_unsaved() && self.macros.selected_id() == Some(id) {
                     self.macros.discard_working(self.store.macros());
                     self.refresh_stage_state();
@@ -492,38 +519,26 @@ impl App {
                 let active_id = self.draft.working().id;
                 let referencing = self.store.profiles_referencing_macro(id);
                 let active_listed = referencing.iter().any(|p| p.id == active_id);
-                let mut affected: Vec<String> =
+                let mut affected_profiles: Vec<String> =
                     referencing.into_iter().map(|p| p.name.clone()).collect();
                 if !active_listed && self.draft.working().layers.references_macro(id) {
-                    affected.push(self.draft.working().name.clone());
+                    affected_profiles.push(self.draft.working().name.clone());
                 }
-                if affected.is_empty() {
+                if affected_profiles.is_empty() {
                     self.delete_macro_now(id);
                 } else {
-                    self.macros.stop_interactive_modes();
-                    self.pending_macro_delete = Some((id, name, affected));
+                    self.open_modal(ActiveModal::DeleteReferencedMacro {
+                        id,
+                        name,
+                        affected_profiles,
+                    });
                 }
             }
-            MacrosEvent::ToggleRecording => {
+            MacrosEffect::ToggleRecording => {
                 self.macros.toggle_recording(self.store.macros());
                 self.refresh_stage_state();
             }
-            MacrosEvent::StopRecording => self.macros.stop_recording(),
-            MacrosEvent::SetDelayMode(mode) => self.macros.set_delay_mode(mode),
-            MacrosEvent::FixedDelayChanged(raw) => self.macros.set_fixed_delay_input(raw),
-            MacrosEvent::RecordedKey { usage, pressed } => {
-                self.macros
-                    .record_event_at(MacroInput::Key { usage }, pressed, Instant::now());
-            }
-            MacrosEvent::RecordedMouse { button, pressed } => {
-                self.macros
-                    .record_event_at(MacroInput::Mouse { button }, pressed, Instant::now());
-            }
-            MacrosEvent::SetTargetLayer(layer) => {
-                self.macros.set_target_layer(layer);
-                self.refresh_stage_state();
-            }
-            MacrosEvent::TogglePickTriggerKey => {
+            MacrosEffect::TogglePickTriggerKey => {
                 // A brand-new Macro must exist in the Macro Library before a Key Binding references it.
                 if !self.macros.is_picking_trigger_key()
                     && self.macros.is_new_unsaved()
@@ -535,7 +550,7 @@ impl App {
                     .toggle_pick_trigger_key(&self.draft.working().layers);
                 self.refresh_stage_state();
             }
-            MacrosEvent::UnbindTriggerKey(layer, key) => {
+            MacrosEffect::UnbindTriggerKey(layer, key) => {
                 if self
                     .draft
                     .working_mut()
@@ -549,22 +564,6 @@ impl App {
                     self.refresh_stage_state();
                 }
             }
-            MacrosEvent::EventDelayChanged(idx, raw) => self.macros.set_event_delay(idx, raw),
-            MacrosEvent::MoveEventUp(idx) => self.macros.move_event_up(idx),
-            MacrosEvent::MoveEventDown(idx) => self.macros.move_event_down(idx),
-            MacrosEvent::DeleteEvent(idx) => self.macros.delete_event(idx),
-            MacrosEvent::ClearEvents => self.macros.clear_events(),
-            MacrosEvent::ToggleAddEvent => self.macros.toggle_add_event(),
-            MacrosEvent::SetAddEventKind(kind) => self.macros.set_add_event_kind(kind),
-            MacrosEvent::AddEventSearchChanged(q) => self.macros.set_add_event_search(q),
-            MacrosEvent::SetAddEventKeyUsage(u) => self.macros.set_add_event_key_usage(u),
-            MacrosEvent::SetAddEventMouseButton(b) => self.macros.set_add_event_mouse_button(b),
-            MacrosEvent::SetAddEventPressed(p) => self.macros.set_add_event_pressed(p),
-            MacrosEvent::AddEventDelayChanged(raw) => self.macros.set_add_event_delay_input(raw),
-            MacrosEvent::ConfirmAddEvent => self.macros.confirm_add_event(),
-            MacrosEvent::SelectPlaybackMode(choice) => self.macros.select_playback_mode(choice),
-            MacrosEvent::RepeatCountChanged(raw) => self.macros.set_repeat_count_input(raw),
-            MacrosEvent::StepRepeatCount(delta) => self.macros.step_repeat_count(delta),
         }
     }
 
@@ -631,15 +630,17 @@ impl App {
         self.key_bindings.set_hovered(None);
         self.stage_hovered = None;
         self.macros.stop_interactive_modes();
+        self.refresh_stage_state();
         // Disk-save-before-write invariant: persist dirty Macro + Draft before sending packets.
         if self.persist_working_macro() && self.persist_draft() {
             self.applying = true;
             self.apply_error = None;
             let profile = self.draft.working().clone();
             let macros = self.store.macros().clone();
-            self.pending_apply_profile = Some(profile.clone());
-            self.pending_apply_macros = Some(macros.clone());
-            self.refresh_stage_state();
+            self.pending_apply = Some(AppliedSnapshot {
+                profile: profile.clone(),
+                macros: macros.clone(),
+            });
             match strategy {
                 ApplyStrategy::Direct => self.hardware.apply_profile(profile, macros),
                 ApplyStrategy::Retry => self.hardware.retry_apply_profile(profile, macros),
@@ -648,11 +649,8 @@ impl App {
     }
 
     fn request_apply(&mut self, strategy: ApplyStrategy) {
-        self.key_bindings.collapse_popups();
-        self.key_bindings.set_hovered(None);
-        self.stage_hovered = None;
         if !self.draft.working().layers.has_base_fn_binding() {
-            self.pending_zero_fn_apply = Some(strategy);
+            self.open_modal(ActiveModal::ZeroFnApply(strategy));
         } else {
             self.start_apply(strategy);
         }
@@ -859,26 +857,30 @@ impl App {
                 }
             }
             Message::ConfirmMacroSwitchSave => {
-                if let Some(target) = self.pending_macro_switch.take()
+                if let Some(ActiveModal::DirtyMacroSwitch(target)) = self.active_modal.take()
                     && self.persist_working_macro()
                 {
                     self.perform_macro_switch(target);
                 }
             }
             Message::ConfirmMacroSwitchDiscard => {
-                if let Some(target) = self.pending_macro_switch.take() {
+                if let Some(ActiveModal::DirtyMacroSwitch(target)) = self.active_modal.take() {
                     self.macros.discard_working(self.store.macros());
+                    self.storage_error = None;
                     self.perform_macro_switch(target);
                 }
             }
             Message::ConfirmDeleteMacro => {
-                if let Some((id, _, _)) = self.pending_macro_delete.take() {
+                if let Some(ActiveModal::DeleteReferencedMacro { id, .. }) =
+                    self.active_modal.take()
+                {
                     self.delete_macro_now(id);
                 }
             }
             Message::DiscardDraft => {
                 if !self.applying && self.is_macro_dirty() {
                     self.macros.discard_working(self.store.macros());
+                    self.storage_error = None;
                     self.refresh_stage_state();
                 }
                 if !self.applying && self.draft.is_dirty() {
@@ -919,7 +921,7 @@ impl App {
                 }
             }
             Message::ConfirmZeroFnApply => {
-                if let Some(strategy) = self.pending_zero_fn_apply.take() {
+                if let Some(ActiveModal::ZeroFnApply(strategy)) = self.active_modal.take() {
                     let allowed = match strategy {
                         ApplyStrategy::Direct => self.can_apply(),
                         ApplyStrategy::Retry => !self.applying,
@@ -930,9 +932,7 @@ impl App {
                 }
             }
             Message::CancelModal => {
-                self.pending_zero_fn_apply = None;
-                self.pending_macro_switch = None;
-                self.pending_macro_delete = None;
+                self.active_modal = None;
             }
             Message::RetryApply => {
                 if !self.applying {
@@ -962,11 +962,7 @@ impl App {
                 }
             }
             Message::Shortcut(Shortcut::Escape) => {
-                if self.is_modal_open() {
-                    self.pending_zero_fn_apply = None;
-                    self.pending_macro_switch = None;
-                    self.pending_macro_delete = None;
-                } else {
+                if self.active_modal.take().is_none() {
                     match self.screen {
                         Screen::Lighting => {
                             let _ = self.lighting_color_picker.collapse();
@@ -994,20 +990,20 @@ impl App {
                     match &conn {
                         HardwareConnection::Connected(_) => {
                             self.sync_state = SyncState::Unknown;
-                            self.last_applied_profile = None;
-                            self.last_applied_macros = None;
+                            self.last_applied = None;
                         }
                         HardwareConnection::Disconnected
                         | HardwareConnection::PermissionDenied(_) => {
                             self.sync_state = SyncState::Disconnected;
                             self.applying = false;
-                            if self.pending_zero_fn_apply == Some(ApplyStrategy::Direct) {
-                                self.pending_zero_fn_apply = None;
+                            if matches!(
+                                self.active_modal,
+                                Some(ActiveModal::ZeroFnApply(ApplyStrategy::Direct))
+                            ) {
+                                self.active_modal = None;
                             }
-                            self.pending_apply_profile = None;
-                            self.last_applied_profile = None;
-                            self.pending_apply_macros = None;
-                            self.last_applied_macros = None;
+                            self.pending_apply = None;
+                            self.last_applied = None;
                         }
                     }
                     self.connection = conn;
@@ -1021,14 +1017,12 @@ impl App {
                 }
                 HardwareEvent::ApplySucceeded => {
                     self.applying = false;
-                    self.last_applied_profile = self
-                        .pending_apply_profile
-                        .take()
-                        .or_else(|| Some(self.draft.working().clone()));
-                    self.last_applied_macros = self
-                        .pending_apply_macros
-                        .take()
-                        .or_else(|| Some(self.store.macros().clone()));
+                    self.last_applied = self.pending_apply.take().or_else(|| {
+                        Some(AppliedSnapshot {
+                            profile: self.draft.working().clone(),
+                            macros: self.store.macros().clone(),
+                        })
+                    });
                     self.sync_state = SyncState::Synced;
                     self.apply_error = None;
                     let profile_id = self.draft.working().id;
@@ -1041,10 +1035,8 @@ impl App {
                     connection,
                 } => {
                     self.applying = false;
-                    self.pending_apply_profile = None;
-                    self.last_applied_profile = None;
-                    self.pending_apply_macros = None;
-                    self.last_applied_macros = None;
+                    self.pending_apply = None;
+                    self.last_applied = None;
                     self.connection = connection;
                     self.sync_state = match self.connection {
                         HardwareConnection::Connected(_) => SyncState::Unknown,
@@ -1153,8 +1145,9 @@ impl App {
             && !self.applying
             && !self.is_modal_open()
         {
-            // Window-wide Macro recording: Esc is recorded as a Macro Event (never a shortcut).
-            keyboard::listen().filter_map(record_key_event)
+            // Window-wide Macro recording: Esc is recorded as a Macro Event (never a shortcut),
+            // while keys consumed by focused text inputs (e.g. `Atraso fixo`) are suppressed.
+            event::listen_with(record_key_event)
         } else if self.screen == Screen::KeyBindings
             && self.key_bindings.is_capturing()
             && !self.is_modal_open()
@@ -1186,22 +1179,26 @@ impl App {
             .style(theme::shell_container)
             .into();
 
-        if self.is_zero_fn_modal_open() {
-            stack![base, opaque(self.view_zero_fn_modal(s))]
+        match &self.active_modal {
+            Some(ActiveModal::ZeroFnApply(_)) => stack![base, opaque(self.view_zero_fn_modal(s))]
                 .width(Fill)
                 .height(Fill)
-                .into()
-        } else if self.is_macro_switch_modal_open() {
-            stack![base, opaque(self.view_macro_switch_modal(s))]
-                .width(Fill)
-                .height(Fill)
-                .into()
-        } else if let Some((_, name, affected)) = &self.pending_macro_delete {
-            stack![
+                .into(),
+            Some(ActiveModal::DirtyMacroSwitch(_)) => {
+                stack![base, opaque(self.view_macro_switch_modal(s))]
+                    .width(Fill)
+                    .height(Fill)
+                    .into()
+            }
+            Some(ActiveModal::DeleteReferencedMacro {
+                name,
+                affected_profiles,
+                ..
+            }) => stack![
                 base,
                 opaque(confirm_modal(
                     s.modal_delete_macro_title,
-                    s.modal_delete_macro_body(name, affected),
+                    s.modal_delete_macro_body(name, affected_profiles),
                     vec![
                         modal_button(
                             s.modal_cancel,
@@ -1218,9 +1215,8 @@ impl App {
             ]
             .width(Fill)
             .height(Fill)
-            .into()
-        } else {
-            base
+            .into(),
+            None => base,
         }
     }
 
@@ -2228,8 +2224,16 @@ fn shortcut_key_event(event: keyboard::Event) -> Option<Message> {
     }
 }
 
-fn record_key_event(event: keyboard::Event) -> Option<Message> {
-    match event {
+fn record_key_event(
+    event: Event,
+    status: EventStatus,
+    _window: iced::window::Id,
+) -> Option<Message> {
+    let Event::Keyboard(kb_event) = event else {
+        return None;
+    };
+    let consumed = status == EventStatus::Captured;
+    match kb_event {
         keyboard::Event::KeyPressed {
             key,
             physical_key,
@@ -2240,6 +2244,7 @@ fn record_key_event(event: keyboard::Event) -> Option<Message> {
             Message::Macros(MacrosEvent::RecordedKey {
                 usage,
                 pressed: true,
+                consumed,
             })
         }),
         keyboard::Event::KeyReleased {
@@ -2251,6 +2256,7 @@ fn record_key_event(event: keyboard::Event) -> Option<Message> {
             Message::Macros(MacrosEvent::RecordedKey {
                 usage,
                 pressed: false,
+                consumed,
             })
         }),
         _ => None,
