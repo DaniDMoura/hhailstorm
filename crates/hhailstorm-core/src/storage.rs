@@ -248,13 +248,23 @@ impl ProfileStore {
     }
 
     pub fn set_locale(&mut self, locale: Option<Locale>) -> Result<(), StorageError> {
+        let prev = self.state.locale;
         self.state.locale = locale;
-        self.save_state()
+        if let Err(err) = self.save_state() {
+            self.state.locale = prev;
+            return Err(err);
+        }
+        Ok(())
     }
 
     pub fn set_live_preview_enabled(&mut self, enabled: bool) -> Result<(), StorageError> {
+        let prev = self.state.live_preview_enabled;
         self.state.live_preview_enabled = enabled;
-        self.save_state()
+        if let Err(err) = self.save_state() {
+            self.state.live_preview_enabled = prev;
+            return Err(err);
+        }
+        Ok(())
     }
 
     pub fn record_applied(

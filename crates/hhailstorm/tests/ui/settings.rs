@@ -1,65 +1,23 @@
 use std::fs;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use hhailstorm::app::{App, Message, Screen, Shortcut};
 use hhailstorm::assets::{APP_REPOSITORY, APP_VERSION};
 use hhailstorm::settings::{
-    GraphicsBackend, SETTINGS_COPY_PATH_ID, SETTINGS_COPY_UDEV_ID, SETTINGS_LIVE_PREVIEW_ID,
-    SETTINGS_RECHECK_ID,
+    SETTINGS_COPY_PATH_ID, SETTINGS_COPY_UDEV_ID, SETTINGS_LIVE_PREVIEW_ID, SETTINGS_RECHECK_ID,
 };
+use hhailstorm::stage::StageEvent;
 use hhailstorm_core::domain::{ColorMode, LightingEffect, Locale, SyncState};
 use hhailstorm_core::protocol::Opcode;
 use hhailstorm_core::storage::ProfileStore;
 use hhailstorm_hid::mock::{MockHidTransport, MockHotplug, NoopClock};
 use hhailstorm_hid::transport::{HardwareConnection, UDEV_RULE_FILENAME, udev_setup_command};
 use hhailstorm_hid::worker::{HardwareEvent, HardwareWorker};
-use iced::Size;
-use iced_test::Simulator;
+use iced::{Event, Point, mouse, window};
 use iced_test::selector::id as widget_id;
 use tempfile::TempDir;
 
-use super::common::test_settings;
-
-fn simulator_for(app: &App) -> Simulator<'_, Message> {
-    Simulator::with_size(test_settings(), Size::new(1360.0, 820.0), app.view())
-}
-
-fn click_and_apply(app: &mut App, label: &str) {
-    let mut ui = simulator_for(app);
-    ui.click(label)
-        .unwrap_or_else(|e| panic!("failed to click {label:?}: {e:?}"));
-    let msgs: Vec<Message> = ui.into_messages().collect();
-    for msg in msgs {
-        let _ = app.update(msg);
-    }
-}
-
-fn click_id_and_apply(app: &mut App, id_str: &'static str) {
-    let mut ui = simulator_for(app);
-    ui.click(widget_id(id_str))
-        .unwrap_or_else(|e| panic!("failed to click id {id_str:?}: {e:?}"));
-    let msgs: Vec<Message> = ui.into_messages().collect();
-    for msg in msgs {
-        let _ = app.update(msg);
-    }
-}
-
-fn pump_until<F>(app: &mut App, mut predicate: F)
-where
-    F: FnMut(&HardwareEvent) -> bool,
-{
-    let deadline = std::time::Instant::now() + Duration::from_secs(2);
-    while std::time::Instant::now() < deadline {
-        if let Some(ev) = app.hardware().recv_event_timeout(Duration::from_millis(50)) {
-            let matched = predicate(&ev);
-            let _ = app.update(Message::HardwareEvent(ev));
-            if matched {
-                return;
-            }
-        }
-    }
-    panic!("timed out waiting for expected HardwareEvent");
-}
+use super::common::{click_and_apply, click_at, click_id_and_apply, pump_until, simulator_for};
 
 #[test]
 fn settings_screen_omits_unverified_controls_and_draft_footer_with_passive_stage_and_about() {
@@ -71,7 +29,7 @@ fn settings_screen_omits_unverified_controls_and_draft_footer_with_passive_stage
     let (hotplug, _hp_ctrl) = MockHotplug::new();
     let handle = HardwareWorker::spawn(mock, NoopClock::new(0x0102), hotplug);
 
-    let mut app = App::new(store, handle).with_renderer_backend(GraphicsBackend::TinySkia);
+    let mut app = App::new(store, handle);
     pump_until(&mut app, |ev| {
         matches!(
             ev,
@@ -132,16 +90,25 @@ fn settings_screen_omits_unverified_controls_and_draft_footer_with_passive_stage
         assert!(ui.find("THIRD_PARTY_LICENSES.md").is_ok());
     }
 
-    // Active renderer updates cleanly via both RendererDetected and StageEvent::RendererDetected
-    let _ = app.update(Message::RendererDetected(GraphicsBackend::Wgpu));
+    // Active renderer updates cleanly to wgpu (GPU) and back to tiny-skia via live StageCanvas draw + RedrawRequested
+    let _ = app.update(Message::StageEvent(StageEvent::RendererDetected {
+        is_tiny_skia: false,
+    }));
     {
         let mut ui = simulator_for(&app);
         assert!(ui.find("wgpu").is_ok());
         assert!(ui.find("wgpu (GPU)").is_ok());
+
+        // Trigger a frame draw under tiny-skia followed by RedrawRequested -> StageCanvas reports CPU fallback
+        let _ = ui.snapshot(&app.theme());
+        ui.simulate([Event::Window(
+            window::Event::RedrawRequested(Instant::now()),
+        )]);
+        let msgs: Vec<Message> = ui.into_messages().collect();
+        for msg in msgs {
+            let _ = app.update(msg);
+        }
     }
-    let _ = app.update(Message::StageEvent(
-        hhailstorm::stage::StageEvent::RendererDetected { is_tiny_skia: true },
-    ));
     {
         let mut ui = simulator_for(&app);
         assert!(ui.find("tiny-skia").is_ok());
@@ -150,13 +117,7 @@ fn settings_screen_omits_unverified_controls_and_draft_footer_with_passive_stage
 
     // Stage on Screen 5 is passive even when LightingEffect::Custom is active
     let mut ui = simulator_for(&app);
-    ui.point_at(iced::Point::new(560.0, 410.0));
-    ui.simulate([
-        iced::Event::Mouse(iced::mouse::Event::ButtonPressed(iced::mouse::Button::Left)),
-        iced::Event::Mouse(iced::mouse::Event::ButtonReleased(
-            iced::mouse::Button::Left,
-        )),
-    ]);
+    click_at(&mut ui, mouse::Button::Left, Point::new(560.0, 410.0));
     for msg in ui.into_messages() {
         let _ = app.update(msg);
     }
@@ -235,6 +196,12 @@ fn diagnostics_reflect_connected_disconnected_and_permission_denied_states() {
         let mut ui = simulator_for(&app);
         assert!(ui.find("Comando copiado").is_ok());
     }
+
+    // Clicking the EACCES status pill from Screen 1 jumps directly to Screen 5 (Configurações)
+    click_and_apply(&mut app, "Iluminação");
+    assert_eq!(app.screen(), Screen::Lighting);
+    click_and_apply(&mut app, "Sem permissão HID");
+    assert_eq!(app.screen(), Screen::Settings);
 
     // Fix udev permissions & click Verificar novamente -> Connected diagnostics + green OK
     observer.set_connected("/dev/hidraw6");
@@ -348,13 +315,26 @@ fn live_language_toggle_switches_all_screens_persists_state_json_and_preserves_d
         assert!(ui.find("Factory Reset").is_ok());
     }
 
-    // Navigate back to Screen 1 -> English labels active AND dirty Draft still intact
+    // Navigate across Screens 1-4 -> English labels active on all 5 screens AND dirty Draft intact
     click_and_apply(&mut app, "Lighting");
     {
         let mut ui = simulator_for(&app);
         assert!(ui.find("Global Lighting").is_ok());
         assert!(ui.find("Fixed Color").is_ok());
         assert!(ui.find("Apply to Keyboard").is_ok());
+    }
+    for (nav_label, expected_screen) in [
+        ("Per-Key RGB", Screen::PerKeyRgb),
+        ("Key Bindings", Screen::KeyBindings),
+        ("Macros", Screen::Macros),
+    ] {
+        click_and_apply(&mut app, nav_label);
+        assert_eq!(app.screen(), expected_screen);
+        let mut ui = simulator_for(&app);
+        assert!(
+            ui.find("This screen will be enabled in upcoming milestones.")
+                .is_ok()
+        );
     }
     assert!(app.draft().is_dirty());
 
@@ -579,7 +559,14 @@ fn factory_reset_is_confirmation_gated_writes_exact_baseline_preserves_storage_a
     assert_eq!(app.draft().working().lighting.effect, LightingEffect::Neon);
     assert!(!app.draft().is_dirty());
 
-    // Mid-reset I/O failure shows Factory Reset error banner; Retry recovers without touching disk
+    // Make an unsaved dirty Draft edit, then hit mid-reset I/O failure + Retry ->
+    // recovers without touching disk OR discarding the dirty Draft.
+    click_and_apply(&mut app, "Iluminação");
+    click_and_apply(&mut app, "Radar");
+    pump_until(&mut app, |ev| matches!(ev, HardwareEvent::LivePreviewSent));
+    assert!(app.draft().is_dirty());
+
+    click_and_apply(&mut app, "Configurações");
     observer.fail_next_write("EIO: reset bump");
     click_and_apply(&mut app, "Reset de Fábrica");
     click_and_apply(&mut app, "Restaurar teclado");
@@ -600,6 +587,8 @@ fn factory_reset_is_confirmation_gated_writes_exact_baseline_preserves_storage_a
     assert!(observer.is_open());
     assert_eq!(app.sync_state(), SyncState::OutOfSync);
     assert!(app.error_banner().is_none());
+    assert_eq!(app.draft().working().lighting.effect, LightingEffect::Radar);
+    assert!(app.draft().is_dirty());
     assert_eq!(
         fs::read_to_string(dir.path().join("state.json")).unwrap(),
         state_before

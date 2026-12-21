@@ -430,29 +430,24 @@ impl<T: HidTransport, C: Clock> WorkerState<T, C> {
         }
     }
 
+    fn ensure_open_for_write(&mut self, mode: ApplyMode) -> Result<(), HidError> {
+        if mode == ApplyMode::ReprobeIfClosed && !self.session.is_open() {
+            let info = self.session.probe()?;
+            let conn = HardwareConnection::Connected(info);
+            self.current_connection = conn.clone();
+            let _ = self.event_tx.send(HardwareEvent::ConnectionChanged(conn));
+        }
+        Ok(())
+    }
+
     fn run_apply(&mut self, lighting: &Lighting, mode: ApplyMode) {
         let _ = self.event_tx.send(HardwareEvent::ApplyStarted);
 
-        if mode == ApplyMode::ReprobeIfClosed && !self.session.is_open() {
-            match self.session.probe() {
-                Ok(info) => {
-                    let conn = HardwareConnection::Connected(info);
-                    self.current_connection = conn.clone();
-                    let _ = self.event_tx.send(HardwareEvent::ConnectionChanged(conn));
-                }
-                Err(err) => {
-                    let conn = connection_for_error(&err);
-                    self.current_connection = conn.clone();
-                    let _ = self.event_tx.send(HardwareEvent::ApplyFailed {
-                        message: err.to_string(),
-                        connection: conn,
-                    });
-                    return;
-                }
-            }
-        }
+        let result = self
+            .ensure_open_for_write(mode)
+            .and_then(|()| self.session.apply_lighting(lighting));
 
-        match self.session.apply_lighting(lighting) {
+        match result {
             Ok(()) => {
                 let _ = self.event_tx.send(HardwareEvent::ApplySucceeded);
             }
@@ -470,26 +465,11 @@ impl<T: HidTransport, C: Clock> WorkerState<T, C> {
     fn run_factory_reset(&mut self, mode: ApplyMode) {
         let _ = self.event_tx.send(HardwareEvent::FactoryResetStarted);
 
-        if mode == ApplyMode::ReprobeIfClosed && !self.session.is_open() {
-            match self.session.probe() {
-                Ok(info) => {
-                    let conn = HardwareConnection::Connected(info);
-                    self.current_connection = conn.clone();
-                    let _ = self.event_tx.send(HardwareEvent::ConnectionChanged(conn));
-                }
-                Err(err) => {
-                    let conn = connection_for_error(&err);
-                    self.current_connection = conn.clone();
-                    let _ = self.event_tx.send(HardwareEvent::FactoryResetFailed {
-                        message: err.to_string(),
-                        connection: conn,
-                    });
-                    return;
-                }
-            }
-        }
+        let result = self
+            .ensure_open_for_write(mode)
+            .and_then(|()| self.session.factory_reset());
 
-        match self.session.factory_reset() {
+        match result {
             Ok(()) => {
                 let _ = self.event_tx.send(HardwareEvent::FactoryResetSucceeded);
             }

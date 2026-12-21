@@ -54,6 +54,18 @@ pub enum StatusPillKind {
     Synced,
 }
 
+impl StatusPillKind {
+    pub(crate) const fn color_and_label(self, s: Strings) -> (Color, &'static str) {
+        match self {
+            Self::Disconnected => (STATUS_ERROR, s.status_disconnected),
+            Self::PermissionDenied => (STATUS_ERROR, s.status_permission_denied),
+            Self::Unknown => (STATUS_WARN, s.status_unknown),
+            Self::OutOfSync => (STATUS_WARN, s.status_out_of_sync),
+            Self::Synced => (STATUS_SYNCED, s.status_synced),
+        }
+    }
+}
+
 /// Maps orthogonal `HardwareConnection` and domain `SyncState` to one status pill state.
 ///
 /// Strict precedence:
@@ -84,6 +96,12 @@ enum FailedHardwareOp {
 }
 
 #[derive(Debug, Clone)]
+struct FailedHardwareBanner {
+    op: FailedHardwareOp,
+    message: String,
+}
+
+#[derive(Debug, Clone)]
 pub enum Message {
     SelectScreen(Screen),
     SelectEffect(LightingEffect),
@@ -105,7 +123,6 @@ pub enum Message {
     RequestFactoryReset,
     CancelFactoryReset,
     ConfirmFactoryReset,
-    RendererDetected(GraphicsBackend),
     Shortcut(Shortcut),
     HardwareEvent(HardwareEvent),
     StageEvent(StageEvent),
@@ -126,8 +143,7 @@ pub struct App {
     confirm_factory_reset: bool,
     pending_apply_lighting: Option<Lighting>,
     last_applied_lighting: Option<Lighting>,
-    apply_error: Option<String>,
-    failed_operation: Option<FailedHardwareOp>,
+    hardware_error: Option<FailedHardwareBanner>,
     storage_error: Option<String>,
     udev_command_copied: bool,
     udev_command_expanded: bool,
@@ -159,8 +175,7 @@ impl App {
             confirm_factory_reset: false,
             pending_apply_lighting: None,
             last_applied_lighting: None,
-            apply_error: None,
-            failed_operation: None,
+            hardware_error: None,
             storage_error: None,
             udev_command_copied: false,
             udev_command_expanded: false,
@@ -170,11 +185,6 @@ impl App {
             stage_selection: StageSelection::new(),
             stage_overlays: empty_overlays(),
         }
-    }
-
-    pub fn with_renderer_backend(mut self, backend: GraphicsBackend) -> Self {
-        self.renderer_backend = backend;
-        self
     }
 
     pub fn title(&self) -> String {
@@ -210,8 +220,9 @@ impl App {
     }
 
     pub fn error_banner(&self) -> Option<&str> {
-        self.apply_error
-            .as_deref()
+        self.hardware_error
+            .as_ref()
+            .map(|e| e.message.as_str())
             .or(self.storage_error.as_deref())
     }
 
@@ -275,8 +286,7 @@ impl App {
         // Disk-save-before-write invariant: persist Draft before sending 0x07.
         if self.persist_draft() {
             self.applying = true;
-            self.apply_error = None;
-            self.failed_operation = None;
+            self.hardware_error = None;
             let lighting = self.draft.working().lighting.clone();
             self.pending_apply_lighting = Some(lighting.clone());
             match strategy {
@@ -291,12 +301,36 @@ impl App {
         // host Profiles, Macro Library, and state.json remain completely untouched.
         self.confirm_factory_reset = false;
         self.factory_resetting = true;
-        self.apply_error = None;
-        self.failed_operation = None;
+        self.hardware_error = None;
         match strategy {
             ApplyStrategy::Direct => self.hardware.factory_reset(),
             ApplyStrategy::Retry => self.hardware.retry_factory_reset(),
         }
+    }
+
+    fn handle_hardware_op_failure(
+        &mut self,
+        op: FailedHardwareOp,
+        message: String,
+        connection: HardwareConnection,
+    ) {
+        self.applying = false;
+        self.factory_resetting = false;
+        self.pending_apply_lighting = None;
+        self.last_applied_lighting = None;
+        self.connection = connection;
+        self.sync_state = match self.connection {
+            HardwareConnection::Connected(_) => SyncState::Unknown,
+            _ => SyncState::Disconnected,
+        };
+        // When EACCES is active, the dedicated udev banner takes precedence over a
+        // duplicate failure banner in the shared inline slot.
+        self.hardware_error = if matches!(self.connection, HardwareConnection::PermissionDenied(_))
+        {
+            None
+        } else {
+            Some(FailedHardwareBanner { op, message })
+        };
     }
 
     fn last_applied_summary(&self) -> String {
@@ -414,7 +448,7 @@ impl App {
             }
             Message::RetryApply => {
                 if !self.is_busy() {
-                    match self.failed_operation {
+                    match self.hardware_error.as_ref().map(|e| e.op) {
                         Some(FailedHardwareOp::FactoryReset) => {
                             self.start_factory_reset(ApplyStrategy::Retry);
                         }
@@ -456,9 +490,11 @@ impl App {
             }
             Message::SetLocale(locale) => {
                 if !self.is_busy() && self.locale != locale {
-                    self.locale = locale;
                     match self.store.set_locale(Some(locale)) {
-                        Ok(()) => self.storage_error = None,
+                        Ok(()) => {
+                            self.locale = locale;
+                            self.storage_error = None;
+                        }
                         Err(err) => self.storage_error = Some(err.to_string()),
                     }
                 }
@@ -481,9 +517,6 @@ impl App {
                 } else {
                     self.confirm_factory_reset = false;
                 }
-            }
-            Message::RendererDetected(backend) => {
-                self.renderer_backend = backend;
             }
             Message::Shortcut(Shortcut::Save) => {
                 if !self.confirm_factory_reset {
@@ -535,8 +568,7 @@ impl App {
                         .take()
                         .or_else(|| Some(self.draft.working().lighting.clone()));
                     self.sync_state = SyncState::Synced;
-                    self.apply_error = None;
-                    self.failed_operation = None;
+                    self.hardware_error = None;
                     let profile_id = self.draft.working().id;
                     if let Err(err) = self.store.record_applied(profile_id, utc_iso8601_now()) {
                         self.storage_error = Some(err.to_string());
@@ -546,23 +578,11 @@ impl App {
                     message,
                     connection,
                 } => {
-                    self.applying = false;
-                    self.pending_apply_lighting = None;
-                    self.last_applied_lighting = None;
-                    self.connection = connection;
-                    self.sync_state = match self.connection {
-                        HardwareConnection::Connected(_) => SyncState::Unknown,
-                        _ => SyncState::Disconnected,
-                    };
-                    // When EACCES is active, the dedicated udev banner takes precedence over a
-                    // duplicate Apply failure banner in the shared inline slot.
-                    if matches!(self.connection, HardwareConnection::PermissionDenied(_)) {
-                        self.apply_error = None;
-                        self.failed_operation = None;
-                    } else {
-                        self.apply_error = Some(message);
-                        self.failed_operation = Some(FailedHardwareOp::ApplyLighting);
-                    }
+                    self.handle_hardware_op_failure(
+                        FailedHardwareOp::ApplyLighting,
+                        message,
+                        connection,
+                    );
                 }
                 HardwareEvent::FactoryResetStarted => {
                     self.factory_resetting = true;
@@ -571,27 +591,17 @@ impl App {
                     self.factory_resetting = false;
                     self.last_applied_lighting = None;
                     self.sync_state = SyncState::OutOfSync;
-                    self.apply_error = None;
-                    self.failed_operation = None;
+                    self.hardware_error = None;
                 }
                 HardwareEvent::FactoryResetFailed {
                     message,
                     connection,
                 } => {
-                    self.factory_resetting = false;
-                    self.last_applied_lighting = None;
-                    self.connection = connection;
-                    self.sync_state = match self.connection {
-                        HardwareConnection::Connected(_) => SyncState::Unknown,
-                        _ => SyncState::Disconnected,
-                    };
-                    if matches!(self.connection, HardwareConnection::PermissionDenied(_)) {
-                        self.apply_error = None;
-                        self.failed_operation = None;
-                    } else {
-                        self.apply_error = Some(message);
-                        self.failed_operation = Some(FailedHardwareOp::FactoryReset);
-                    }
+                    self.handle_hardware_op_failure(
+                        FailedHardwareOp::FactoryReset,
+                        message,
+                        connection,
+                    );
                 }
             },
             Message::StageEvent(StageEvent::StageClicked) => {
@@ -608,8 +618,7 @@ impl App {
             }
             Message::StageEvent(_) => {}
             Message::DismissBanner => {
-                self.apply_error = None;
-                self.failed_operation = None;
+                self.hardware_error = None;
                 self.storage_error = None;
             }
         }
@@ -786,13 +795,7 @@ impl App {
 
     fn view_stage_column(&self, s: Strings) -> Element<'_, Message> {
         let pill_kind = status_pill(&self.connection, self.sync_state);
-        let (pill_color, pill_label) = match pill_kind {
-            StatusPillKind::Disconnected => (STATUS_ERROR, s.status_disconnected),
-            StatusPillKind::PermissionDenied => (STATUS_ERROR, s.status_permission_denied),
-            StatusPillKind::Unknown => (STATUS_WARN, s.status_unknown),
-            StatusPillKind::OutOfSync => (STATUS_WARN, s.status_out_of_sync),
-            StatusPillKind::Synced => (STATUS_SYNCED, s.status_synced),
-        };
+        let (pill_color, pill_label) = pill_kind.color_and_label(s);
 
         let status_pill_content = container(
             row![
@@ -884,21 +887,23 @@ impl App {
             stage_col = stage_col.push(banner);
         }
 
-        if let Some(err) = &self.apply_error {
+        if let Some(err) = &self.hardware_error {
             let mut retry_btn = button(text(s.action_retry).size(11).font(FONT_UI_MEDIUM))
                 .padding(Padding::from([5, 10]))
                 .style(theme::secondary_button(!self.is_busy()));
             if !self.is_busy() {
                 retry_btn = retry_btn.on_press(Message::RetryApply);
             }
-            let prefix = match self.failed_operation {
-                Some(FailedHardwareOp::FactoryReset) => s.factory_reset_failed_prefix,
-                _ => s.apply_failed_prefix,
+            let prefix = match err.op {
+                FailedHardwareOp::FactoryReset => s.factory_reset_failed_prefix,
+                FailedHardwareOp::ApplyLighting => s.apply_failed_prefix,
             };
 
             let banner = container(
                 row![
-                    text(format!("{prefix} {err}")).size(12).color(STATUS_ERROR),
+                    text(format!("{prefix} {}", err.message))
+                        .size(12)
+                        .color(STATUS_ERROR),
                     space::horizontal(),
                     retry_btn,
                     button(text(s.dismiss).size(11))
@@ -1303,7 +1308,7 @@ impl App {
     }
 }
 
-fn telemetry_card<'a>(label: &'static str, value: String) -> Element<'a, Message> {
+pub(crate) fn telemetry_card<'a>(label: &'static str, value: String) -> Element<'a, Message> {
     container(
         column![
             text(label).size(11).font(FONT_UI).color(AG_TEXT_MUTED),

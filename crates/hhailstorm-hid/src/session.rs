@@ -15,7 +15,7 @@ use crate::transport::{Clock, DeviceInfo, HidError, HidTransport, MAX_READ_TIMEO
 
 const MAX_QUERY_READ_ATTEMPTS: usize = 4;
 const POST_LIGHTING_SLEEP: Duration = Duration::from_millis(30);
-const KEYMAP_PACKET_SLEEP: Duration = Duration::from_millis(10);
+const LAYER_PACKET_SLEEP: Duration = Duration::from_millis(10);
 const MACRO_ACK_TIMEOUT: Duration = Duration::from_millis(100);
 const MACRO_ACK_MAX_ATTEMPTS: usize = 4;
 
@@ -86,7 +86,7 @@ impl<T: HidTransport, C: Clock> KeyboardSession<T, C> {
 
             for report in &packets.layer_bindings {
                 self.transport.write_report(report)?;
-                self.clock.sleep(KEYMAP_PACKET_SLEEP);
+                self.clock.sleep(LAYER_PACKET_SLEEP);
             }
 
             // Mandatory drain after 20× 0x18 packets before any 0x19 ACK exchange.

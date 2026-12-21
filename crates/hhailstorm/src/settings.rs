@@ -10,7 +10,7 @@ use hhailstorm_hid::transport::{HardwareConnection, udev_setup_command};
 use iced::widget::{Id, button, column, container, opaque, row, scrollable, space, text, toggler};
 use iced::{Alignment, Element, Fill, Length, Padding};
 
-use crate::app::{Message, StatusPillKind, status_pill};
+use crate::app::{Message, status_pill, telemetry_card};
 use crate::assets::{APP_REPOSITORY, APP_VERSION};
 use crate::i18n::Strings;
 use crate::theme::{
@@ -77,7 +77,7 @@ pub struct SettingsViewData<'a> {
     pub config_path_copied: bool,
 }
 
-pub fn usb_id_string() -> String {
+fn usb_id_string() -> String {
     format!("{VENDOR_ID:04X}:{PRODUCT_ID:04X}")
 }
 
@@ -103,7 +103,7 @@ pub fn view_telemetry_cards<'a>(
         }
     };
 
-    let device_val = match connection {
+    let keyboard_val = match connection {
         HardwareConnection::Connected(info) => {
             format!("{} · {}", usb_id_string(), short_hidraw_name(&info.path))
         }
@@ -124,7 +124,7 @@ pub fn view_telemetry_cards<'a>(
 
     row![
         telemetry_card(s.card_firmware, firmware_val),
-        telemetry_card(s.card_device, device_val),
+        telemetry_card(s.card_keyboard, keyboard_val),
         telemetry_card(s.card_renderer, renderer_val),
         telemetry_card(s.card_live_preview, preview_val),
     ]
@@ -185,13 +185,7 @@ fn view_hardware_diagnostics<'a>(s: Strings, data: &SettingsViewData<'a>) -> Ele
         HardwareConnection::Disconnected => "—".to_string(),
     };
 
-    let (sync_color, sync_label) = match status_pill(data.connection, data.sync_state) {
-        StatusPillKind::Disconnected => (STATUS_ERROR, s.status_disconnected),
-        StatusPillKind::PermissionDenied => (STATUS_ERROR, s.status_permission_denied),
-        StatusPillKind::Unknown => (STATUS_WARN, s.status_unknown),
-        StatusPillKind::OutOfSync => (STATUS_WARN, s.status_out_of_sync),
-        StatusPillKind::Synced => (STATUS_SYNCED, s.status_synced),
-    };
+    let (sync_color, sync_label) = status_pill(data.connection, data.sync_state).color_and_label(s);
 
     let info_card = container(
         column![
@@ -617,18 +611,4 @@ fn divider<'a>() -> Element<'a, Message> {
         .height(1)
         .style(theme::divider_rule)
         .into()
-}
-
-fn telemetry_card<'a>(label: &'static str, value: String) -> Element<'a, Message> {
-    container(
-        column![
-            text(label).size(11).font(FONT_UI).color(AG_TEXT_MUTED),
-            text(value).size(13).font(FONT_MONO).color(AG_TEXT),
-        ]
-        .spacing(4),
-    )
-    .width(Fill)
-    .padding(Padding::from([10, 12]))
-    .style(theme::card_container)
-    .into()
 }
