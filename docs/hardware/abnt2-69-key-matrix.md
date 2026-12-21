@@ -15,10 +15,9 @@
 
 Verified non-root access on Linux using `hidapi` `2.6.7` (`default-features = false, features = ["linux-native"]`, `hidraw` backend) with strictly verified opcodes (`0x0D`, `0x09`, and `0x07` with `type = 10, ms = 0`), non-blocking input draining (`read_timeout(0)`), positive-timeout reads (`<= 300 ms`), and immediate handle drop on error/exit.
 
-- **udev rule verified (`/etc/udev/rules.d/99-husky-hailstorm.rules`):**
+- **udev rule verified (`/etc/udev/rules.d/69-husky-hailstorm.rules`, sorted before `73-seat-late.rules` for `uaccess` seat ACL):**
   ```udev
-  SUBSYSTEM=="hidraw", ATTRS{idVendor}=="4a4c", ATTRS{idProduct}=="e987", MODE="0666", TAG+="uaccess"
-  KERNEL=="hidraw*", ATTRS{idVendor}=="4a4c", ATTRS{idProduct}=="e987", MODE="0666", TAG+="uaccess"
+  SUBSYSTEM=="hidraw", ATTRS{idVendor}=="4a4c", ATTRS{idProduct}=="e987", MODE="0660", TAG+="uaccess"
   ```
 - **Enumerated interfaces for `4a4c:e987`:**
   - `iface=0` (`usage_page=0x0001, usage=0x0006`): standard keyboard HID
@@ -41,11 +40,11 @@ Verified non-root access on Linux using `hidapi` `2.6.7` (`default-features = fa
 
 ## 3. Complete 69-Key ABNT2 Matrix Table
 
-Physical legends and widths (`u`) match the stock ABNT2 layout in [assets/husky-hailstorm.png](../../assets/husky-hailstorm.png). `Expected HID Usage` lists standard USB HID Keyboard/Keypad Page (`0x07`) usages as a starting baseline for `0x18` key-remapping verification in [Verify key remapping (0x18), macros (0x19), and conditional lighting fields on physical hardware](https://github.com/DaniDMoura/hhailstorm/issues/9); ABNT2-specific usages marked *(verify in #9)* must be confirmed on live hardware before locking default `0x18` tables.
+Physical legends and widths (`u`) match the stock ABNT2 layout in [assets/husky-hailstorm.png](../../assets/husky-hailstorm.png). `Verified HID Usage` lists the live-confirmed USB HID Keyboard/Keypad Page (`0x07`) usages captured directly from raw `iface=0` boot keyboard reports on stock firmware in [Verify key remapping (0x18), macros (0x19), and conditional lighting fields on physical hardware](https://github.com/DaniDMoura/hhailstorm/issues/9).
 
 ### Physical Row 1 — Matrix Row `1` (`15` keys, `16.0u`)
 
-| # | Row | Col | `pos` (`r*22+c`) | Stock Keycap | Sub-legend / Fn | Width (`u`) | Expected HID Usage (`0x07`) |
+| # | Row | Col | `pos` (`r*22+c`) | Stock Keycap | Sub-legend / Fn | Width (`u`) | Verified HID Usage (`0x07`) |
 | ---: | ---: | ---: | ---: | :--- | :--- | ---: | :--- |
 | 1 | 1 | 0 | 22 | `Esc` | `' "` | 1.00 | `0x29` |
 | 2 | 1 | 1 | 23 | `1 !` | `F1` `¹` | 1.00 | `0x1E` |
@@ -65,7 +64,7 @@ Physical legends and widths (`u`) match the stock ABNT2 layout in [assets/husky-
 
 ### Physical Row 2 — Matrix Row `2` (`14` keys + top of ISO Enter from Row 3, `16.0u`)
 
-| # | Row | Col | `pos` (`r*22+c`) | Stock Keycap | Sub-legend / Fn | Width (`u`) | Expected HID Usage (`0x07`) |
+| # | Row | Col | `pos` (`r*22+c`) | Stock Keycap | Sub-legend / Fn | Width (`u`) | Verified HID Usage (`0x07`) |
 | ---: | ---: | ---: | ---: | :--- | :--- | ---: | :--- |
 | 16 | 2 | 0 | 44 | `Tab` | — | 1.50 | `0x2B` |
 | 17 | 2 | 1 | 45 | `Q` | Backlight/record icon | 1.00 | `0x14` |
@@ -78,13 +77,13 @@ Physical legends and widths (`u`) match the stock ABNT2 layout in [assets/husky-
 | 24 | 2 | 8 | 52 | `I` | — | 1.00 | `0x0C` |
 | 25 | 2 | 9 | 53 | `O` | — | 1.00 | `0x12` |
 | 26 | 2 | 10 | 54 | `P` | `prt sc` | 1.00 | `0x13` |
-| 27 | 2 | 11 | 55 | `´ \`` | `scr lk` | 1.00 | `0x2F` *(verify in #9)* |
-| 28 | 2 | 12 | 56 | `[ {` | `ª` | 1.00 | `0x30` *(verify in #9)* |
+| 27 | 2 | 11 | 55 | `´ \`` | `scr lk` | 1.00 | `0x2F` |
+| 28 | 2 | 12 | 56 | `[ {` | `ª` | 1.00 | `0x30` |
 | 29 | 2 | 16 | 60 | `Home` | Lighting icon | 1.00 | `0x4A` |
 
 ### Physical Row 3 — Matrix Row `3` (`15` keys incl. ISO Enter, `16.0u`)
 
-| # | Row | Col | `pos` (`r*22+c`) | Stock Keycap | Sub-legend / Fn | Width (`u`) | Expected HID Usage (`0x07`) |
+| # | Row | Col | `pos` (`r*22+c`) | Stock Keycap | Sub-legend / Fn | Width (`u`) | Verified HID Usage (`0x07`) |
 | ---: | ---: | ---: | ---: | :--- | :--- | ---: | :--- |
 | 30 | 3 | 0 | 66 | `CapsLk` | `magic fn` | 1.75 | `0x39` |
 | 31 | 3 | 2 | 68 | `A` | `⏯` | 1.00 | `0x04` |
@@ -96,18 +95,18 @@ Physical legends and widths (`u`) match the stock ABNT2 layout in [assets/husky-
 | 37 | 3 | 8 | 74 | `J` | `ins` | 1.00 | `0x0D` |
 | 38 | 3 | 9 | 75 | `K` | `pause` | 1.00 | `0x0E` |
 | 39 | 3 | 10 | 76 | `L` | — | 1.00 | `0x0F` |
-| 40 | 3 | 11 | 77 | `Ç` | `;` | 1.00 | `0x33` *(verify in #9)* |
-| 41 | 3 | 12 | 78 | `~ ^` | `:` | 1.00 | `0x34` *(verify in #9)* |
-| 42 | 3 | 13 | 79 | `] }` | `º` | 1.00 | `0x32` / `0x31` *(verify in #9)* |
+| 40 | 3 | 11 | 77 | `Ç` | `;` | 1.00 | `0x33` |
+| 41 | 3 | 12 | 78 | `~ ^` | `:` | 1.00 | `0x34` |
+| 42 | 3 | 13 | 79 | `] }` | `º` | 1.00 | `0x32` |
 | 43 | 3 | 14 | 80 | `Enter` (ISO) | `↵` | 1.25 / 1.50 (L) | `0x28` |
 | 44 | 3 | 16 | 82 | `PgUp` | — | 1.00 | `0x4B` |
 
 ### Physical Row 4 — Matrix Row `4` (`15` keys, `16.0u`)
 
-| # | Row | Col | `pos` (`r*22+c`) | Stock Keycap | Sub-legend / Fn | Width (`u`) | Expected HID Usage (`0x07`) |
+| # | Row | Col | `pos` (`r*22+c`) | Stock Keycap | Sub-legend / Fn | Width (`u`) | Verified HID Usage (`0x07`) |
 | ---: | ---: | ---: | ---: | :--- | :--- | ---: | :--- |
 | 45 | 4 | 0 | 88 | `LShift` | — | 1.25 | `0xE1` |
-| 46 | 4 | 1 | 89 | `\ \|` | — | 1.00 | `0x64` *(verify in #9)* |
+| 46 | 4 | 1 | 89 | `\ \|` | — | 1.00 | `0x64` |
 | 47 | 4 | 2 | 90 | `Z` | — | 1.00 | `0x1D` |
 | 48 | 4 | 3 | 91 | `X` | — | 1.00 | `0x1B` |
 | 49 | 4 | 4 | 92 | `C` | — | 1.00 | `0x06` |
@@ -117,14 +116,14 @@ Physical legends and widths (`u`) match the stock ABNT2 layout in [assets/husky-
 | 53 | 4 | 8 | 96 | `M` | — | 1.00 | `0x10` |
 | 54 | 4 | 9 | 97 | `, <` | — | 1.00 | `0x36` |
 | 55 | 4 | 10 | 98 | `. >` | — | 1.00 | `0x37` |
-| 56 | 4 | 11 | 99 | `/ ?` | `°` | 1.00 | `0x87` / `0x38` *(verify in #9)* |
+| 56 | 4 | 11 | 99 | `/ ?` | `°` | 1.00 | `0x87` |
 | 57 | 4 | 13 | 101 | `RShift` | — | 1.75 | `0xE5` |
 | 58 | 4 | 15 | 103 | `↑` | Brightness + | 1.00 | `0x52` |
 | 59 | 4 | 16 | 104 | `PgDn` | `end` | 1.00 | `0x4E` |
 
 ### Physical Row 5 — Matrix Row `5` (`10` keys, `16.0u`)
 
-| # | Row | Col | `pos` (`r*22+c`) | Stock Keycap | Sub-legend / Fn | Width (`u`) | Expected HID Usage (`0x07`) |
+| # | Row | Col | `pos` (`r*22+c`) | Stock Keycap | Sub-legend / Fn | Width (`u`) | Verified HID Usage (`0x07`) |
 | ---: | ---: | ---: | ---: | :--- | :--- | ---: | :--- |
 | 60 | 5 | 0 | 110 | `LCtrl` | — | 1.25 | `0xE0` |
 | 61 | 5 | 1 | 111 | `Win` | Win Lock | 1.25 | `0xE3` |
