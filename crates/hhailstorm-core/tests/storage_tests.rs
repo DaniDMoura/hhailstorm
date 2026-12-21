@@ -1,6 +1,7 @@
 use std::fs;
 
-use hhailstorm_core::domain::{ColorMode, LightingEffect, Locale, RgbColor};
+use hhailstorm_core::domain::{ColorMode, LightingEffect, Locale, PerKeyMap, RgbColor};
+use hhailstorm_core::matrix::PhysicalKey;
 use hhailstorm_core::storage::{ProfileStore, SCHEMA_VERSION, StorageError};
 use tempfile::TempDir;
 
@@ -133,5 +134,67 @@ fn newer_schema_version_with_new_fields_reports_unsupported_schema_version() {
     assert!(
         matches!(err, StorageError::UnsupportedSchemaVersion { found: 2, .. }),
         "expected UnsupportedSchemaVersion(2), got {err:?}"
+    );
+}
+
+#[test]
+fn per_key_map_persists_sparsely_omitting_black_keys_across_reopen() {
+    let dir = TempDir::new().unwrap();
+    let mut store = ProfileStore::open(dir.path()).unwrap();
+
+    let mut edited = store.active_profile().clone();
+    edited.lighting.effect = LightingEffect::Custom;
+    edited
+        .lighting
+        .per_key
+        .set(PhysicalKey::W, RgbColor::new(0x38, 0xBD, 0xF8));
+    edited
+        .lighting
+        .per_key
+        .set(PhysicalKey::A, RgbColor::new(0x63, 0x66, 0xF1));
+    edited
+        .lighting
+        .per_key
+        .set(PhysicalKey::Enter, RgbColor::new(0xF4, 0x3F, 0x5E));
+    // Erasing W to #000000 removes it from the sparse map
+    edited.lighting.per_key.set(PhysicalKey::W, RgbColor::BLACK);
+
+    store.save_profile(&edited).unwrap();
+
+    let profile_path = dir
+        .path()
+        .join("profiles")
+        .join(format!("{}.json", edited.id));
+    let json = fs::read_to_string(&profile_path).unwrap();
+    assert!(json.contains("\"a\": \"#6366F1\""));
+    assert!(json.contains("\"enter\": \"#F43F5E\""));
+    assert!(!json.contains("\"w\""));
+    assert!(!json.contains("#000000"));
+
+    let reopened = ProfileStore::open(dir.path()).unwrap();
+    let loaded = reopened.active_profile();
+    assert_eq!(loaded.lighting.per_key.lit_count(), 2);
+    assert_eq!(
+        loaded.lighting.per_key.get(PhysicalKey::A),
+        Some(RgbColor::new(0x63, 0x66, 0xF1))
+    );
+    assert_eq!(
+        loaded.lighting.per_key.get(PhysicalKey::Enter),
+        Some(RgbColor::new(0xF4, 0x3F, 0x5E))
+    );
+    assert_eq!(loaded.lighting.per_key.get(PhysicalKey::W), None);
+    assert_eq!(
+        loaded.lighting.per_key.color_or_black(PhysicalKey::W),
+        RgbColor::BLACK
+    );
+
+    // Deserializing explicit #000000 entries normalizes them away so the map stays sparse
+    let parsed: PerKeyMap =
+        serde_json::from_str(r##"{"esc": "#000000", "enter": "#FFFFFF"}"##).unwrap();
+    assert_eq!(parsed.lit_count(), 1);
+    assert_eq!(parsed.get(PhysicalKey::Esc), None);
+    assert_eq!(
+        parsed.get(PhysicalKey::Enter),
+        Some(RgbColor::new(0xFF, 0xFF, 0xFF))
     );
 }

@@ -104,6 +104,18 @@ pub fn card_container(_theme: &Theme) -> container::Style {
     }
 }
 
+pub fn inspector_card_container(_theme: &Theme) -> container::Style {
+    container::Style {
+        background: Some(AG_CARD.into()),
+        border: Border {
+            color: Color::TRANSPARENT,
+            width: 0.0,
+            radius: 8.0.into(),
+        },
+        ..Default::default()
+    }
+}
+
 pub fn pill_container(_theme: &Theme) -> container::Style {
     container::Style {
         background: Some(AG_CARD.into()),
@@ -137,6 +149,18 @@ pub fn warning_banner_container(_theme: &Theme) -> container::Style {
         background: Some(with_alpha(STATUS_WARN, 0.12).into()),
         border: Border {
             color: with_alpha(STATUS_WARN, 0.45),
+            width: 1.0,
+            radius: 8.0.into(),
+        },
+        ..Default::default()
+    }
+}
+
+pub fn warn_banner_container(_theme: &Theme) -> container::Style {
+    container::Style {
+        background: Some(with_alpha(STATUS_WARN, 0.10).into()),
+        border: Border {
+            color: with_alpha(STATUS_WARN, 0.40),
             width: 1.0,
             radius: 8.0.into(),
         },
@@ -239,7 +263,6 @@ pub fn capture_button(
         }
     }
 }
-
 pub fn divider_rule(_theme: &Theme) -> container::Style {
     container::Style {
         background: Some(AG_HOVER.into()),

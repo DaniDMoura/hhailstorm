@@ -1,10 +1,10 @@
 use std::time::Duration;
 
-use hhailstorm::app::{App, Message, Screen, Shortcut};
+use hhailstorm::app::{App, Message, STAGE_CANVAS_ID, Screen, Shortcut};
 use hhailstorm::key_bindings::{
     KEY_SEARCH_INPUT_ID, KeyBindingsEvent, ModifierSide, ModifierSlot, iced_key_to_hid_usage,
 };
-use hhailstorm::stage::{BadgeCategory, KeyOverlay, StageEvent};
+use hhailstorm::stage::{BadgeCategory, KeyOverlay, StageEvent, StageTransform, key_shape};
 use hhailstorm_core::domain::{
     ComboModifiers, HidModifier, KeyBinding, Layer, Locale, MediaAction, MouseAction, SyncState,
 };
@@ -16,11 +16,19 @@ use hhailstorm_hid::transport::HardwareConnection;
 use hhailstorm_hid::worker::{HardwareEvent, HardwareWorker};
 use iced::keyboard::key::{Code, Physical};
 use iced::keyboard::{Key, Location};
+use iced::{Point, Rectangle, mouse};
 use iced_test::selector::id as widget_id;
 use tempfile::TempDir;
 use uuid::Uuid;
 
-use super::common::{click_and_apply, pump_until, simulator_for};
+use super::common::{click_and_apply, click_at, pump_until, simulator_for};
+
+fn stage_key_point(stage_bounds: Rectangle, key: PhysicalKey) -> Point {
+    let tf = StageTransform::fit(Rectangle::new(Point::ORIGIN, stage_bounds.size()));
+    let (nx, ny) = key_shape(key).bounding_rect().center();
+    let local = tf.to_local(nx, ny);
+    Point::new(stage_bounds.x + local.x, stage_bounds.y + local.y)
+}
 
 fn extract_0x18_entry(packets: &[[u8; 64]], layer_offset: usize, pos: u8) -> [u8; 4] {
     let pos = usize::from(pos);
@@ -61,9 +69,28 @@ fn setup_connected_app() -> (TempDir, App, hhailstorm_hid::mock::MockObserver, N
 fn fn_layer_enforces_read_only_lockout_on_all_34_firmware_reserved_keys_and_disallows_fn() {
     let (_dir, mut app, _observer, _clock) = setup_connected_app();
 
-    // Navigate to Screen 3 (Remapeamento) and switch to Camada FN
+    // Navigate to Screen 3 (Remapeamento) and click PhysicalKey::W via real Simulator pointer event
     click_and_apply(&mut app, "Remapeamento");
     assert_eq!(app.screen(), Screen::KeyBindings);
+    {
+        let mut ui = simulator_for(&app);
+        let stage_bounds = ui
+            .find(widget_id(STAGE_CANVAS_ID))
+            .unwrap()
+            .visible_bounds()
+            .unwrap();
+        click_at(
+            &mut ui,
+            mouse::Button::Left,
+            stage_key_point(stage_bounds, PhysicalKey::W),
+        );
+        let msgs: Vec<Message> = ui.into_messages().collect();
+        for msg in msgs {
+            let _ = app.update(msg);
+        }
+    }
+    assert_eq!(app.key_bindings().selected_key(), PhysicalKey::W);
+
     click_and_apply(&mut app, "Camada FN");
     assert_eq!(app.key_bindings().active_layer(), Layer::Fn);
 
@@ -481,6 +508,12 @@ fn zero_fn_base_layer_modal_gates_apply_and_end_to_end_apply_writes_20_packets_a
         assert!(ui.find("Aplicar sem nenhuma tecla Fn?").is_ok());
         assert!(ui.find("Aplicar mesmo assim").is_ok());
         assert!(ui.find("Cancelar").is_ok());
+        // Clicking background area (top-left sidebar region) must be absorbed by opaque modal
+        click_at(&mut ui, mouse::Button::Left, Point::new(40.0, 120.0));
+        assert!(
+            ui.into_messages().next().is_none(),
+            "opaque modal backdrop must block pointer clicks behind it"
+        );
     }
 
     // Cancel closes modal without writing

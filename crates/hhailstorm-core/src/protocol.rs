@@ -6,11 +6,15 @@
 
 use std::collections::HashMap;
 
-use crate::domain::{KeyBinding, KeyBindingError, Layer, Lighting, LightingEffect, ProfileLayers};
+use crate::domain::{
+    KeyBinding, KeyBindingError, Layer, Lighting, LightingEffect, PerKeyMap, ProfileLayers,
+};
 use crate::matrix::{MATRIX_SLOTS, PHYSICAL_KEYS, PhysicalKey};
 
 pub const REPORT_LEN: usize = 64;
 pub const REPORT_ID: u8 = 0x01;
+pub const PER_KEY_PACKET_COUNT: usize = 8;
+const PER_KEY_SLOTS_PER_PACKET: usize = 18;
 pub const LAYER_PACKETS_PER_LAYER: usize = 10;
 pub const LAYER_TOTAL_PACKETS: usize = LAYER_PACKETS_PER_LAYER * 2;
 pub const LAYER_ENTRIES_PER_FULL_PACKET: usize = 14;
@@ -117,6 +121,39 @@ pub fn encode_lighting(lighting: &Lighting, epoch_ms_low16: u16) -> VerifiedRepo
     buf[63] = ms_lo;
 
     VerifiedReport::new(Opcode::Lighting, buf)
+}
+
+/// Encodes all 8 `0x09` Per-Key RGB packets covering the 132-slot matrix (`slot = 0`).
+///
+/// Verified wire layout:
+/// - `n = 0..=6`: `len = 54` (`18` slots × 3 RGB bytes)
+/// - `n = 7`: `len = 18` (`6` slots × 3 RGB bytes)
+/// - All 63 unused matrix slots are guaranteed `[0, 0, 0]`.
+pub fn encode_per_key_rgb(map: &PerKeyMap) -> [VerifiedReport; PER_KEY_PACKET_COUNT] {
+    let mut matrix = [[0u8; 3]; MATRIX_SLOTS];
+    for meta in &PHYSICAL_KEYS {
+        if let Some(color) = map.get(meta.key) {
+            matrix[usize::from(meta.pos)] = [color.r, color.g, color.b];
+        }
+    }
+
+    std::array::from_fn(|n| {
+        let start = n * PER_KEY_SLOTS_PER_PACKET;
+        let count = (MATRIX_SLOTS - start).min(PER_KEY_SLOTS_PER_PACKET);
+        let payload_len = count * 3;
+        let mut buf = [0u8; REPORT_LEN];
+        buf[2] = 0x00; // slot = 0 (live-verified onboard slot)
+        buf[3] = 0x00;
+        buf[4] = n as u8;
+        buf[5] = payload_len as u8;
+
+        for (slot_idx, rgb) in matrix[start..start + count].iter().enumerate() {
+            let offset = 6 + slot_idx * 3;
+            buf[offset..offset + 3].copy_from_slice(rgb);
+        }
+
+        VerifiedReport::new(Opcode::PerKeyRgb, buf)
+    })
 }
 
 /// Encodes all 20 `0x18` Key Binding reports: 10 packets for Base Layer (`LAYER = 0x00`)

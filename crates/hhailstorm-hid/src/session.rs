@@ -4,15 +4,18 @@
 
 use std::time::Duration;
 
-use hhailstorm_core::domain::{Lighting, Profile};
+use hhailstorm_core::domain::{Lighting, LightingEffect, Profile};
 use hhailstorm_core::protocol::{
     EffectsCapabilities, FirmwareInfo, VerifiedReport, encode_effects_query, encode_firmware_query,
-    encode_layer_bindings, encode_lighting, parse_effects_reply, parse_firmware_reply,
+    encode_layer_bindings, encode_lighting, encode_per_key_rgb, parse_effects_reply,
+    parse_firmware_reply,
 };
 
 use crate::transport::{Clock, DeviceInfo, HidError, HidTransport, MAX_READ_TIMEOUT};
 
 const MAX_QUERY_READ_ATTEMPTS: usize = 4;
+const INTER_PER_KEY_SLEEP: Duration = Duration::from_millis(2);
+const PRE_CUSTOM_0X07_SLEEP: Duration = Duration::from_millis(5);
 const POST_LIGHTING_SLEEP: Duration = Duration::from_millis(30);
 pub const LAYER_PACKET_PACING: Duration = Duration::from_millis(10);
 
@@ -55,22 +58,24 @@ impl<T: HidTransport, C: Clock> KeyboardSession<T, C> {
         result
     }
 
-    /// Writes a standalone `0x07` global Lighting packet for Live Preview without full Apply.
+    /// Writes a Lighting Live Preview sequence without performing a full Apply:
+    /// - `Custom (10)`: 8× `0x09` Per-Key RGB packets + `0x07` (`type = 10, ms = 0`)
+    /// - All other effects: standalone `0x07` packet
     pub fn preview_lighting(&mut self, lighting: &Lighting) -> Result<(), HidError> {
-        self.write_lighting_report(lighting)
+        self.write_lighting_sequence(lighting)
     }
 
-    /// Writes a verified `0x07` global Lighting packet and waits 30 ms.
+    /// Writes the verified Lighting sequence (`0x09` + `0x07` for `Custom`, or `0x07`) and waits 30 ms.
     pub fn apply_lighting(&mut self, lighting: &Lighting) -> Result<(), HidError> {
-        self.write_lighting_report(lighting)?;
+        self.write_lighting_sequence(lighting)?;
         self.clock.sleep(POST_LIGHTING_SLEEP);
         Ok(())
     }
 
-    /// Full Profile Apply: writes `0x07` Lighting (+ 30 ms), then all 10 `0x18` packets for
-    /// Base Layer (`LAYER = 0`) and all 10 `0x18` packets for FN Layer (`LAYER = 2`) paced at
-    /// `10 ms` per packet, followed by a mandatory non-blocking `drain_input` loop to clear
-    /// the 20 queued `0x18` unread input reports.
+    /// Full Profile Apply: writes Lighting (`0x09` + `0x07` for `Custom`, or `0x07`) + 30 ms,
+    /// then all 10 `0x18` packets for Base Layer (`LAYER = 0`) and all 10 `0x18` packets for
+    /// FN Layer (`LAYER = 2`) paced at `10 ms` per packet, followed by a mandatory non-blocking
+    /// `drain_input` loop to clear the 20 queued `0x18` unread input reports.
     pub fn apply_profile(&mut self, profile: &Profile) -> Result<(), HidError> {
         if !self.transport.is_open() {
             return Err(HidError::Disconnected);
@@ -103,9 +108,21 @@ impl<T: HidTransport, C: Clock> KeyboardSession<T, C> {
         result
     }
 
-    fn write_lighting_report(&mut self, lighting: &Lighting) -> Result<(), HidError> {
+    fn write_lighting_sequence(&mut self, lighting: &Lighting) -> Result<(), HidError> {
         if !self.transport.is_open() {
             return Err(HidError::Disconnected);
+        }
+
+        if lighting.effect == LightingEffect::Custom {
+            let packets = encode_per_key_rgb(&lighting.per_key);
+            for report in &packets {
+                if let Err(err) = self.transport.write_report(report) {
+                    self.transport.close();
+                    return Err(err);
+                }
+                self.clock.sleep(INTER_PER_KEY_SLEEP);
+            }
+            self.clock.sleep(PRE_CUSTOM_0X07_SLEEP);
         }
 
         let report = encode_lighting(lighting, self.clock.epoch_ms_low16());

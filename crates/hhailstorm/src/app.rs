@@ -1,17 +1,19 @@
-//! Main Elm application state, 3-column dark studio shell, and Screen 1 (`Iluminação`).
+//! Main Elm application state, 3-column dark studio shell, and Screens 1–3 (`Iluminação`, `RGB per-key`, `Remapeamento`).
+
+use std::collections::BTreeSet;
 
 use hhailstorm_core::domain::{
     ColorMode, Draft, Layer, LightingEffect, Locale, MAX_BRIGHTNESS, MAX_MACRO_SLOTS, MAX_SPEED,
-    Profile, SyncState,
+    Profile, RgbColor, SyncState,
 };
-use hhailstorm_core::matrix::PHYSICAL_KEY_COUNT;
+use hhailstorm_core::matrix::{PHYSICAL_KEY_COUNT, PhysicalKey};
 use hhailstorm_core::storage::ProfileStore;
 use hhailstorm_hid::transport::HardwareConnection;
 use hhailstorm_hid::worker::{HardwareEvent, HardwareHandle, PreviewMode};
 use iced::clipboard;
 use iced::keyboard::{self, Key, Modifiers, key::Named};
 use iced::widget::{
-    Canvas, button, column, container, image, opaque, row, scrollable, shader as shader_widget,
+    Canvas, Id, button, column, container, image, opaque, row, scrollable, shader as shader_widget,
     slider, space, stack, text, toggler,
 };
 use iced::{Alignment, Color, Element, Fill, Length, Padding, Subscription, Task, Theme};
@@ -23,15 +25,18 @@ use crate::key_bindings::{
     self, KeyBindingsEvent, KeyBindingsState, binding_summary, build_stage_overlays,
     iced_key_to_hid_usage,
 };
+use crate::per_key::{self, PerKeyState, PerKeyTool, QuickZone};
 use crate::stage::{
     KeyOverlay, StageCanvas, StageEvent, StageInteractionMode, StageSelection, empty_overlays,
-    preview_colors,
+    per_key_preview_colors, preview_colors,
 };
 use crate::stage_shader::StageShaderProgram;
 use crate::theme::{
     self, AG_TEXT, AG_TEXT_MUTED, FONT_MONO, FONT_UI, FONT_UI_MEDIUM, FONT_UI_SEMIBOLD,
     STATUS_ERROR, STATUS_SYNCED, STATUS_WARN,
 };
+
+pub const STAGE_CANVAS_ID: &str = "keyboard-stage-canvas";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Screen {
@@ -88,6 +93,12 @@ pub enum Message {
     SelectEffect(LightingEffect),
     SelectColorMode(ColorMode),
     ColorPicker(ColorPickerEvent),
+    ActivateCustomEffect,
+    SelectPerKeyTool(PerKeyTool),
+    SelectQuickZone(QuickZone),
+    PerKeyColorPicker(ColorPickerEvent),
+    ClearAllPerKey,
+    FillAllPerKey,
     ToggleLedPower(bool),
     SetBrightness(u8),
     SetSpeed(u8),
@@ -123,7 +134,10 @@ pub struct App {
     udev_command_copied: bool,
     photo_handle: image::Handle,
     lighting_color_picker: ColorPickerState,
+    per_key: PerKeyState,
     key_bindings: KeyBindingsState,
+    key_bindings_selected: BTreeSet<PhysicalKey>,
+    stage_hovered: Option<PhysicalKey>,
     stage_selection: StageSelection,
     stage_overlays: [KeyOverlay; PHYSICAL_KEY_COUNT],
 }
@@ -135,6 +149,8 @@ impl App {
         let initial_color = draft.working().lighting.color;
         let mut key_bindings = KeyBindingsState::new();
         key_bindings.sync_from_layers(&draft.working().layers);
+        let mut key_bindings_selected = BTreeSet::new();
+        key_bindings_selected.insert(key_bindings.selected_key());
         hardware.probe();
 
         Self {
@@ -154,7 +170,10 @@ impl App {
             udev_command_copied: false,
             photo_handle: image::Handle::from_bytes(STAGE_PHOTO_PNG),
             lighting_color_picker: ColorPickerState::new(initial_color, false),
+            per_key: PerKeyState::default(),
             key_bindings,
+            key_bindings_selected,
+            stage_hovered: None,
             stage_selection: StageSelection::new(),
             stage_overlays: empty_overlays(),
         }
@@ -214,6 +233,22 @@ impl App {
         self.pending_zero_fn_apply.is_some()
     }
 
+    pub fn is_per_key_color_picker_expanded(&self) -> bool {
+        self.per_key.color_picker.is_expanded()
+    }
+
+    pub fn per_key_tool(&self) -> PerKeyTool {
+        self.per_key.tool
+    }
+
+    pub fn per_key_brush_color(&self) -> RgbColor {
+        self.per_key.brush_color()
+    }
+
+    pub fn stage_selection(&self) -> &StageSelection {
+        &self.stage_selection
+    }
+
     fn can_apply(&self) -> bool {
         matches!(self.connection, HardwareConnection::Connected(_)) && !self.applying
     }
@@ -248,15 +283,15 @@ impl App {
 
     fn refresh_stage_state(&mut self) {
         if self.screen == Screen::KeyBindings {
-            self.stage_selection
-                .click(self.key_bindings.selected_key(), false);
+            self.key_bindings_selected.clear();
+            self.key_bindings_selected
+                .insert(self.key_bindings.selected_key());
             self.stage_overlays = build_stage_overlays(
                 &self.draft.working().layers,
                 self.key_bindings.active_layer(),
                 self.store.macros(),
             );
         } else {
-            self.stage_selection.clear();
             self.stage_overlays = empty_overlays();
         }
     }
@@ -278,7 +313,8 @@ impl App {
     fn start_apply(&mut self, strategy: ApplyStrategy) {
         self.key_bindings.collapse_popups();
         self.key_bindings.set_hovered(None);
-        // Disk-save-before-write invariant: persist Draft before sending 0x07 + 20x 0x18.
+        self.stage_hovered = None;
+        // Disk-save-before-write invariant: persist Draft before sending hardware packets.
         if self.persist_draft() {
             self.applying = true;
             self.apply_error = None;
@@ -294,10 +330,60 @@ impl App {
     fn request_apply(&mut self, strategy: ApplyStrategy) {
         self.key_bindings.collapse_popups();
         self.key_bindings.set_hovered(None);
+        self.stage_hovered = None;
         if !self.draft.working().layers.has_base_fn_binding() {
             self.pending_zero_fn_apply = Some(strategy);
         } else {
             self.start_apply(strategy);
+        }
+    }
+
+    /// Ensures `LightingEffect::Custom` is active before applying a per-key mutation,
+    /// then refreshes sync state and dispatches Live Preview if anything changed.
+    fn apply_per_key_mutation(
+        &mut self,
+        preview_mode: PreviewMode,
+        mutate: impl FnOnce(&mut hhailstorm_core::domain::PerKeyMap) -> bool,
+    ) {
+        let lighting = &mut self.draft.working_mut().lighting;
+        let effect_changed = lighting.effect != LightingEffect::Custom;
+        if effect_changed {
+            lighting.effect = LightingEffect::Custom;
+        }
+        let map_changed = mutate(&mut lighting.per_key);
+        if effect_changed || map_changed {
+            self.refresh_sync_after_edit();
+            self.send_live_preview(preview_mode);
+        }
+    }
+
+    fn clear_stage_selection(&mut self) {
+        self.stage_selection.clear();
+        self.per_key.active_zone = None;
+    }
+
+    /// Direct brush painting or erasing clears any active Quick Zone / multi-selection so
+    /// subsequent color changes adjust the brush without overwriting previously painted or
+    /// erased keys.
+    fn paint_or_erase_stage_key(&mut self, key: PhysicalKey, erase: bool) {
+        let color = if erase {
+            RgbColor::BLACK
+        } else {
+            self.per_key.brush_color()
+        };
+        self.clear_stage_selection();
+        self.apply_per_key_mutation(PreviewMode::Debounced, |map| map.set(key, color));
+    }
+
+    fn apply_active_per_key_tool(&mut self, key: PhysicalKey, allow_eyedropper: bool) {
+        match self.per_key.tool {
+            PerKeyTool::Paint => self.paint_or_erase_stage_key(key, false),
+            PerKeyTool::Erase => self.paint_or_erase_stage_key(key, true),
+            PerKeyTool::Eyedropper if allow_eyedropper => {
+                let sampled = self.draft.working().lighting.per_key.color_or_black(key);
+                self.per_key.sample_color(sampled);
+            }
+            PerKeyTool::Eyedropper => {}
         }
     }
 
@@ -306,6 +392,7 @@ impl App {
             Message::SelectScreen(screen) => {
                 if !self.applying {
                     self.screen = screen;
+                    self.stage_hovered = None;
                     let _ = self.lighting_color_picker.collapse();
                     self.key_bindings.collapse_popups();
                     self.key_bindings.set_hovered(None);
@@ -339,13 +426,64 @@ impl App {
                 }
             }
             Message::ColorPicker(ev) => {
+                let preview_mode = color_picker_preview_mode(&ev);
                 if !self.applying
                     && let Some(color) = self.lighting_color_picker.update(ev)
                     && self.draft.working().lighting.color != color
                 {
                     self.draft.working_mut().lighting.color = color;
                     self.refresh_sync_after_edit();
+                    self.send_live_preview(preview_mode);
+                }
+            }
+            Message::ActivateCustomEffect => {
+                if !self.applying && self.draft.working().lighting.effect != LightingEffect::Custom
+                {
+                    self.draft.working_mut().lighting.effect = LightingEffect::Custom;
+                    self.refresh_sync_after_edit();
                     self.send_live_preview(PreviewMode::Immediate);
+                }
+            }
+            Message::SelectPerKeyTool(tool) => {
+                if !self.applying {
+                    self.per_key.tool = tool;
+                }
+            }
+            Message::SelectQuickZone(zone) => {
+                if !self.applying {
+                    self.stage_selection
+                        .select_keys(zone.keys().iter().copied());
+                    self.per_key.active_zone = Some(zone);
+                }
+            }
+            Message::PerKeyColorPicker(ev) => {
+                let preview_mode = color_picker_preview_mode(&ev);
+                if !self.applying
+                    && let Some(color) = self.per_key.color_picker.update(ev)
+                    && !self.stage_selection.is_empty()
+                {
+                    let keys: Vec<PhysicalKey> =
+                        self.stage_selection.keys().iter().copied().collect();
+                    self.apply_per_key_mutation(preview_mode, |map| {
+                        let mut changed = false;
+                        for key in keys {
+                            if map.set(key, color) {
+                                changed = true;
+                            }
+                        }
+                        changed
+                    });
+                }
+            }
+            Message::ClearAllPerKey => {
+                if !self.applying {
+                    self.apply_per_key_mutation(PreviewMode::Immediate, |map| map.clear());
+                }
+            }
+            Message::FillAllPerKey => {
+                if !self.applying {
+                    let color = self.per_key.brush_color();
+                    self.apply_per_key_mutation(PreviewMode::Immediate, |map| map.fill_all(color));
                 }
             }
             Message::ToggleLedPower(on) => {
@@ -393,6 +531,7 @@ impl App {
                     self.lighting_color_picker
                         .sync_external(self.draft.working().lighting.color);
                     let _ = self.lighting_color_picker.collapse();
+                    self.stage_hovered = None;
                     self.key_bindings.collapse_popups();
                     self.key_bindings
                         .sync_from_layers(&self.draft.working().layers);
@@ -462,9 +601,19 @@ impl App {
             Message::Shortcut(Shortcut::Escape) => {
                 if self.pending_zero_fn_apply.take().is_some() {
                     // Closed confirmation modal
-                } else if !self.key_bindings.cancel_capture() {
-                    self.key_bindings.collapse_popups();
-                    let _ = self.lighting_color_picker.collapse();
+                } else {
+                    match self.screen {
+                        Screen::Lighting => {
+                            let _ = self.lighting_color_picker.collapse();
+                        }
+                        Screen::PerKeyRgb if !self.per_key.color_picker.collapse() => {
+                            self.clear_stage_selection();
+                        }
+                        Screen::KeyBindings if !self.key_bindings.cancel_capture() => {
+                            self.key_bindings.collapse_popups();
+                        }
+                        _ => {}
+                    }
                 }
             }
             Message::HardwareEvent(event) => match event {
@@ -531,29 +680,65 @@ impl App {
                         };
                 }
             },
-            Message::StageEvent(StageEvent::StageClicked) => {
-                if !self.applying && self.screen == Screen::Lighting {
-                    self.screen = Screen::PerKeyRgb;
-                    self.refresh_stage_state();
+            Message::StageEvent(event) => {
+                if self.applying {
+                    return Task::none();
+                }
+                match (self.screen, event) {
+                    (Screen::Lighting, StageEvent::StageClicked) => {
+                        self.screen = Screen::PerKeyRgb;
+                        self.stage_hovered = None;
+                        let _ = self.lighting_color_picker.collapse();
+                        self.refresh_stage_state();
+                    }
+                    (Screen::PerKeyRgb, StageEvent::HoverChanged(hovered)) => {
+                        self.stage_hovered = hovered;
+                    }
+                    (Screen::PerKeyRgb, StageEvent::BackgroundClicked) => {
+                        self.clear_stage_selection();
+                    }
+                    (
+                        Screen::PerKeyRgb,
+                        StageEvent::KeyClicked {
+                            key,
+                            shift,
+                            right_button,
+                        },
+                    ) => {
+                        if right_button {
+                            self.paint_or_erase_stage_key(key, true);
+                        } else if shift {
+                            self.stage_selection.click(key, true);
+                            self.per_key.active_zone = None;
+                        } else {
+                            self.apply_active_per_key_tool(key, true);
+                        }
+                    }
+                    (Screen::PerKeyRgb, StageEvent::DragKey { key, erase }) => {
+                        if erase {
+                            self.paint_or_erase_stage_key(key, true);
+                        } else {
+                            self.apply_active_per_key_tool(key, false);
+                        }
+                    }
+                    (Screen::KeyBindings, StageEvent::HoverChanged(hovered)) => {
+                        self.key_bindings.set_hovered(hovered);
+                    }
+                    (
+                        Screen::KeyBindings,
+                        StageEvent::KeyClicked {
+                            key,
+                            right_button: false,
+                            ..
+                        },
+                    ) => {
+                        self.key_bindings
+                            .select_key(key, &self.draft.working().layers);
+                        self.refresh_stage_state();
+                    }
+                    _ => {}
                 }
             }
-            Message::StageEvent(StageEvent::HoverChanged(hov)) => {
-                if self.screen == Screen::KeyBindings {
-                    self.key_bindings.set_hovered(hov);
-                }
-            }
-            Message::StageEvent(StageEvent::KeyClicked {
-                key,
-                right_button: false,
-                ..
-            }) => {
-                if !self.applying && self.screen == Screen::KeyBindings {
-                    self.key_bindings
-                        .select_key(key, &self.draft.working().layers);
-                    self.refresh_stage_state();
-                }
-            }
-            Message::StageEvent(_) => {}
             Message::DismissBanner => {
                 self.apply_error = None;
                 self.storage_error = None;
@@ -897,33 +1082,90 @@ impl App {
             stage_col = stage_col.push(banner);
         }
 
+        let is_per_key = self.screen == Screen::PerKeyRgb;
+        let lighting = &self.draft.working().lighting;
+
+        if is_per_key && lighting.effect != LightingEffect::Custom {
+            let mut activate_btn = button(
+                text(s.per_key_banner_activate)
+                    .size(11)
+                    .font(FONT_UI_MEDIUM),
+            )
+            .padding(Padding::from([5, 10]))
+            .style(theme::secondary_button(!self.applying));
+            if !self.applying {
+                activate_btn = activate_btn.on_press(Message::ActivateCustomEffect);
+            }
+
+            let passive_banner = container(
+                row![
+                    text(s.per_key_passive_banner(lighting.effect))
+                        .size(12)
+                        .font(FONT_UI_MEDIUM)
+                        .color(STATUS_WARN),
+                    space::horizontal(),
+                    activate_btn,
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center)
+                .width(Fill),
+            )
+            .width(Fill)
+            .padding(Padding::from([8, 12]))
+            .style(theme::warn_banner_container);
+            stage_col = stage_col.push(passive_banner);
+        }
+
         // Photo-overlay keyboard stage (WGSL shader + automatic tiny-skia CPU fallback)
-        let (colors, brightness) = if self.screen == Screen::KeyBindings {
-            // Neutral white keyboard photo maximizes Variant A badge contrast (ui-spec.md §5 Screen 3)
-            ([None; PHYSICAL_KEY_COUNT], 0.0)
-        } else {
-            preview_colors(&self.draft.working().lighting)
-        };
-        let stage_mode = if self.applying || self.is_zero_fn_modal_open() {
-            StageInteractionMode::Passive
+        let stage_blocked = self.applying || self.is_zero_fn_modal_open();
+        let ((colors, brightness), stage_mode, hovered, selected) = if is_per_key {
+            let mode = if stage_blocked {
+                StageInteractionMode::Passive
+            } else if self.per_key.tool == PerKeyTool::Eyedropper {
+                StageInteractionMode::Eyedropper
+            } else {
+                StageInteractionMode::PaintDrag
+            };
+            (
+                per_key_preview_colors(lighting),
+                mode,
+                if stage_blocked {
+                    None
+                } else {
+                    self.stage_hovered
+                },
+                self.stage_selection.keys(),
+            )
         } else if self.screen == Screen::KeyBindings {
-            StageInteractionMode::Select
-        } else if self.screen == Screen::Lighting
-            && self.draft.working().lighting.effect == LightingEffect::Custom
-        {
-            StageInteractionMode::ClickToEdit
+            // Neutral white keyboard photo maximizes Variant A badge contrast (ui-spec.md §5 Screen 3)
+            let mode = if stage_blocked {
+                StageInteractionMode::Passive
+            } else {
+                StageInteractionMode::Select
+            };
+            (
+                ([None; PHYSICAL_KEY_COUNT], 0.0),
+                mode,
+                if stage_blocked {
+                    None
+                } else {
+                    self.key_bindings.hovered_key()
+                },
+                &self.key_bindings_selected,
+            )
         } else {
-            StageInteractionMode::Passive
+            let mode = if !stage_blocked
+                && self.screen == Screen::Lighting
+                && lighting.effect == LightingEffect::Custom
+            {
+                StageInteractionMode::ClickToEdit
+            } else {
+                StageInteractionMode::Passive
+            };
+            (preview_colors(lighting), mode, None, empty_selection_keys())
         };
-        let hovered = if self.screen == Screen::KeyBindings
-            && !self.applying
-            && !self.is_zero_fn_modal_open()
-        {
-            self.key_bindings.hovered_key()
-        } else {
-            None
-        };
-        let stage_visual = stack![
+
+        let mut stage_layers = stack![
             shader_widget(StageShaderProgram { colors, brightness })
                 .width(Fill)
                 .height(Fill),
@@ -934,7 +1176,7 @@ impl App {
                     brightness,
                     mode: stage_mode,
                     hovered,
-                    selected: self.stage_selection.keys(),
+                    selected,
                     overlays: &self.stage_overlays,
                 })
                 .width(Fill)
@@ -945,7 +1187,37 @@ impl App {
         .width(Fill)
         .height(Fill);
 
-        stage_col = stage_col.push(stage_visual);
+        if is_per_key && !lighting.is_led_on() {
+            let leds_off_chip = container(
+                container(
+                    row![
+                        text("●").size(9).color(STATUS_WARN),
+                        text(s.per_key_leds_off_indicator)
+                            .size(11)
+                            .font(FONT_MONO)
+                            .color(AG_TEXT_MUTED),
+                    ]
+                    .spacing(6)
+                    .align_y(Alignment::Center),
+                )
+                .padding(Padding::from([4, 10]))
+                .style(theme::pill_container),
+            )
+            .width(Fill)
+            .height(Fill)
+            .padding(Padding::from([8, 8]))
+            .align_x(Alignment::End)
+            .align_y(Alignment::Start);
+
+            stage_layers = stage_layers.push(leds_off_chip);
+        }
+
+        stage_col = stage_col.push(
+            container(stage_layers)
+                .id(Id::new(STAGE_CANVAS_ID))
+                .width(Fill)
+                .height(Fill),
+        );
         stage_col = stage_col.push(self.view_telemetry_cards(s));
 
         container(stage_col)
@@ -957,6 +1229,15 @@ impl App {
     }
 
     fn view_telemetry_cards(&self, s: Strings) -> Element<'_, Message> {
+        if self.screen == Screen::PerKeyRgb {
+            return per_key::view_telemetry(
+                &self.draft.working().lighting,
+                &self.per_key,
+                &self.stage_selection,
+                s,
+            );
+        }
+
         if self.screen == Screen::KeyBindings {
             let layers = &self.draft.working().layers;
             let active_layer = self.key_bindings.active_layer();
@@ -1010,7 +1291,7 @@ impl App {
         .into()
     }
 
-    fn view_draft_footer(&self, s: Strings) -> Element<'_, Message> {
+    fn view_inspector_footer(&self, s: Strings) -> Element<'_, Message> {
         let locked = self.applying;
         let dirty = self.draft.is_dirty();
         let can_discard = dirty && !locked;
@@ -1051,6 +1332,17 @@ impl App {
     }
 
     fn view_inspector(&self, s: Strings) -> Element<'_, Message> {
+        if self.screen == Screen::PerKeyRgb {
+            return per_key::view_inspector(
+                &self.draft.working().lighting,
+                &self.per_key,
+                &self.stage_selection,
+                self.applying,
+                s,
+                self.view_inspector_footer(s),
+            );
+        }
+
         if self.screen == Screen::KeyBindings {
             let (header, body) = key_bindings::view_inspector(
                 &self.key_bindings,
@@ -1059,7 +1351,7 @@ impl App {
                 s,
                 self.applying,
             );
-            let footer = self.view_draft_footer(s);
+            let footer = self.view_inspector_footer(s);
             let inspector_col = column![
                 header.map(Message::KeyBindings),
                 scrollable(body.map(Message::KeyBindings)).height(Fill),
@@ -1294,7 +1586,7 @@ impl App {
         }
 
         // 7. Pinned 3-action footer (Descartar / Salvar / Aplicar no Teclado)
-        let footer = self.view_draft_footer(s);
+        let footer = self.view_inspector_footer(s);
 
         let inspector_col = column![
             header,
@@ -1317,7 +1609,22 @@ impl App {
     }
 }
 
-fn telemetry_card<'a>(label: &'static str, value: String) -> Element<'a, Message> {
+fn color_picker_preview_mode(ev: &ColorPickerEvent) -> PreviewMode {
+    match ev {
+        ColorPickerEvent::SetSv { .. } | ColorPickerEvent::SetHue(_) => PreviewMode::Debounced,
+        ColorPickerEvent::ToggleExpanded
+        | ColorPickerEvent::HexChanged(_)
+        | ColorPickerEvent::SelectPreset(_) => PreviewMode::Immediate,
+    }
+}
+
+fn empty_selection_keys() -> &'static std::collections::BTreeSet<PhysicalKey> {
+    static EMPTY: std::sync::OnceLock<std::collections::BTreeSet<PhysicalKey>> =
+        std::sync::OnceLock::new();
+    EMPTY.get_or_init(std::collections::BTreeSet::new)
+}
+
+pub(crate) fn telemetry_card<'a>(label: &'static str, value: String) -> Element<'a, Message> {
     container(
         column![
             text(label).size(11).font(FONT_UI).color(AG_TEXT_MUTED),

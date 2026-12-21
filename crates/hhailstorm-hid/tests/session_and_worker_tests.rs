@@ -3,7 +3,7 @@ use std::time::Duration;
 use hhailstorm_core::domain::{
     ColorMode, KeyBinding, Layer, Lighting, LightingEffect, MouseAction, Profile, RgbColor,
 };
-use hhailstorm_core::matrix::PhysicalKey;
+use hhailstorm_core::matrix::{PhysicalKey, UNUSED_SLOTS};
 use hhailstorm_core::protocol::{LAYER_PACKETS_PER_LAYER, LAYER_TOTAL_PACKETS, Opcode};
 use hhailstorm_hid::mock::{MockHidTransport, MockHotplug, NoopClock};
 use hhailstorm_hid::session::KeyboardSession;
@@ -515,4 +515,107 @@ fn hardware_worker_applies_full_profile_and_drains_queued_0x18_reports() {
     assert_eq!(observer.total_drained_reports(), LAYER_TOTAL_PACKETS);
 
     handle.shutdown();
+}
+
+#[test]
+fn custom_lighting_preview_and_apply_write_eight_0x09_then_0x07_custom_with_ms_zero() {
+    let mock = MockHidTransport::connected_hailstorm("/dev/hidraw6");
+    let observer = mock.observer();
+    let clock = NoopClock::new(0xBEEF);
+    let (hotplug, _hp_ctrl) = MockHotplug::new();
+    let handle = HardwareWorker::spawn(mock, clock.clone(), hotplug);
+
+    handle.probe();
+    assert!(matches!(
+        handle.recv_event_timeout(Duration::from_secs(2)),
+        Some(HardwareEvent::ConnectionChanged(
+            HardwareConnection::Connected(_)
+        ))
+    ));
+
+    let mut custom = Lighting::factory_default();
+    custom.effect = LightingEffect::Custom;
+    custom.brightness = 4;
+    custom
+        .per_key
+        .set(PhysicalKey::Enter, RgbColor::new(0x38, 0xBD, 0xF8));
+    custom
+        .per_key
+        .set(PhysicalKey::W, RgbColor::new(0xF4, 0x3F, 0x5E));
+
+    // Debounced Live Preview coalesces and sends 8x 0x09 + 1x 0x07 (type=10, ms=0)
+    handle.preview_lighting(custom.clone(), PreviewMode::Debounced);
+    clock.advance(LIVE_PREVIEW_DEBOUNCE);
+    assert_eq!(
+        handle.recv_event_timeout(Duration::from_secs(2)),
+        Some(HardwareEvent::LivePreviewSent)
+    );
+
+    let after_preview = observer.recorded_reports();
+    assert_eq!(after_preview.len(), 2 + 9); // 0x0D, 0x0A + 8x 0x09 + 0x07
+    let preview_seq = &after_preview[2..];
+    for (n, pkt) in preview_seq[..8].iter().enumerate() {
+        assert_eq!(pkt[1], Opcode::PerKeyRgb.wire_byte());
+        assert_eq!(pkt[4], n as u8);
+    }
+    assert_eq!(&preview_seq[4][30..33], &[0x38, 0xBD, 0xF8]); // ISO Enter (3,14) pos 80
+    assert_eq!(&preview_seq[2][36..39], &[0xF4, 0x3F, 0x5E]); // W (2,2) pos 46
+    for &unused_pos in &UNUSED_SLOTS {
+        let pkt = usize::from(unused_pos) / 18;
+        let offset = 6 + (usize::from(unused_pos) % 18) * 3;
+        assert_eq!(&preview_seq[pkt][offset..offset + 3], &[0, 0, 0]);
+    }
+    let p07 = preview_seq[8];
+    assert_eq!(p07[1], Opcode::Lighting.wire_byte());
+    assert_eq!(p07[6], 10);
+    assert_eq!(p07[7], 4);
+    assert_eq!(p07[16], 0);
+    assert_eq!(&p07[62..64], &[0x00, 0x00]);
+
+    // Full Apply writes 8x 0x09 + 1x 0x07 cleanly
+    handle.apply_lighting(custom);
+    assert_eq!(
+        handle.recv_event_timeout(Duration::from_secs(2)),
+        Some(HardwareEvent::ApplyStarted)
+    );
+    assert_eq!(
+        handle.recv_event_timeout(Duration::from_secs(2)),
+        Some(HardwareEvent::ApplySucceeded)
+    );
+    let after_apply = observer.recorded_reports();
+    assert_eq!(after_apply.len(), 2 + 9 + 9);
+    let apply_seq = &after_apply[11..];
+    for (n, pkt) in apply_seq[..8].iter().enumerate() {
+        assert_eq!(pkt[1], Opcode::PerKeyRgb.wire_byte());
+        assert_eq!(pkt[4], n as u8);
+    }
+    assert_eq!(apply_seq[8][1], Opcode::Lighting.wire_byte());
+    assert_eq!(apply_seq[8][6], 10);
+    assert_eq!(&apply_seq[8][62..64], &[0x00, 0x00]);
+
+    handle.shutdown();
+}
+
+#[test]
+fn custom_per_key_write_failure_closes_handle_immediately() {
+    let mock = MockHidTransport::connected_hailstorm("/dev/hidraw6");
+    let observer = mock.observer();
+    let mut session = KeyboardSession::new(mock, NoopClock::new(0x0001));
+    session.probe().expect("probe ok");
+
+    let mut custom = Lighting::factory_default();
+    custom.effect = LightingEffect::Custom;
+    custom
+        .per_key
+        .set(PhysicalKey::Esc, RgbColor::new(0xFF, 0xFF, 0xFF));
+
+    observer.fail_next_write("EIO: disconnect during 0x09");
+    let err = session
+        .apply_lighting(&custom)
+        .expect_err("must error on failed 0x09 write");
+    assert!(matches!(err, HidError::Io(_)));
+    assert!(
+        !observer.is_open(),
+        "HID handle must close immediately on 0x09 write failure"
+    );
 }

@@ -20,6 +20,18 @@ Packet format: `[0x01, 0x07, 0x00, 0x00, 0x00, 0x0E, type, bright, speed, R, G, 
 
 ---
 
+## 1.1 `0x09` Per-Key RGB (`Per-Key Map`)
+
+8 write-only packets covering the 6×22 (132-slot) hardware matrix (`SLOT = 0`, no ACK awaited), followed by `0x07` (`type = 10`, `colourful = 0`, `ms = 0x0000`):
+
+- **Packet format:** `[0x01, 0x09, 0x00, 0x00, n, len, R0, G0, B0, ...]`
+  - `n = 0..=6`: `len = 54` (`0x36`, 18 slots × 3 RGB bytes; slots `0..126`)
+  - `n = 7`: `len = 18` (`0x12`, 6 slots × 3 RGB bytes; slots `126..132`, trailing bytes `0x00`)
+- **Unused slots:** All 63 unmapped slots in [abnt2-69-key-matrix.md §5](./abnt2-69-key-matrix.md) stay `[0, 0, 0]`.
+- **Pacing:** `2 ms` sleep after each `0x09` packet, then `5 ms` sleep before sending `0x07 (type = 10, ms = 0)`.
+
+---
+
 ## 2. `0x18` Key Remapping (`Base Layer` & `FN Layer`)
 
 10 packets per layer (`LAYER = 0x00` Base, `LAYER = 0x02` FN; `9 × 14` entries at `LEN = 0x38` + `1 × 6` entries at `LEN = 0x18`; 10 ms inter-packet sleep):

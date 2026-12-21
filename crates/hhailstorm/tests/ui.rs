@@ -5,5 +5,6 @@ mod ui {
     pub mod common;
     pub mod key_bindings;
     pub mod lighting_e2e;
+    pub mod per_key_e2e;
     pub mod stage;
 }
