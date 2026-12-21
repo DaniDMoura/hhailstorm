@@ -1,9 +1,13 @@
 use std::time::Duration;
 
-use hhailstorm::app::{App, Message, Shortcut, StatusPillKind, status_pill};
+use hhailstorm::app::{App, Message, Screen, Shortcut, StatusPillKind, status_pill};
 use hhailstorm::assets::{FONT_INTER_BYTES, FONT_MONO_BYTES};
+use hhailstorm::color_picker::{ColorPickerEvent, HEX_INPUT_ID};
+use hhailstorm::stage::StageEvent;
 use hhailstorm::theme::FONT_UI;
-use hhailstorm_core::domain::{ColorMode, LightingEffect, Locale, PRESET_COLORS, SyncState};
+use hhailstorm_core::domain::{
+    ColorMode, LightingEffect, Locale, PRESET_COLORS, RgbColor, SyncState,
+};
 use hhailstorm_core::protocol::Opcode;
 use hhailstorm_core::storage::ProfileStore;
 use hhailstorm_hid::mock::{MockHidTransport, NoopClock};
@@ -294,6 +298,98 @@ fn apply_write_error_keeps_saved_profile_closes_handle_and_shows_banner() {
         reloaded.active_profile().lighting.effect,
         LightingEffect::Radar
     );
+
+    app.hardware().shutdown();
+}
+
+#[test]
+fn iluminacao_inline_color_picker_updates_draft_telemetry_esc_collapse_and_custom_jump() {
+    let dir = TempDir::new().unwrap();
+    let mut store = ProfileStore::open(dir.path()).unwrap();
+    store.set_locale(Some(Locale::PtBr)).unwrap();
+
+    let mock = MockHidTransport::connected_hailstorm("/dev/hidraw6");
+    let handle = HardwareWorker::spawn(mock, NoopClock::new(0x0202));
+
+    let mut app = App::new(store, handle);
+    pump_events(&mut app, 1);
+
+    // Default Wave + Arco-íris hides the base color picker
+    assert!(!app.is_color_picker_expanded());
+    {
+        let mut ui = simulator_for(&app);
+        assert!(ui.find("Alterar").is_err());
+    }
+
+    // Switch to Static -> color picker appears collapsed by default
+    click_and_apply(&mut app, "Estático");
+    assert!(!app.is_color_picker_expanded());
+    {
+        let mut ui = simulator_for(&app);
+        assert!(ui.find("Alterar").is_ok());
+        assert!(ui.find("Ocultar").is_err());
+        assert!(ui.find("HEX").is_err());
+    }
+
+    // Click "Alterar" to expand inline HSV/Hex panel
+    click_and_apply(&mut app, "Alterar");
+    assert!(app.is_color_picker_expanded());
+    {
+        let mut ui = simulator_for(&app);
+        assert!(ui.find("Ocultar").is_ok());
+        assert!(ui.find("HEX").is_ok());
+        assert!(ui.find(widget_id(HEX_INPUT_ID)).is_ok());
+    }
+
+    // Valid hex edit updates Draft lighting color and Cor telemetry card
+    let _ = app.update(Message::ColorPicker(ColorPickerEvent::HexChanged(
+        "#12abef".to_string(),
+    )));
+    assert_eq!(
+        app.draft().working().lighting.color,
+        RgbColor::new(0x12, 0xAB, 0xEF)
+    );
+    assert!(app.draft().is_dirty());
+    {
+        let mut ui = simulator_for(&app);
+        assert!(ui.find("#12ABEF").is_ok());
+    }
+
+    // Invalid hex edit must NOT overwrite Draft color
+    let _ = app.update(Message::ColorPicker(ColorPickerEvent::HexChanged(
+        "#ZZZZZZ".to_string(),
+    )));
+    assert_eq!(
+        app.draft().working().lighting.color,
+        RgbColor::new(0x12, 0xAB, 0xEF)
+    );
+
+    // Esc collapses the color picker
+    let _ = app.update(Message::Shortcut(Shortcut::Escape));
+    assert!(!app.is_color_picker_expanded());
+    {
+        let mut ui = simulator_for(&app);
+        assert!(ui.find("Alterar").is_ok());
+        assert!(ui.find("HEX").is_err());
+    }
+
+    // Selecting Custom ("Personalizado") hides color picker and shows "Editar teclas →"
+    click_and_apply(&mut app, "Personalizado");
+    {
+        let mut ui = simulator_for(&app);
+        assert!(ui.find("Alterar").is_err());
+        assert!(ui.find("Editar teclas →").is_ok());
+    }
+
+    // Clicking "Editar teclas →" navigates to Screen::PerKeyRgb
+    click_and_apply(&mut app, "Editar teclas →");
+    assert_eq!(app.screen(), Screen::PerKeyRgb);
+
+    // Return to Lighting, confirm clicking stage in Custom also navigates to PerKeyRgb
+    click_and_apply(&mut app, "Iluminação");
+    assert_eq!(app.screen(), Screen::Lighting);
+    let _ = app.update(Message::StageEvent(StageEvent::StageClicked));
+    assert_eq!(app.screen(), Screen::PerKeyRgb);
 
     app.hardware().shutdown();
 }

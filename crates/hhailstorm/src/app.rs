@@ -1,31 +1,30 @@
 //! Main Elm application state, 3-column dark studio shell, and Screen 1 (`Iluminação`).
 
 use hhailstorm_core::domain::{
-    ColorMode, Draft, Lighting, LightingEffect, Locale, MAX_BRIGHTNESS, MAX_SPEED, PRESET_COLORS,
-    RgbColor, SyncState,
+    ColorMode, Draft, Lighting, LightingEffect, Locale, MAX_BRIGHTNESS, MAX_SPEED, SyncState,
 };
 use hhailstorm_core::storage::ProfileStore;
 use hhailstorm_hid::transport::HardwareConnection;
 use hhailstorm_hid::worker::{HardwareEvent, HardwareHandle};
 use iced::keyboard::{self, Key, Modifiers, key::Named};
 use iced::widget::{
-    Canvas, Id, button, column, container, image, row, scrollable, shader as shader_widget, slider,
+    Canvas, button, column, container, image, row, scrollable, shader as shader_widget, slider,
     space, stack, text, toggler,
 };
 use iced::{Alignment, Color, Element, Fill, Length, Padding, Subscription, Task, Theme};
 
 use crate::assets::{APP_VERSION, STAGE_PHOTO_PNG};
+use crate::color_picker::{self, ColorPickerEvent, ColorPickerLabels, ColorPickerState};
 use crate::i18n::Strings;
-use crate::stage::{StageCanvas, preview_colors, rgb_to_iced};
+use crate::stage::{
+    KeyOverlay, StageCanvas, StageEvent, StageInteractionMode, StageSelection, empty_overlays,
+    preview_colors,
+};
 use crate::stage_shader::StageShaderProgram;
 use crate::theme::{
-    self, AG_BORDER, AG_TEXT, AG_TEXT_MUTED, FONT_MONO, FONT_UI, FONT_UI_MEDIUM, FONT_UI_SEMIBOLD,
+    self, AG_TEXT, AG_TEXT_MUTED, FONT_MONO, FONT_UI, FONT_UI_MEDIUM, FONT_UI_SEMIBOLD,
     STATUS_ERROR, STATUS_SYNCED, STATUS_WARN,
 };
-
-const SWATCH_IDS: [&str; PRESET_COLORS.len()] = [
-    "swatch-0", "swatch-1", "swatch-2", "swatch-3", "swatch-4", "swatch-5",
-];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Screen {
@@ -40,6 +39,7 @@ pub enum Screen {
 pub enum Shortcut {
     Save,
     Apply,
+    Escape,
 }
 
 /// Top-left status pill state enforcing strict 5-state precedence (ADR-0005).
@@ -74,7 +74,7 @@ pub enum Message {
     SelectScreen(Screen),
     SelectEffect(LightingEffect),
     SelectColorMode(ColorMode),
-    SelectPresetColor(RgbColor),
+    ColorPicker(ColorPickerEvent),
     ToggleLedPower(bool),
     SetBrightness(u8),
     SetSpeed(u8),
@@ -83,6 +83,7 @@ pub enum Message {
     ApplyToKeyboard,
     Shortcut(Shortcut),
     HardwareEvent(HardwareEvent),
+    StageEvent(StageEvent),
     DismissBanner,
 }
 
@@ -99,12 +100,16 @@ pub struct App {
     last_applied_lighting: Option<Lighting>,
     error_banner: Option<String>,
     photo_handle: image::Handle,
+    lighting_color_picker: ColorPickerState,
+    stage_selection: StageSelection,
+    stage_overlays: [KeyOverlay; hhailstorm_core::matrix::PHYSICAL_KEY_COUNT],
 }
 
 impl App {
     pub fn new(store: ProfileStore, hardware: HardwareHandle) -> Self {
         let locale = store.state().locale.unwrap_or_else(Locale::detect_from_env);
         let draft = Draft::new(store.active_profile().clone());
+        let initial_color = draft.working().lighting.color;
         hardware.probe();
 
         Self {
@@ -120,6 +125,9 @@ impl App {
             last_applied_lighting: None,
             error_banner: None,
             photo_handle: image::Handle::from_bytes(STAGE_PHOTO_PNG),
+            lighting_color_picker: ColorPickerState::new(initial_color, false),
+            stage_selection: StageSelection::new(),
+            stage_overlays: empty_overlays(),
         }
     }
 
@@ -149,6 +157,14 @@ impl App {
 
     pub fn error_banner(&self) -> Option<&str> {
         self.error_banner.as_deref()
+    }
+
+    pub fn screen(&self) -> Screen {
+        self.screen
+    }
+
+    pub fn is_color_picker_expanded(&self) -> bool {
+        self.lighting_color_picker.is_expanded()
     }
 
     fn can_apply(&self) -> bool {
@@ -187,11 +203,16 @@ impl App {
             Message::SelectScreen(screen) => {
                 if !self.applying {
                     self.screen = screen;
+                    let _ = self.lighting_color_picker.collapse();
                 }
             }
             Message::SelectEffect(effect) => {
                 if !self.applying && self.draft.working().lighting.effect != effect {
                     self.draft.working_mut().lighting.effect = effect;
+                    let lighting = &self.draft.working().lighting;
+                    if !lighting.effect.supports_fixed_color() || lighting.effective_colourful() {
+                        let _ = self.lighting_color_picker.collapse();
+                    }
                     self.refresh_sync_after_lighting_edit();
                 }
             }
@@ -201,11 +222,17 @@ impl App {
                     && self.draft.working().lighting.color_mode != mode
                 {
                     self.draft.working_mut().lighting.color_mode = mode;
+                    if mode == ColorMode::Rainbow {
+                        let _ = self.lighting_color_picker.collapse();
+                    }
                     self.refresh_sync_after_lighting_edit();
                 }
             }
-            Message::SelectPresetColor(color) => {
-                if !self.applying && self.draft.working().lighting.color != color {
+            Message::ColorPicker(ev) => {
+                if !self.applying
+                    && let Some(color) = self.lighting_color_picker.update(ev)
+                    && self.draft.working().lighting.color != color
+                {
                     self.draft.working_mut().lighting.color = color;
                     self.refresh_sync_after_lighting_edit();
                 }
@@ -236,6 +263,9 @@ impl App {
             Message::DiscardDraft => {
                 if !self.applying && self.draft.is_dirty() {
                     self.draft.discard();
+                    self.lighting_color_picker
+                        .sync_external(self.draft.working().lighting.color);
+                    let _ = self.lighting_color_picker.collapse();
                     self.refresh_sync_after_lighting_edit();
                 }
             }
@@ -260,6 +290,9 @@ impl App {
             }
             Message::Shortcut(Shortcut::Apply) => {
                 return self.update(Message::ApplyToKeyboard);
+            }
+            Message::Shortcut(Shortcut::Escape) => {
+                let _ = self.lighting_color_picker.collapse();
             }
             Message::HardwareEvent(event) => match event {
                 HardwareEvent::ConnectionChanged(conn) => {
@@ -309,6 +342,12 @@ impl App {
                     self.error_banner = Some(message);
                 }
             },
+            Message::StageEvent(StageEvent::StageClicked) => {
+                if !self.applying {
+                    self.screen = Screen::PerKeyRgb;
+                }
+            }
+            Message::StageEvent(_) => {}
             Message::DismissBanner => {
                 self.error_banner = None;
             }
@@ -335,6 +374,12 @@ impl App {
                 Key::Named(Named::Enter) => Some(Message::Shortcut(Shortcut::Apply)),
                 _ => None,
             },
+            keyboard::Event::KeyPressed {
+                key: Key::Named(Named::Escape),
+                modifiers,
+                repeat: false,
+                ..
+            } if modifiers.is_empty() => Some(Message::Shortcut(Shortcut::Escape)),
             _ => None,
         });
 
@@ -548,17 +593,32 @@ impl App {
 
         // Photo-overlay keyboard stage (WGSL shader + automatic tiny-skia CPU fallback)
         let (colors, brightness) = preview_colors(&self.draft.working().lighting);
+        let stage_mode = if !self.applying
+            && self.screen == Screen::Lighting
+            && self.draft.working().lighting.effect == LightingEffect::Custom
+        {
+            StageInteractionMode::ClickToEdit
+        } else {
+            StageInteractionMode::Passive
+        };
         let stage_visual = stack![
             shader_widget(StageShaderProgram { colors, brightness })
                 .width(Fill)
                 .height(Fill),
-            Canvas::new(StageCanvas {
-                photo_handle: &self.photo_handle,
-                colors,
-                brightness,
-            })
-            .width(Fill)
-            .height(Fill),
+            Element::from(
+                Canvas::new(StageCanvas {
+                    photo_handle: &self.photo_handle,
+                    colors,
+                    brightness,
+                    mode: stage_mode,
+                    hovered: None,
+                    selected: self.stage_selection.keys(),
+                    overlays: &self.stage_overlays,
+                })
+                .width(Fill)
+                .height(Fill),
+            )
+            .map(Message::StageEvent),
         ]
         .width(Fill)
         .height(Fill);
@@ -686,6 +746,17 @@ impl App {
             .spacing(12)
             .width(Fill);
 
+        if lighting.effect == LightingEffect::Custom {
+            let mut edit_keys_btn = button(text(s.edit_keys_cta).size(12).font(FONT_UI_MEDIUM))
+                .width(Fill)
+                .padding(Padding::from([8, 12]))
+                .style(theme::secondary_button(!locked));
+            if !locked {
+                edit_keys_btn = edit_keys_btn.on_press(Message::SelectScreen(Screen::PerKeyRgb));
+            }
+            body = body.push(edit_keys_btn);
+        }
+
         // 3. Color Mode (Cor Fixa / Arco-íris) — hidden on Static (0) and Custom (10)
         if lighting.effect.supports_color_mode() {
             let fixed_sel = lighting.color_mode == ColorMode::Fixed;
@@ -718,56 +789,19 @@ impl App {
             );
         }
 
-        // 4. Base Color & 6 curated preset swatches (shown on Static or Fixed color mode)
+        // 4. Base Color & collapsible inline HSV/Hex picker + 6 curated preset swatches
         if lighting.effect.supports_fixed_color() && !lighting.effective_colourful() {
-            let preview_swatch =
-                container(space::horizontal())
-                    .width(20)
-                    .height(20)
-                    .style(move |_t| container::Style {
-                        background: Some(rgb_to_iced(lighting.color).into()),
-                        border: iced::Border {
-                            color: AG_BORDER,
-                            width: 1.0,
-                            radius: 4.0.into(),
-                        },
-                        ..Default::default()
-                    });
-
-            let color_readout = container(
-                row![
-                    preview_swatch,
-                    text(lighting.color.to_hex())
-                        .size(12)
-                        .font(FONT_MONO)
-                        .color(AG_TEXT),
-                    space::horizontal(),
-                ]
-                .spacing(10)
-                .align_y(Alignment::Center),
+            let picker = color_picker::view(
+                &self.lighting_color_picker,
+                lighting.color,
+                ColorPickerLabels {
+                    edit: s.color_picker_edit,
+                    hide: s.color_picker_hide,
+                    hex_placeholder: "#RRGGBB",
+                },
+                locked,
             )
-            .width(Fill)
-            .padding(Padding::from([8, 10]))
-            .style(theme::card_container);
-
-            let mut swatch_row = row![].spacing(8).width(Fill);
-            for (idx, &preset) in PRESET_COLORS.iter().enumerate() {
-                let selected = lighting.color == preset;
-                let mut sw = button(
-                    container(space::horizontal())
-                        .id(Id::new(SWATCH_IDS[idx]))
-                        .width(Fill)
-                        .height(Fill),
-                )
-                .width(Fill)
-                .height(26)
-                .padding(0)
-                .style(theme::swatch_button(rgb_to_iced(preset), selected));
-                if !locked {
-                    sw = sw.on_press(Message::SelectPresetColor(preset));
-                }
-                swatch_row = swatch_row.push(sw);
-            }
+            .map(Message::ColorPicker);
 
             body = body.push(
                 column![
@@ -775,8 +809,7 @@ impl App {
                         .size(12)
                         .font(FONT_UI_MEDIUM)
                         .color(AG_TEXT_MUTED),
-                    color_readout,
-                    swatch_row,
+                    picker,
                 ]
                 .spacing(8)
                 .width(Fill),

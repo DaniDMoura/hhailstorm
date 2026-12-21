@@ -2,7 +2,7 @@
 //!
 //! Matches `docs/design/ui-spec.md` §1 and §4.
 
-use iced::widget::{button, container, slider, toggler};
+use iced::widget::{button, container, slider, text_input, toggler};
 use iced::{Border, Color, Font, Shadow, Theme, font, theme};
 
 // Surface ramp
@@ -337,5 +337,29 @@ pub fn pill_toggler(_theme: &Theme, status: toggler::Status) -> toggler::Style {
         text_color: Some(AG_TEXT),
         border_radius: Some(9999.0.into()),
         padding_ratio: 0.15,
+    }
+}
+
+pub fn hex_text_input(valid: bool) -> impl Fn(&Theme, text_input::Status) -> text_input::Style {
+    move |_theme, status| {
+        let border_color = if !valid {
+            STATUS_ERROR
+        } else if matches!(status, text_input::Status::Focused { .. }) {
+            AG_BORDER_STRONG
+        } else {
+            AG_BORDER
+        };
+        text_input::Style {
+            background: AG_INPUT.into(),
+            border: Border {
+                color: border_color,
+                width: 1.0,
+                radius: 6.0.into(),
+            },
+            icon: AG_TEXT_MUTED,
+            placeholder: AG_TEXT_MUTED,
+            value: AG_TEXT,
+            selection: Color::from_rgba(56.0 / 255.0, 189.0 / 255.0, 248.0 / 255.0, 0.35),
+        }
     }
 }
