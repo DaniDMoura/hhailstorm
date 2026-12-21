@@ -1152,9 +1152,9 @@ impl App {
             && self.key_bindings.is_capturing()
             && !self.is_modal_open()
         {
-            keyboard::listen().filter_map(capture_key_event)
+            event::listen_with(capture_key_event)
         } else {
-            keyboard::listen().filter_map(shortcut_key_event)
+            event::listen_with(shortcut_key_event)
         };
 
         Subscription::batch([hw_sub, key_sub])
@@ -2200,8 +2200,18 @@ fn hardware_event_stream(
     ))
 }
 
-fn shortcut_key_event(event: keyboard::Event) -> Option<Message> {
-    match event {
+fn shortcut_key_event(
+    event: Event,
+    status: EventStatus,
+    _window: iced::window::Id,
+) -> Option<Message> {
+    if status == EventStatus::Captured {
+        return None;
+    }
+    let Event::Keyboard(kb_event) = event else {
+        return None;
+    };
+    match kb_event {
         keyboard::Event::KeyPressed {
             key,
             modifiers: Modifiers::CTRL,
@@ -2322,8 +2332,18 @@ fn confirm_modal<'a>(
         .into()
 }
 
-fn capture_key_event(event: keyboard::Event) -> Option<Message> {
-    match event {
+fn capture_key_event(
+    event: Event,
+    status: EventStatus,
+    _window: iced::window::Id,
+) -> Option<Message> {
+    if status == EventStatus::Captured {
+        return None;
+    }
+    let Event::Keyboard(kb_event) = event else {
+        return None;
+    };
+    match kb_event {
         keyboard::Event::KeyPressed {
             key: Key::Named(Named::Escape),
             modifiers,
