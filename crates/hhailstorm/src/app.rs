@@ -1,8 +1,9 @@
 //! Main Elm application state, 3-column dark studio shell, and Screen 1 (`Iluminação`).
 
 use hhailstorm_core::domain::{
-    ColorMode, Draft, Lighting, LightingEffect, Locale, MAX_BRIGHTNESS, MAX_SPEED, SyncState,
+    ColorMode, Draft, Layer, LightingEffect, Locale, MAX_BRIGHTNESS, MAX_SPEED, Profile, SyncState,
 };
+use hhailstorm_core::matrix::PHYSICAL_KEY_COUNT;
 use hhailstorm_core::storage::ProfileStore;
 use hhailstorm_hid::transport::HardwareConnection;
 use hhailstorm_hid::worker::{HardwareEvent, HardwareHandle, PreviewMode};
@@ -17,6 +18,10 @@ use iced::{Alignment, Color, Element, Fill, Length, Padding, Subscription, Task,
 use crate::assets::{APP_VERSION, STAGE_PHOTO_PNG};
 use crate::color_picker::{self, ColorPickerEvent, ColorPickerLabels, ColorPickerState};
 use crate::i18n::Strings;
+use crate::key_bindings::{
+    self, KeyBindingsEvent, KeyBindingsState, binding_summary, build_stage_overlays,
+    iced_key_to_hid_usage,
+};
 use crate::stage::{
     KeyOverlay, StageCanvas, StageEvent, StageInteractionMode, StageSelection, empty_overlays,
     preview_colors,
@@ -85,9 +90,12 @@ pub enum Message {
     ToggleLedPower(bool),
     SetBrightness(u8),
     SetSpeed(u8),
+    KeyBindings(KeyBindingsEvent),
     DiscardDraft,
     SaveDraft,
     ApplyToKeyboard,
+    ConfirmZeroFnApply,
+    CancelModal,
     RetryApply,
     CopyUdevCommand,
     RecheckHardware,
@@ -106,15 +114,17 @@ pub struct App {
     locale: Locale,
     screen: Screen,
     applying: bool,
-    pending_apply_lighting: Option<Lighting>,
-    last_applied_lighting: Option<Lighting>,
+    pending_apply_profile: Option<Profile>,
+    last_applied_profile: Option<Profile>,
+    confirm_zero_fn_modal: bool,
     apply_error: Option<String>,
     storage_error: Option<String>,
     udev_command_copied: bool,
     photo_handle: image::Handle,
     lighting_color_picker: ColorPickerState,
+    key_bindings: KeyBindingsState,
     stage_selection: StageSelection,
-    stage_overlays: [KeyOverlay; hhailstorm_core::matrix::PHYSICAL_KEY_COUNT],
+    stage_overlays: [KeyOverlay; PHYSICAL_KEY_COUNT],
 }
 
 impl App {
@@ -122,6 +132,8 @@ impl App {
         let locale = store.state().locale.unwrap_or_else(Locale::detect_from_env);
         let draft = Draft::new(store.active_profile().clone());
         let initial_color = draft.working().lighting.color;
+        let mut key_bindings = KeyBindingsState::new();
+        key_bindings.sync_from_layers(&draft.working().layers);
         hardware.probe();
 
         Self {
@@ -133,13 +145,15 @@ impl App {
             locale,
             screen: Screen::Lighting,
             applying: false,
-            pending_apply_lighting: None,
-            last_applied_lighting: None,
+            pending_apply_profile: None,
+            last_applied_profile: None,
+            confirm_zero_fn_modal: false,
             apply_error: None,
             storage_error: None,
             udev_command_copied: false,
             photo_handle: image::Handle::from_bytes(STAGE_PHOTO_PNG),
             lighting_color_picker: ColorPickerState::new(initial_color, false),
+            key_bindings,
             stage_selection: StageSelection::new(),
             stage_overlays: empty_overlays(),
         }
@@ -187,6 +201,18 @@ impl App {
         self.lighting_color_picker.is_expanded()
     }
 
+    pub fn key_bindings(&self) -> &KeyBindingsState {
+        &self.key_bindings
+    }
+
+    pub fn stage_overlays(&self) -> &[KeyOverlay; PHYSICAL_KEY_COUNT] {
+        &self.stage_overlays
+    }
+
+    pub fn is_zero_fn_modal_open(&self) -> bool {
+        self.confirm_zero_fn_modal
+    }
+
     fn can_apply(&self) -> bool {
         matches!(self.connection, HardwareConnection::Connected(_)) && !self.applying
     }
@@ -204,16 +230,33 @@ impl App {
         }
     }
 
-    fn refresh_sync_after_lighting_edit(&mut self) {
+    fn refresh_sync_after_edit(&mut self) {
         if !matches!(self.connection, HardwareConnection::Connected(_)) {
             return;
         }
-        if let Some(applied) = &self.last_applied_lighting {
-            self.sync_state = if &self.draft.working().lighting == applied {
-                SyncState::Synced
-            } else {
-                SyncState::OutOfSync
-            };
+        if let Some(applied) = &self.last_applied_profile {
+            let working = self.draft.working();
+            self.sync_state =
+                if working.lighting == applied.lighting && working.layers == applied.layers {
+                    SyncState::Synced
+                } else {
+                    SyncState::OutOfSync
+                };
+        }
+    }
+
+    fn refresh_stage_state(&mut self) {
+        if self.screen == Screen::KeyBindings {
+            self.stage_selection
+                .click(self.key_bindings.selected_key(), false);
+            self.stage_overlays = build_stage_overlays(
+                &self.draft.working().layers,
+                self.key_bindings.active_layer(),
+                self.store.macros(),
+            );
+        } else {
+            self.stage_selection.clear();
+            self.stage_overlays = empty_overlays();
         }
     }
 
@@ -232,15 +275,15 @@ impl App {
     }
 
     fn start_apply(&mut self, strategy: ApplyStrategy) {
-        // Disk-save-before-write invariant: persist Draft before sending 0x07.
+        // Disk-save-before-write invariant: persist Draft before sending 0x07 + 20x 0x18.
         if self.persist_draft() {
             self.applying = true;
             self.apply_error = None;
-            let lighting = self.draft.working().lighting.clone();
-            self.pending_apply_lighting = Some(lighting.clone());
+            let profile = self.draft.working().clone();
+            self.pending_apply_profile = Some(profile.clone());
             match strategy {
-                ApplyStrategy::Direct => self.hardware.apply_lighting(lighting),
-                ApplyStrategy::Retry => self.hardware.retry_apply_lighting(lighting),
+                ApplyStrategy::Direct => self.hardware.apply_profile(profile),
+                ApplyStrategy::Retry => self.hardware.retry_apply_profile(profile),
             }
         }
     }
@@ -251,6 +294,11 @@ impl App {
                 if !self.applying {
                     self.screen = screen;
                     let _ = self.lighting_color_picker.collapse();
+                    self.key_bindings.collapse_popups();
+                    self.key_bindings.set_hovered(None);
+                    self.key_bindings
+                        .sync_from_layers(&self.draft.working().layers);
+                    self.refresh_stage_state();
                 }
             }
             Message::SelectEffect(effect) => {
@@ -260,7 +308,7 @@ impl App {
                     if !lighting.effect.supports_fixed_color() || lighting.effective_colourful() {
                         let _ = self.lighting_color_picker.collapse();
                     }
-                    self.refresh_sync_after_lighting_edit();
+                    self.refresh_sync_after_edit();
                     self.send_live_preview(PreviewMode::Immediate);
                 }
             }
@@ -273,7 +321,7 @@ impl App {
                     if mode == ColorMode::Rainbow {
                         let _ = self.lighting_color_picker.collapse();
                     }
-                    self.refresh_sync_after_lighting_edit();
+                    self.refresh_sync_after_edit();
                     self.send_live_preview(PreviewMode::Immediate);
                 }
             }
@@ -283,14 +331,14 @@ impl App {
                     && self.draft.working().lighting.color != color
                 {
                     self.draft.working_mut().lighting.color = color;
-                    self.refresh_sync_after_lighting_edit();
+                    self.refresh_sync_after_edit();
                     self.send_live_preview(PreviewMode::Immediate);
                 }
             }
             Message::ToggleLedPower(on) => {
                 if !self.applying && self.draft.working().lighting.is_led_on() != on {
                     self.draft.set_led_power(on);
-                    self.refresh_sync_after_lighting_edit();
+                    self.refresh_sync_after_edit();
                     self.send_live_preview(PreviewMode::Immediate);
                 }
             }
@@ -298,7 +346,7 @@ impl App {
                 let clamped = bright.min(MAX_BRIGHTNESS);
                 if !self.applying && self.draft.working().lighting.brightness != clamped {
                     self.draft.set_brightness(clamped);
-                    self.refresh_sync_after_lighting_edit();
+                    self.refresh_sync_after_edit();
                     self.send_live_preview(PreviewMode::Debounced);
                 }
             }
@@ -309,8 +357,19 @@ impl App {
                     && self.draft.working().lighting.speed != clamped
                 {
                     self.draft.working_mut().lighting.speed = clamped;
-                    self.refresh_sync_after_lighting_edit();
+                    self.refresh_sync_after_edit();
                     self.send_live_preview(PreviewMode::Debounced);
+                }
+            }
+            Message::KeyBindings(ev) => {
+                if !self.applying {
+                    let changed = self
+                        .key_bindings
+                        .update(ev, &mut self.draft.working_mut().layers);
+                    if changed {
+                        self.refresh_sync_after_edit();
+                    }
+                    self.refresh_stage_state();
                 }
             }
             Message::DiscardDraft => {
@@ -321,7 +380,11 @@ impl App {
                     self.lighting_color_picker
                         .sync_external(self.draft.working().lighting.color);
                     let _ = self.lighting_color_picker.collapse();
-                    self.refresh_sync_after_lighting_edit();
+                    self.key_bindings.collapse_popups();
+                    self.key_bindings
+                        .sync_from_layers(&self.draft.working().layers);
+                    self.refresh_stage_state();
+                    self.refresh_sync_after_edit();
                     if lighting_changed && self.can_live_preview() {
                         self.hardware.preview_lighting(
                             self.draft.saved().lighting.clone(),
@@ -339,12 +402,29 @@ impl App {
             }
             Message::ApplyToKeyboard => {
                 if self.can_apply() {
+                    if !self.draft.working().layers.has_base_fn_binding() {
+                        self.confirm_zero_fn_modal = true;
+                    } else {
+                        self.start_apply(ApplyStrategy::Direct);
+                    }
+                }
+            }
+            Message::ConfirmZeroFnApply => {
+                self.confirm_zero_fn_modal = false;
+                if self.can_apply() {
                     self.start_apply(ApplyStrategy::Direct);
                 }
             }
+            Message::CancelModal => {
+                self.confirm_zero_fn_modal = false;
+            }
             Message::RetryApply => {
                 if !self.applying {
-                    self.start_apply(ApplyStrategy::Retry);
+                    if !self.draft.working().layers.has_base_fn_binding() {
+                        self.confirm_zero_fn_modal = true;
+                    } else {
+                        self.start_apply(ApplyStrategy::Retry);
+                    }
                 }
             }
             Message::CopyUdevCommand => {
@@ -366,7 +446,12 @@ impl App {
                 return self.update(Message::ApplyToKeyboard);
             }
             Message::Shortcut(Shortcut::Escape) => {
-                let _ = self.lighting_color_picker.collapse();
+                if self.confirm_zero_fn_modal {
+                    self.confirm_zero_fn_modal = false;
+                } else if !self.key_bindings.cancel_capture() {
+                    self.key_bindings.collapse_popups();
+                    let _ = self.lighting_color_picker.collapse();
+                }
             }
             Message::HardwareEvent(event) => match event {
                 HardwareEvent::ConnectionChanged(conn) => {
@@ -376,14 +461,15 @@ impl App {
                     match &conn {
                         HardwareConnection::Connected(_) => {
                             self.sync_state = SyncState::Unknown;
-                            self.last_applied_lighting = None;
+                            self.last_applied_profile = None;
                         }
                         HardwareConnection::Disconnected
                         | HardwareConnection::PermissionDenied(_) => {
                             self.sync_state = SyncState::Disconnected;
                             self.applying = false;
-                            self.pending_apply_lighting = None;
-                            self.last_applied_lighting = None;
+                            self.confirm_zero_fn_modal = false;
+                            self.pending_apply_profile = None;
+                            self.last_applied_profile = None;
                         }
                     }
                     self.connection = conn;
@@ -394,10 +480,10 @@ impl App {
                 }
                 HardwareEvent::ApplySucceeded => {
                     self.applying = false;
-                    self.last_applied_lighting = self
-                        .pending_apply_lighting
+                    self.last_applied_profile = self
+                        .pending_apply_profile
                         .take()
-                        .or_else(|| Some(self.draft.working().lighting.clone()));
+                        .or_else(|| Some(self.draft.working().clone()));
                     self.sync_state = SyncState::Synced;
                     self.apply_error = None;
                     let profile_id = self.draft.working().id;
@@ -410,8 +496,8 @@ impl App {
                     connection,
                 } => {
                     self.applying = false;
-                    self.pending_apply_lighting = None;
-                    self.last_applied_lighting = None;
+                    self.pending_apply_profile = None;
+                    self.last_applied_profile = None;
                     self.connection = connection;
                     self.sync_state = match self.connection {
                         HardwareConnection::Connected(_) => SyncState::Unknown,
@@ -428,8 +514,25 @@ impl App {
                 }
             },
             Message::StageEvent(StageEvent::StageClicked) => {
-                if !self.applying {
+                if !self.applying && self.screen == Screen::Lighting {
                     self.screen = Screen::PerKeyRgb;
+                    self.refresh_stage_state();
+                }
+            }
+            Message::StageEvent(StageEvent::HoverChanged(hov)) => {
+                if self.screen == Screen::KeyBindings {
+                    self.key_bindings.set_hovered(hov);
+                }
+            }
+            Message::StageEvent(StageEvent::KeyClicked {
+                key,
+                right_button: false,
+                ..
+            }) => {
+                if !self.applying && self.screen == Screen::KeyBindings {
+                    self.key_bindings
+                        .select_key(key, &self.draft.working().layers);
+                    self.refresh_stage_state();
                 }
             }
             Message::StageEvent(_) => {}
@@ -447,27 +550,11 @@ impl App {
             hardware_event_stream,
         );
 
-        let key_sub = keyboard::listen().filter_map(|event| match event {
-            keyboard::Event::KeyPressed {
-                key,
-                modifiers: Modifiers::CTRL,
-                repeat: false,
-                ..
-            } => match key {
-                Key::Character(ref c) if c.eq_ignore_ascii_case("s") => {
-                    Some(Message::Shortcut(Shortcut::Save))
-                }
-                Key::Named(Named::Enter) => Some(Message::Shortcut(Shortcut::Apply)),
-                _ => None,
-            },
-            keyboard::Event::KeyPressed {
-                key: Key::Named(Named::Escape),
-                modifiers,
-                repeat: false,
-                ..
-            } if modifiers.is_empty() => Some(Message::Shortcut(Shortcut::Escape)),
-            _ => None,
-        });
+        let key_sub = if self.screen == Screen::KeyBindings && self.key_bindings.is_capturing() {
+            keyboard::listen().filter_map(capture_key_event)
+        } else {
+            keyboard::listen().filter_map(shortcut_key_event)
+        };
 
         Subscription::batch([hw_sub, key_sub])
     }
@@ -484,11 +571,65 @@ impl App {
             .width(Fill)
             .height(Fill);
 
-        container(layout)
+        let base: Element<'_, Message> = container(layout)
             .padding(14)
             .width(Fill)
             .height(Fill)
             .style(theme::shell_container)
+            .into();
+
+        if self.confirm_zero_fn_modal {
+            stack![base, self.view_zero_fn_modal(s)]
+                .width(Fill)
+                .height(Fill)
+                .into()
+        } else {
+            base
+        }
+    }
+
+    fn view_zero_fn_modal(&self, s: Strings) -> Element<'_, Message> {
+        let cancel_btn = button(text(s.modal_cancel).size(12).font(FONT_UI_MEDIUM))
+            .padding(Padding::from([9, 14]))
+            .style(theme::secondary_button(true))
+            .on_press(Message::CancelModal);
+
+        let confirm_btn = button(
+            text(s.modal_zero_fn_confirm)
+                .size(12)
+                .font(FONT_UI_SEMIBOLD),
+        )
+        .padding(Padding::from([9, 14]))
+        .style(theme::danger_button(true))
+        .on_press(Message::ConfirmZeroFnApply);
+
+        let modal = container(
+            column![
+                text(s.modal_zero_fn_title)
+                    .size(16)
+                    .font(FONT_UI_SEMIBOLD)
+                    .color(AG_TEXT),
+                text(s.modal_zero_fn_body)
+                    .size(13)
+                    .font(FONT_UI)
+                    .color(AG_TEXT_MUTED),
+                row![space::horizontal(), cancel_btn, confirm_btn]
+                    .spacing(10)
+                    .align_y(Alignment::Center)
+                    .width(Fill),
+            ]
+            .spacing(14)
+            .width(Length::Fixed(420.0)),
+        )
+        .padding(22)
+        .style(theme::modal_card);
+
+        container(modal)
+            .width(Fill)
+            .height(Fill)
+            .center_x(Fill)
+            .center_y(Fill)
+            .style(theme::modal_backdrop)
             .into()
     }
 
@@ -736,14 +877,27 @@ impl App {
         }
 
         // Photo-overlay keyboard stage (WGSL shader + automatic tiny-skia CPU fallback)
-        let (colors, brightness) = preview_colors(&self.draft.working().lighting);
-        let stage_mode = if !self.applying
-            && self.screen == Screen::Lighting
+        let (colors, brightness) = if self.screen == Screen::KeyBindings {
+            // Neutral white keyboard photo maximizes Variant A badge contrast (ui-spec.md §5 Screen 3)
+            ([None; PHYSICAL_KEY_COUNT], 0.0)
+        } else {
+            preview_colors(&self.draft.working().lighting)
+        };
+        let stage_mode = if self.applying {
+            StageInteractionMode::Passive
+        } else if self.screen == Screen::KeyBindings {
+            StageInteractionMode::Select
+        } else if self.screen == Screen::Lighting
             && self.draft.working().lighting.effect == LightingEffect::Custom
         {
             StageInteractionMode::ClickToEdit
         } else {
             StageInteractionMode::Passive
+        };
+        let hovered = if self.screen == Screen::KeyBindings {
+            self.key_bindings.hovered_key()
+        } else {
+            None
         };
         let stage_visual = stack![
             shader_widget(StageShaderProgram { colors, brightness })
@@ -755,7 +909,7 @@ impl App {
                     colors,
                     brightness,
                     mode: stage_mode,
-                    hovered: None,
+                    hovered,
                     selected: self.stage_selection.keys(),
                     overlays: &self.stage_overlays,
                 })
@@ -779,6 +933,36 @@ impl App {
     }
 
     fn view_telemetry_cards(&self, s: Strings) -> Element<'_, Message> {
+        if self.screen == Screen::KeyBindings {
+            let layers = &self.draft.working().layers;
+            let active_layer = self.key_bindings.active_layer();
+            let layer_val = match active_layer {
+                Layer::Base => s.kb_layer_base_short.to_string(),
+                Layer::Fn => s.kb_layer_fn_short.to_string(),
+            };
+            let key = self.key_bindings.selected_key();
+            let meta = key.meta();
+            let selected_val = format!("{} · R{}C{}", meta.label, meta.row, meta.col);
+            let binding = layers.binding(active_layer, key);
+            let target_val = binding_summary(key, active_layer, &binding, self.store.macros(), s);
+            let changes_val = format!(
+                "{} {} · {}/10 macros",
+                layers.override_count(),
+                s.keys_unit,
+                layers.used_macro_slot_count()
+            );
+
+            return row![
+                telemetry_card(s.card_active_layer, layer_val),
+                telemetry_card(s.card_selected_key, selected_val),
+                telemetry_card(s.card_target_action, target_val),
+                telemetry_card(s.card_changes, changes_val),
+            ]
+            .spacing(10)
+            .width(Fill)
+            .into();
+        }
+
         let lighting = &self.draft.working().lighting;
         let effect_val = s.effect_name(lighting.effect).to_string();
         let color_val = if lighting.effect == LightingEffect::Custom {
@@ -802,7 +986,76 @@ impl App {
         .into()
     }
 
+    fn view_draft_footer(&self, s: Strings) -> Element<'_, Message> {
+        let locked = self.applying;
+        let dirty = self.draft.is_dirty();
+        let can_discard = dirty && !locked;
+        let can_save = dirty && !locked;
+        let can_apply = self.can_apply();
+
+        let mut discard_btn = button(text(s.action_discard).size(12).font(FONT_UI_MEDIUM))
+            .padding(Padding::from([9, 12]))
+            .style(theme::secondary_button(can_discard));
+        if can_discard {
+            discard_btn = discard_btn.on_press(Message::DiscardDraft);
+        }
+
+        let mut save_btn = button(text(s.action_save).size(12).font(FONT_UI_MEDIUM))
+            .padding(Padding::from([9, 12]))
+            .style(theme::secondary_button(can_save));
+        if can_save {
+            save_btn = save_btn.on_press(Message::SaveDraft);
+        }
+
+        let apply_label = if self.applying {
+            s.action_applying
+        } else {
+            s.action_apply
+        };
+        let mut apply_btn = button(text(apply_label).size(12).font(FONT_UI_SEMIBOLD))
+            .width(Fill)
+            .padding(Padding::from([9, 14]))
+            .style(theme::primary_button(can_apply));
+        if can_apply {
+            apply_btn = apply_btn.on_press(Message::ApplyToKeyboard);
+        }
+
+        row![discard_btn, save_btn, apply_btn]
+            .spacing(8)
+            .width(Fill)
+            .into()
+    }
+
     fn view_inspector(&self, s: Strings) -> Element<'_, Message> {
+        if self.screen == Screen::KeyBindings {
+            let (header, body) = key_bindings::view_inspector(
+                &self.key_bindings,
+                &self.draft.working().layers,
+                self.store.macros(),
+                s,
+                self.applying,
+            );
+            let footer = self.view_draft_footer(s);
+            let inspector_col = column![
+                header.map(Message::KeyBindings),
+                scrollable(body.map(Message::KeyBindings)).height(Fill),
+                container(space::horizontal())
+                    .width(Fill)
+                    .height(1)
+                    .style(theme::divider_rule),
+                footer,
+            ]
+            .spacing(14)
+            .height(Fill);
+
+            return container(inspector_col)
+                .width(Length::Fixed(376.0))
+                .height(Fill)
+                .padding(20)
+                .style(theme::inspector_panel)
+                .into();
+        }
+
         if self.screen != Screen::Lighting {
             let title = match self.screen {
                 Screen::Lighting => s.nav_lighting,
@@ -1017,41 +1270,7 @@ impl App {
         }
 
         // 7. Pinned 3-action footer (Descartar / Salvar / Aplicar no Teclado)
-        let dirty = self.draft.is_dirty();
-        let can_discard = dirty && !locked;
-        let can_save = dirty && !locked;
-        let can_apply = self.can_apply();
-
-        let mut discard_btn = button(text(s.action_discard).size(12).font(FONT_UI_MEDIUM))
-            .padding(Padding::from([9, 12]))
-            .style(theme::secondary_button(can_discard));
-        if can_discard {
-            discard_btn = discard_btn.on_press(Message::DiscardDraft);
-        }
-
-        let mut save_btn = button(text(s.action_save).size(12).font(FONT_UI_MEDIUM))
-            .padding(Padding::from([9, 12]))
-            .style(theme::secondary_button(can_save));
-        if can_save {
-            save_btn = save_btn.on_press(Message::SaveDraft);
-        }
-
-        let apply_label = if self.applying {
-            s.action_applying
-        } else {
-            s.action_apply
-        };
-        let mut apply_btn = button(text(apply_label).size(12).font(FONT_UI_SEMIBOLD))
-            .width(Fill)
-            .padding(Padding::from([9, 14]))
-            .style(theme::primary_button(can_apply));
-        if can_apply {
-            apply_btn = apply_btn.on_press(Message::ApplyToKeyboard);
-        }
-
-        let footer = row![discard_btn, save_btn, apply_btn]
-            .spacing(8)
-            .width(Fill);
+        let footer = self.view_draft_footer(s);
 
         let inspector_col = column![
             header,
@@ -1141,4 +1360,48 @@ fn hardware_event_stream(
             std::future::pending::<()>().await;
         },
     ))
+}
+
+fn shortcut_key_event(event: keyboard::Event) -> Option<Message> {
+    match event {
+        keyboard::Event::KeyPressed {
+            key,
+            modifiers: Modifiers::CTRL,
+            repeat: false,
+            ..
+        } => match key {
+            Key::Character(ref c) if c.eq_ignore_ascii_case("s") => {
+                Some(Message::Shortcut(Shortcut::Save))
+            }
+            Key::Named(Named::Enter) => Some(Message::Shortcut(Shortcut::Apply)),
+            _ => None,
+        },
+        keyboard::Event::KeyPressed {
+            key: Key::Named(Named::Escape),
+            modifiers,
+            repeat: false,
+            ..
+        } if modifiers.is_empty() => Some(Message::Shortcut(Shortcut::Escape)),
+        _ => None,
+    }
+}
+
+fn capture_key_event(event: keyboard::Event) -> Option<Message> {
+    match event {
+        keyboard::Event::KeyPressed {
+            key: Key::Named(Named::Escape),
+            modifiers,
+            repeat: false,
+            ..
+        } if modifiers.is_empty() => Some(Message::Shortcut(Shortcut::Escape)),
+        keyboard::Event::KeyPressed {
+            key,
+            physical_key,
+            location,
+            repeat: false,
+            ..
+        } => iced_key_to_hid_usage(physical_key, &key, location)
+            .map(|usage| Message::KeyBindings(KeyBindingsEvent::CapturedUsage(usage))),
+        _ => None,
+    }
 }

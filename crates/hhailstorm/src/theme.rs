@@ -130,6 +130,114 @@ pub fn error_banner_container(_theme: &Theme) -> container::Style {
     }
 }
 
+pub fn warning_banner_container(_theme: &Theme) -> container::Style {
+    container::Style {
+        background: Some(Color::from_rgba(251.0 / 255.0, 191.0 / 255.0, 36.0 / 255.0, 0.12).into()),
+        border: Border {
+            color: Color::from_rgba(251.0 / 255.0, 191.0 / 255.0, 36.0 / 255.0, 0.45),
+            width: 1.0,
+            radius: 8.0.into(),
+        },
+        ..Default::default()
+    }
+}
+
+pub fn recessed_card_container(_theme: &Theme) -> container::Style {
+    container::Style {
+        background: Some(AG_CARD.into()),
+        border: Border {
+            color: AG_BORDER,
+            width: 1.0,
+            radius: 8.0.into(),
+        },
+        ..Default::default()
+    }
+}
+
+pub fn modal_backdrop(_theme: &Theme) -> container::Style {
+    container::Style {
+        background: Some(Color::from_rgba(5.0 / 255.0, 5.0 / 255.0, 7.0 / 255.0, 0.78).into()),
+        ..Default::default()
+    }
+}
+
+pub fn modal_card(_theme: &Theme) -> container::Style {
+    container::Style {
+        background: Some(AG_SHELL.into()),
+        border: Border {
+            color: AG_BORDER_STRONG,
+            width: 1.0,
+            radius: 12.0.into(),
+        },
+        ..Default::default()
+    }
+}
+
+pub fn danger_button(enabled: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |_theme, status| {
+        let bg = if !enabled {
+            AG_INPUT
+        } else if matches!(status, button::Status::Hovered | button::Status::Pressed) {
+            Color::from_rgba(248.0 / 255.0, 113.0 / 255.0, 113.0 / 255.0, 0.24)
+        } else {
+            Color::from_rgba(248.0 / 255.0, 113.0 / 255.0, 113.0 / 255.0, 0.14)
+        };
+        button::Style {
+            background: Some(bg.into()),
+            text_color: if enabled { STATUS_ERROR } else { AG_TEXT_MUTED },
+            border: Border {
+                color: if enabled {
+                    Color::from_rgba(248.0 / 255.0, 113.0 / 255.0, 113.0 / 255.0, 0.45)
+                } else {
+                    AG_BORDER
+                },
+                width: 1.0,
+                radius: 6.0.into(),
+            },
+            shadow: Shadow::default(),
+            snap: true,
+        }
+    }
+}
+
+pub fn capture_button(
+    capturing: bool,
+    disabled: bool,
+) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |_theme, status| {
+        let bg = if capturing {
+            Color::from_rgba(56.0 / 255.0, 189.0 / 255.0, 248.0 / 255.0, 0.18)
+        } else if disabled {
+            AG_INPUT
+        } else if matches!(status, button::Status::Hovered | button::Status::Pressed) {
+            AG_HOVER
+        } else {
+            AG_CARD
+        };
+        button::Style {
+            background: Some(bg.into()),
+            text_color: if capturing {
+                BADGE_MEDIA
+            } else if disabled {
+                AG_TEXT_MUTED
+            } else {
+                AG_TEXT
+            },
+            border: Border {
+                color: if capturing {
+                    BADGE_MEDIA
+                } else {
+                    AG_BORDER_STRONG
+                },
+                width: 1.0,
+                radius: 6.0.into(),
+            },
+            shadow: Shadow::default(),
+            snap: true,
+        }
+    }
+}
+
 pub fn divider_rule(_theme: &Theme) -> container::Style {
     container::Style {
         background: Some(AG_HOVER.into()),

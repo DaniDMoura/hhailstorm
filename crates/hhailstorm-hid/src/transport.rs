@@ -77,6 +77,8 @@ pub enum HidError {
     Timeout { opcode: Opcode },
     #[error("unexpected reply for opcode 0x{:02X}", opcode.wire_byte())]
     UnexpectedReply { opcode: Opcode },
+    #[error("invalid profile configuration: {0}")]
+    InvalidProfile(String),
     #[error("HID I/O error: {0}")]
     Io(String),
 }

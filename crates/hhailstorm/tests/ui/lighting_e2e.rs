@@ -6,7 +6,7 @@ use hhailstorm::stage::StageEvent;
 use hhailstorm_core::domain::{
     ColorMode, LightingEffect, Locale, PRESET_COLORS, RgbColor, SyncState,
 };
-use hhailstorm_core::protocol::Opcode;
+use hhailstorm_core::protocol::{KEYMAP_TOTAL_PACKETS, Opcode};
 use hhailstorm_core::storage::ProfileStore;
 use hhailstorm_hid::mock::{MockHidTransport, MockHotplug, NoopClock};
 use hhailstorm_hid::transport::{HardwareConnection, UdevDiagnostic};
@@ -191,9 +191,10 @@ fn headless_e2e_launch_edit_discard_save_and_apply_lighting() {
         assert!(ui.find("Sincronizado").is_ok());
     }
 
-    // Verify exact recorded 64-byte 0x07 Apply packet
+    // Verify exact recorded 64-byte 0x07 + 20x 0x18 Apply packets
     let reports = observer.recorded_reports();
-    let p07 = *reports.last().expect("apply packet recorded");
+    let apply_slice = &reports[reports.len() - (1 + KEYMAP_TOTAL_PACKETS)..];
+    let p07 = apply_slice[0];
     assert_eq!(p07[0], 0x01);
     assert_eq!(p07[1], Opcode::Lighting.wire_byte());
     assert_eq!(p07[5], 0x0E);
@@ -205,6 +206,11 @@ fn headless_e2e_launch_edit_discard_save_and_apply_lighting() {
     assert_eq!(p07[14], 0x01); // on = 1
     assert_eq!(p07[16], 0x00); // colourful = 0
     assert_eq!(&p07[62..64], &[0x42, 0x42]);
+    assert!(
+        apply_slice[1..]
+            .iter()
+            .all(|p| p[1] == Opcode::LayerBindings.wire_byte())
+    );
 
     // No-op click on already-active effect while Synced must NOT flip to OutOfSync
     click_and_apply(&mut app, "Neon");
@@ -259,15 +265,19 @@ fn headless_e2e_launch_edit_discard_save_and_apply_lighting() {
         LightingEffect::Static
     );
 
-    // Ctrl+Enter applies Static (0x07) to the keyboard
+    // Ctrl+Enter applies Static (0x07) + 20x 0x18 to the keyboard
     let _ = app.update(Message::Shortcut(Shortcut::Apply));
     pump_until(&mut app, |ev| matches!(ev, HardwareEvent::ApplySucceeded));
     assert_eq!(app.sync_state(), SyncState::Synced);
     let reports2 = observer.recorded_reports();
-    assert_eq!(reports2.len(), reports_before_save + 1);
-    let last = reports2.last().unwrap();
-    assert_eq!(last[6], 0); // Static
-    assert_eq!(last[16], 0); // colourful = 0
+    assert_eq!(
+        reports2.len(),
+        reports_before_save + 1 + KEYMAP_TOTAL_PACKETS
+    );
+    let p07_second = reports2[reports_before_save];
+    assert_eq!(p07_second[1], Opcode::Lighting.wire_byte());
+    assert_eq!(p07_second[6], 0); // Static
+    assert_eq!(p07_second[16], 0); // colourful = 0
 
     app.hardware().shutdown();
 }

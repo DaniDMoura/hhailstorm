@@ -4,16 +4,17 @@
 
 use std::time::Duration;
 
-use hhailstorm_core::domain::Lighting;
+use hhailstorm_core::domain::{Lighting, Profile};
 use hhailstorm_core::protocol::{
     EffectsCapabilities, FirmwareInfo, VerifiedReport, encode_effects_query, encode_firmware_query,
-    encode_lighting, parse_effects_reply, parse_firmware_reply,
+    encode_layer_bindings, encode_lighting, parse_effects_reply, parse_firmware_reply,
 };
 
 use crate::transport::{Clock, DeviceInfo, HidError, HidTransport, MAX_READ_TIMEOUT};
 
 const MAX_QUERY_READ_ATTEMPTS: usize = 4;
 const POST_LIGHTING_SLEEP: Duration = Duration::from_millis(30);
+pub const KEYMAP_PACKET_PACING: Duration = Duration::from_millis(10);
 
 pub struct KeyboardSession<T: HidTransport, C: Clock> {
     transport: T,
@@ -64,6 +65,42 @@ impl<T: HidTransport, C: Clock> KeyboardSession<T, C> {
         self.write_lighting_report(lighting)?;
         self.clock.sleep(POST_LIGHTING_SLEEP);
         Ok(())
+    }
+
+    /// Full Profile Apply: writes `0x07` Lighting (+ 30 ms), then all 10 `0x18` packets for
+    /// Base Layer (`LAYER = 0`) and all 10 `0x18` packets for FN Layer (`LAYER = 2`) paced at
+    /// `10 ms` per packet, followed by a mandatory non-blocking `drain_input` loop to clear
+    /// the 20 queued `0x18` unread input reports.
+    pub fn apply_profile(&mut self, profile: &Profile) -> Result<(), HidError> {
+        if !self.transport.is_open() {
+            return Err(HidError::Disconnected);
+        }
+
+        let layer_reports = encode_layer_bindings(&profile.layers)
+            .map_err(|err| HidError::InvalidProfile(err.to_string()));
+        let layer_reports = match layer_reports {
+            Ok(reports) => reports,
+            Err(err) => {
+                self.transport.close();
+                return Err(err);
+            }
+        };
+
+        self.apply_lighting(&profile.lighting)?;
+
+        let result = (|| -> Result<(), HidError> {
+            for report in &layer_reports {
+                self.transport.write_report(report)?;
+                self.clock.sleep(KEYMAP_PACKET_PACING);
+            }
+            let _drained = self.transport.drain_input()?;
+            Ok(())
+        })();
+
+        if result.is_err() {
+            self.transport.close();
+        }
+        result
     }
 
     fn write_lighting_report(&mut self, lighting: &Lighting) -> Result<(), HidError> {

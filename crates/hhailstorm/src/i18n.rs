@@ -2,7 +2,8 @@
 //!
 //! Matches `docs/design/ui-spec.md` §2 and §5.
 
-use hhailstorm_core::domain::{LightingEffect, Locale};
+use hhailstorm_core::domain::{LightingEffect, Locale, MediaAction, MouseAction};
+use hhailstorm_core::hid_keys::HidKeyCategory;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Strings {
@@ -58,6 +59,51 @@ pub struct Strings {
     pub apply_failed_prefix: &'static str,
     pub action_retry: &'static str,
     pub placeholder_coming_soon: &'static str,
+    // Screen 3: Key Bindings (Remapeamento)
+    pub kb_title: &'static str,
+    pub kb_reset_layer: &'static str,
+    pub kb_layer_label: &'static str,
+    pub kb_layer_base: &'static str,
+    pub kb_layer_fn: &'static str,
+    pub kb_layer_base_short: &'static str,
+    pub kb_layer_fn_short: &'static str,
+    pub kb_selected_key_header: &'static str,
+    pub kb_default_prefix: &'static str,
+    pub kb_disabled_label: &'static str,
+    pub kb_locked_fn_suffix: &'static str,
+    pub kb_locked_fn_hint: &'static str,
+    pub kb_category_label: &'static str,
+    pub kb_cat_key_combo: &'static str,
+    pub kb_cat_fn: &'static str,
+    pub kb_cat_media: &'static str,
+    pub kb_cat_mouse: &'static str,
+    pub kb_cat_macro: &'static str,
+    pub kb_capture_key: &'static str,
+    pub kb_capturing_hint: &'static str,
+    pub kb_search_placeholder: &'static str,
+    pub kb_choose_key_placeholder: &'static str,
+    pub kb_modifiers_label: &'static str,
+    pub kb_modifiers_max_hint: &'static str,
+    pub kb_side_left: &'static str,
+    pub kb_side_right: &'static str,
+    pub kb_fn_description: &'static str,
+    pub kb_fn_assign_cta: &'static str,
+    pub kb_fn_disabled_hint: &'static str,
+    pub kb_macro_budget_suffix: &'static str,
+    pub kb_macro_empty: &'static str,
+    pub kb_macro_limit_reached: &'static str,
+    pub kb_disable_key: &'static str,
+    pub kb_reset_key: &'static str,
+    // Screen 3 telemetry cards
+    pub card_active_layer: &'static str,
+    pub card_selected_key: &'static str,
+    pub card_target_action: &'static str,
+    pub card_changes: &'static str,
+    // Zero-Fn confirmation modal
+    pub modal_zero_fn_title: &'static str,
+    pub modal_zero_fn_body: &'static str,
+    pub modal_zero_fn_confirm: &'static str,
+    pub modal_cancel: &'static str,
 }
 
 impl Strings {
@@ -129,6 +175,91 @@ impl Strings {
         let dot = if dirty { " · ●" } else { "" };
         format!("65% ABNT2 · 69 {} · {profile_name}{dot}", self.keys_unit)
     }
+
+    pub const fn media_name(&self, action: MediaAction) -> &'static str {
+        match self.locale {
+            Locale::PtBr => match action {
+                MediaAction::VolumeUp => "Volume +",
+                MediaAction::VolumeDown => "Volume −",
+                MediaAction::Mute => "Mudo",
+                MediaAction::PlayPause => "Reproduzir / Pausar",
+                MediaAction::NextTrack => "Próxima Faixa",
+                MediaAction::PrevTrack => "Faixa Anterior",
+                MediaAction::Stop => "Parar",
+                MediaAction::MediaPlayer => "Player de Mídia",
+                MediaAction::Search => "Pesquisar",
+                MediaAction::BrowserHome => "Navegador / Início",
+                MediaAction::Calculator => "Calculadora",
+                MediaAction::MyComputer => "Meu Computador",
+                MediaAction::Email => "E-mail",
+                MediaAction::DisplayBrightnessUp => "Brilho da Tela +",
+                MediaAction::DisplayBrightnessDown => "Brilho da Tela −",
+            },
+            Locale::EnUs => match action {
+                MediaAction::VolumeUp => "Volume +",
+                MediaAction::VolumeDown => "Volume −",
+                MediaAction::Mute => "Mute",
+                MediaAction::PlayPause => "Play / Pause",
+                MediaAction::NextTrack => "Next Track",
+                MediaAction::PrevTrack => "Previous Track",
+                MediaAction::Stop => "Stop",
+                MediaAction::MediaPlayer => "Media Player",
+                MediaAction::Search => "Search",
+                MediaAction::BrowserHome => "Browser / Home",
+                MediaAction::Calculator => "Calculator",
+                MediaAction::MyComputer => "My Computer",
+                MediaAction::Email => "Email",
+                MediaAction::DisplayBrightnessUp => "Display Brightness +",
+                MediaAction::DisplayBrightnessDown => "Display Brightness −",
+            },
+        }
+    }
+
+    pub const fn mouse_name(&self, action: MouseAction) -> &'static str {
+        match self.locale {
+            Locale::PtBr => match action {
+                MouseAction::LeftClick => "Clique Esquerdo",
+                MouseAction::RightClick => "Clique Direito",
+                MouseAction::MiddleClick => "Clique do Meio",
+                MouseAction::Back => "Voltar",
+                MouseAction::Forward => "Avançar",
+                MouseAction::WheelUp => "Roda ↑",
+                MouseAction::WheelDown => "Roda ↓",
+            },
+            Locale::EnUs => match action {
+                MouseAction::LeftClick => "Left Click",
+                MouseAction::RightClick => "Right Click",
+                MouseAction::MiddleClick => "Middle Click",
+                MouseAction::Back => "Back",
+                MouseAction::Forward => "Forward",
+                MouseAction::WheelUp => "Wheel Up",
+                MouseAction::WheelDown => "Wheel Down",
+            },
+        }
+    }
+
+    pub const fn hid_category_name(&self, cat: HidKeyCategory) -> &'static str {
+        match self.locale {
+            Locale::PtBr => match cat {
+                HidKeyCategory::Letters => "Letras",
+                HidKeyCategory::Numbers => "Números",
+                HidKeyCategory::Abnt2AndSymbols => "ABNT2 & Símbolos",
+                HidKeyCategory::Function => "Função (F1–F24)",
+                HidKeyCategory::Navigation => "Navegação",
+                HidKeyCategory::Modifiers => "Modificadores",
+                HidKeyCategory::Numpad => "Teclado Numérico",
+            },
+            Locale::EnUs => match cat {
+                HidKeyCategory::Letters => "Letters",
+                HidKeyCategory::Numbers => "Numbers",
+                HidKeyCategory::Abnt2AndSymbols => "ABNT2 & Symbols",
+                HidKeyCategory::Function => "Function (F1–F24)",
+                HidKeyCategory::Navigation => "Navigation",
+                HidKeyCategory::Modifiers => "Modifiers",
+                HidKeyCategory::Numpad => "Numpad",
+            },
+        }
+    }
 }
 
 const PT_BR: Strings = Strings {
@@ -176,6 +307,48 @@ const PT_BR: Strings = Strings {
     apply_failed_prefix: "Falha ao aplicar no teclado:",
     action_retry: "Tentar novamente",
     placeholder_coming_soon: "Esta tela será ativada nas próximas entregas.",
+    kb_title: "Remapeamento & Fn",
+    kb_reset_layer: "Restaurar Camada",
+    kb_layer_label: "Camada de Edição",
+    kb_layer_base: "Camada Base",
+    kb_layer_fn: "Camada FN",
+    kb_layer_base_short: "Base",
+    kb_layer_fn_short: "FN",
+    kb_selected_key_header: "Tecla de Origem → Destino",
+    kb_default_prefix: "Padrão",
+    kb_disabled_label: "Desativada",
+    kb_locked_fn_suffix: "reservado pelo firmware",
+    kb_locked_fn_hint: "Esta tecla possui atalho de fábrica fixo na Camada FN e não pode ser sobrescrita pelo firmware.",
+    kb_category_label: "Nova Função",
+    kb_cat_key_combo: "Tecla / Atalho",
+    kb_cat_fn: "Fn",
+    kb_cat_media: "Mídia",
+    kb_cat_mouse: "Mouse",
+    kb_cat_macro: "Macro",
+    kb_capture_key: "Capturar tecla",
+    kb_capturing_hint: "Pressione uma tecla… (Esc cancela)",
+    kb_search_placeholder: "Buscar tecla, F13–F24 ou código…",
+    kb_choose_key_placeholder: "Selecionar tecla…",
+    kb_modifiers_label: "Modificadores Combinados",
+    kb_modifiers_max_hint: "máx. 2",
+    kb_side_left: "Esq",
+    kb_side_right: "Dir",
+    kb_fn_description: "Transforma esta tecla física em um modificador Fn (acessa atalhos de fábrica e a Camada FN).",
+    kb_fn_assign_cta: "Atribuir Fn",
+    kb_fn_disabled_hint: "Não disponível na Camada FN.",
+    kb_macro_budget_suffix: "slots",
+    kb_macro_empty: "Nenhuma macro na biblioteca compartilhada ainda.",
+    kb_macro_limit_reached: "Limite de 10 slots de macro atingido neste perfil.",
+    kb_disable_key: "Desativar Tecla",
+    kb_reset_key: "Restaurar Padrão",
+    card_active_layer: "Camada Ativa",
+    card_selected_key: "Tecla Selecionada",
+    card_target_action: "Função Destino",
+    card_changes: "Alterações",
+    modal_zero_fn_title: "Aplicar sem nenhuma tecla Fn?",
+    modal_zero_fn_body: "Nenhuma tecla da Camada Base está atribuída à função Fn. Sem uma tecla Fn, você não conseguirá acionar a Camada FN nem os atalhos de fábrica no teclado.",
+    modal_zero_fn_confirm: "Aplicar mesmo assim",
+    modal_cancel: "Cancelar",
 };
 
 const EN_US: Strings = Strings {
@@ -223,4 +396,46 @@ const EN_US: Strings = Strings {
     apply_failed_prefix: "Failed to apply to keyboard:",
     action_retry: "Retry",
     placeholder_coming_soon: "This screen will be enabled in upcoming milestones.",
+    kb_title: "Key Bindings & Fn",
+    kb_reset_layer: "Reset Layer",
+    kb_layer_label: "Layer",
+    kb_layer_base: "Base Layer",
+    kb_layer_fn: "FN Layer",
+    kb_layer_base_short: "Base",
+    kb_layer_fn_short: "FN",
+    kb_selected_key_header: "Source Key → Target",
+    kb_default_prefix: "Default",
+    kb_disabled_label: "Disabled",
+    kb_locked_fn_suffix: "reserved by firmware",
+    kb_locked_fn_hint: "This key has a hardcoded factory Fn shortcut and cannot be overridden by firmware.",
+    kb_category_label: "Action Category",
+    kb_cat_key_combo: "Key / Combo",
+    kb_cat_fn: "Fn",
+    kb_cat_media: "Media",
+    kb_cat_mouse: "Mouse",
+    kb_cat_macro: "Macro",
+    kb_capture_key: "Capture Key",
+    kb_capturing_hint: "Press any key… (Esc cancels)",
+    kb_search_placeholder: "Search key, F13–F24, or usage…",
+    kb_choose_key_placeholder: "Select key…",
+    kb_modifiers_label: "Combined Modifiers",
+    kb_modifiers_max_hint: "max 2",
+    kb_side_left: "Left",
+    kb_side_right: "Right",
+    kb_fn_description: "Turns this physical key into an Fn modifier (activates factory Fn shortcuts and the FN Layer).",
+    kb_fn_assign_cta: "Assign Fn",
+    kb_fn_disabled_hint: "Not available on FN Layer.",
+    kb_macro_budget_suffix: "slots",
+    kb_macro_empty: "No macros in the shared Macro Library yet.",
+    kb_macro_limit_reached: "All 10 Macro Slots are in use for this profile.",
+    kb_disable_key: "Disable Key",
+    kb_reset_key: "Reset Key",
+    card_active_layer: "Active Layer",
+    card_selected_key: "Selected Key",
+    card_target_action: "Target Action",
+    card_changes: "Changes",
+    modal_zero_fn_title: "Apply with zero Fn bindings?",
+    modal_zero_fn_body: "No key on the Base Layer is bound to Fn. Without an Fn key, you will not be able to access the FN Layer or factory shortcuts on the Keyboard.",
+    modal_zero_fn_confirm: "Apply Anyway",
+    modal_cancel: "Cancel",
 };

@@ -6,12 +6,15 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
+use thiserror::Error;
 use uuid::Uuid;
 
-use crate::matrix::PhysicalKey;
+use crate::matrix::{PHYSICAL_KEYS, PhysicalKey};
 
 pub const MAX_BRIGHTNESS: u8 = 4;
 pub const MAX_SPEED: u8 = 4;
+pub const MAX_COMBO_MODIFIERS: usize = 2;
+pub const MAX_MACRO_SLOTS: usize = 10;
 
 /// RGB color serialized as `#RRGGBB` hex for clean human-readable JSON.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -249,6 +252,309 @@ pub enum Layer {
     Fn,
 }
 
+impl Layer {
+    pub const fn wire_byte(self) -> u8 {
+        match self {
+            Self::Base => 0x00,
+            Self::Fn => 0x02,
+        }
+    }
+}
+
+/// Domain validation errors for Key Bindings and Layer configuration.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum KeyBindingError {
+    #[error("combo must specify at least 1 modifier")]
+    EmptyComboModifiers,
+    #[error("combo supports at most {MAX_COMBO_MODIFIERS} modifiers (got {count})")]
+    TooManyModifiers { count: usize },
+    #[error("duplicate modifier {0:?} in combo")]
+    DuplicateModifier(HidModifier),
+    #[error("HID usage 0x{0:02X} is not a valid modifier (expected 0xE0..=0xE7)")]
+    InvalidModifierUsage(u8),
+    #[error("invalid HID usage 0x{0:02X}")]
+    InvalidHidUsage(u8),
+    #[error("Fn binding is disallowed on the FN Layer")]
+    FnDisallowedOnFnLayer,
+    #[error("Physical Key {} is firmware-reserved on the FN Layer", .0.slug())]
+    ReservedFnKey(PhysicalKey),
+    #[error("active Profile already uses all {limit} Macro Slots")]
+    MacroSlotLimitReached { limit: usize },
+}
+
+/// Standard USB HID modifier usages (`0xE0..=0xE7`) in ascending wire order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[repr(u8)]
+pub enum HidModifier {
+    LeftCtrl = 0xE0,
+    LeftShift = 0xE1,
+    LeftAlt = 0xE2,
+    LeftWin = 0xE3,
+    RightCtrl = 0xE4,
+    RightShift = 0xE5,
+    RightAlt = 0xE6,
+    RightWin = 0xE7,
+}
+
+impl HidModifier {
+    pub const ALL: [HidModifier; 8] = [
+        Self::LeftCtrl,
+        Self::LeftShift,
+        Self::LeftAlt,
+        Self::LeftWin,
+        Self::RightCtrl,
+        Self::RightShift,
+        Self::RightAlt,
+        Self::RightWin,
+    ];
+
+    pub const fn usage(self) -> u8 {
+        self as u8
+    }
+
+    pub const fn from_usage(usage: u8) -> Option<Self> {
+        match usage {
+            0xE0 => Some(Self::LeftCtrl),
+            0xE1 => Some(Self::LeftShift),
+            0xE2 => Some(Self::LeftAlt),
+            0xE3 => Some(Self::LeftWin),
+            0xE4 => Some(Self::RightCtrl),
+            0xE5 => Some(Self::RightShift),
+            0xE6 => Some(Self::RightAlt),
+            0xE7 => Some(Self::RightWin),
+            _ => None,
+        }
+    }
+
+    pub const fn is_right(self) -> bool {
+        (self as u8) >= 0xE4
+    }
+
+    pub const fn short_label(self) -> &'static str {
+        match self {
+            Self::LeftCtrl => "LCtrl",
+            Self::LeftShift => "LShift",
+            Self::LeftAlt => "LAlt",
+            Self::LeftWin => "LWin",
+            Self::RightCtrl => "RCtrl",
+            Self::RightShift => "RShift",
+            Self::RightAlt => "RAlt",
+            Self::RightWin => "RWin",
+        }
+    }
+
+    pub const fn compact_badge(self) -> &'static str {
+        match self {
+            Self::LeftCtrl => "C",
+            Self::LeftShift => "S",
+            Self::LeftAlt => "A",
+            Self::LeftWin => "W",
+            Self::RightCtrl => "RC",
+            Self::RightShift => "RS",
+            Self::RightAlt => "RA",
+            Self::RightWin => "RW",
+        }
+    }
+}
+
+/// Validated 1-to-2 modifier set for `0x18` Combo bindings, enforcing `mod1 < mod2`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ComboModifiers {
+    mod1: HidModifier,
+    mod2: Option<HidModifier>,
+}
+
+impl ComboModifiers {
+    pub const fn one(mod1: HidModifier) -> Self {
+        Self { mod1, mod2: None }
+    }
+
+    pub fn two(a: HidModifier, b: HidModifier) -> Result<Self, KeyBindingError> {
+        if a == b {
+            return Err(KeyBindingError::DuplicateModifier(a));
+        }
+        let (mod1, mod2) = if a < b { (a, b) } else { (b, a) };
+        Ok(Self {
+            mod1,
+            mod2: Some(mod2),
+        })
+    }
+
+    pub fn from_modifiers(mods: &[HidModifier]) -> Result<Self, KeyBindingError> {
+        match mods {
+            [] => Err(KeyBindingError::EmptyComboModifiers),
+            [m1] => Ok(Self::one(*m1)),
+            [a, b] => Self::two(*a, *b),
+            many => Err(KeyBindingError::TooManyModifiers { count: many.len() }),
+        }
+    }
+
+    pub fn from_usages(usages: &[u8]) -> Result<Self, KeyBindingError> {
+        if usages.is_empty() {
+            return Err(KeyBindingError::EmptyComboModifiers);
+        }
+        if usages.len() > MAX_COMBO_MODIFIERS {
+            return Err(KeyBindingError::TooManyModifiers {
+                count: usages.len(),
+            });
+        }
+        let mut parsed = Vec::with_capacity(usages.len());
+        for &u in usages {
+            let m = HidModifier::from_usage(u).ok_or(KeyBindingError::InvalidModifierUsage(u))?;
+            parsed.push(m);
+        }
+        Self::from_modifiers(&parsed)
+    }
+
+    pub const fn first(self) -> HidModifier {
+        self.mod1
+    }
+
+    pub const fn second(self) -> Option<HidModifier> {
+        self.mod2
+    }
+
+    pub const fn len(self) -> usize {
+        if self.mod2.is_some() { 2 } else { 1 }
+    }
+
+    pub const fn is_empty(self) -> bool {
+        false
+    }
+
+    pub const fn contains(self, m: HidModifier) -> bool {
+        self.mod1 as u8 == m as u8 || matches!(self.mod2, Some(m2) if m2 as u8 == m as u8)
+    }
+
+    pub fn as_vec(self) -> Vec<HidModifier> {
+        match self.mod2 {
+            Some(m2) => vec![self.mod1, m2],
+            None => vec![self.mod1],
+        }
+    }
+}
+
+impl Serialize for ComboModifiers {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.as_vec().serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for ComboModifiers {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let mods = Vec::<HidModifier>::deserialize(deserializer)?;
+        if mods.len() == 2 && mods[0] >= mods[1] {
+            return Err(de::Error::custom(
+                "combo modifiers must be strictly ordered with mod1 < mod2",
+            ));
+        }
+        Self::from_modifiers(&mods).map_err(de::Error::custom)
+    }
+}
+
+/// All 15 verified WitMod consumer/media actions (`[0x07, code, 0x00, 0x00]`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MediaAction {
+    VolumeUp,
+    VolumeDown,
+    Mute,
+    PlayPause,
+    NextTrack,
+    PrevTrack,
+    Stop,
+    MediaPlayer,
+    Search,
+    BrowserHome,
+    Calculator,
+    MyComputer,
+    Email,
+    DisplayBrightnessUp,
+    DisplayBrightnessDown,
+}
+
+impl MediaAction {
+    pub const ALL: [MediaAction; 15] = [
+        Self::VolumeUp,
+        Self::VolumeDown,
+        Self::Mute,
+        Self::PlayPause,
+        Self::NextTrack,
+        Self::PrevTrack,
+        Self::Stop,
+        Self::MediaPlayer,
+        Self::Search,
+        Self::BrowserHome,
+        Self::Calculator,
+        Self::MyComputer,
+        Self::Email,
+        Self::DisplayBrightnessUp,
+        Self::DisplayBrightnessDown,
+    ];
+
+    pub const fn witmod_code(self) -> u8 {
+        match self {
+            Self::VolumeUp => 0x10,
+            Self::VolumeDown => 0x11,
+            Self::Mute => 0x12,
+            Self::PlayPause => 0x13,
+            Self::NextTrack => 0x14,
+            Self::PrevTrack => 0x15,
+            Self::Stop => 0x16,
+            Self::MediaPlayer => 0x17,
+            Self::Search => 0x20,
+            Self::BrowserHome => 0x23,
+            Self::Calculator => 0x30,
+            Self::MyComputer => 0x32,
+            Self::Email => 0x34,
+            Self::DisplayBrightnessUp => 0x38,
+            Self::DisplayBrightnessDown => 0x39,
+        }
+    }
+
+    pub const fn from_witmod_code(code: u8) -> Option<Self> {
+        match code {
+            0x10 => Some(Self::VolumeUp),
+            0x11 => Some(Self::VolumeDown),
+            0x12 => Some(Self::Mute),
+            0x13 => Some(Self::PlayPause),
+            0x14 => Some(Self::NextTrack),
+            0x15 => Some(Self::PrevTrack),
+            0x16 => Some(Self::Stop),
+            0x17 => Some(Self::MediaPlayer),
+            0x20 => Some(Self::Search),
+            0x23 => Some(Self::BrowserHome),
+            0x30 => Some(Self::Calculator),
+            0x32 => Some(Self::MyComputer),
+            0x34 => Some(Self::Email),
+            0x38 => Some(Self::DisplayBrightnessUp),
+            0x39 => Some(Self::DisplayBrightnessDown),
+            _ => None,
+        }
+    }
+
+    pub const fn short_label(self) -> &'static str {
+        match self {
+            Self::VolumeUp => "Vol+",
+            Self::VolumeDown => "Vol-",
+            Self::Mute => "Mute",
+            Self::PlayPause => "Play",
+            Self::NextTrack => "Next",
+            Self::PrevTrack => "Prev",
+            Self::Stop => "Stop",
+            Self::MediaPlayer => "Media",
+            Self::Search => "Srch",
+            Self::BrowserHome => "Home",
+            Self::Calculator => "Calc",
+            Self::MyComputer => "PC",
+            Self::Email => "Mail",
+            Self::DisplayBrightnessUp => "Bri+",
+            Self::DisplayBrightnessDown => "Bri-",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MouseAction {
@@ -261,18 +567,81 @@ pub enum MouseAction {
     WheelDown,
 }
 
-/// Assigned action for a Physical Key on a Layer.
+impl MouseAction {
+    pub const ALL: [MouseAction; 7] = [
+        Self::LeftClick,
+        Self::RightClick,
+        Self::MiddleClick,
+        Self::Back,
+        Self::Forward,
+        Self::WheelUp,
+        Self::WheelDown,
+    ];
+
+    pub const fn wire_entry(self) -> [u8; 4] {
+        match self {
+            Self::LeftClick => [0x12, 0x00, 0x01, 0x00],
+            Self::RightClick => [0x12, 0x00, 0x02, 0x00],
+            Self::MiddleClick => [0x12, 0x00, 0x04, 0x00],
+            Self::Back => [0x12, 0x00, 0x08, 0x00],
+            Self::Forward => [0x12, 0x00, 0x10, 0x00],
+            Self::WheelUp => [0x12, 0x01, 0x01, 0x00],
+            Self::WheelDown => [0x12, 0x01, 0xFF, 0x00],
+        }
+    }
+
+    pub const fn short_label(self) -> &'static str {
+        match self {
+            Self::LeftClick => "M1",
+            Self::RightClick => "M2",
+            Self::MiddleClick => "M3",
+            Self::Back => "M4",
+            Self::Forward => "M5",
+            Self::WheelUp => "Whl↑",
+            Self::WheelDown => "Whl↓",
+        }
+    }
+}
+
+/// Assigned action for a Physical Key on a Layer (all 8 firmware-verified categories).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum KeyBinding {
     Default,
-    Standard { usage: u8 },
-    Combo { modifiers: Vec<u8>, usage: u8 },
+    Standard {
+        usage: u8,
+    },
+    Combo {
+        modifiers: ComboModifiers,
+        usage: u8,
+    },
     Fn,
-    Media { code: u8 },
-    Mouse { action: MouseAction },
-    Macro { macro_id: Uuid },
+    Media {
+        action: MediaAction,
+    },
+    Mouse {
+        action: MouseAction,
+    },
+    Macro {
+        macro_id: Uuid,
+    },
     Disabled,
+}
+
+impl KeyBinding {
+    pub fn standard(usage: u8) -> Result<Self, KeyBindingError> {
+        if usage == 0 {
+            return Err(KeyBindingError::InvalidHidUsage(usage));
+        }
+        Ok(Self::Standard { usage })
+    }
+
+    pub fn combo(modifiers: ComboModifiers, usage: u8) -> Result<Self, KeyBindingError> {
+        if usage == 0 || HidModifier::from_usage(usage).is_some() {
+            return Err(KeyBindingError::InvalidHidUsage(usage));
+        }
+        Ok(Self::Combo { modifiers, usage })
+    }
 }
 
 /// Sparse overrides of non-default Key Bindings keyed by semantic Physical Key slug.
@@ -283,6 +652,161 @@ pub struct LayerMap(pub BTreeMap<PhysicalKey, KeyBinding>);
 impl LayerMap {
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
+    }
+
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub fn get(&self, key: PhysicalKey) -> Option<&KeyBinding> {
+        self.0.get(&key)
+    }
+}
+
+/// Sparse Base Layer (`layers.base`) and FN Layer (`layers.fn`) Key Binding storage.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProfileLayers {
+    #[serde(default)]
+    pub base: LayerMap,
+    #[serde(default, rename = "fn")]
+    pub fn_layer: LayerMap,
+}
+
+impl ProfileLayers {
+    pub fn layer(&self, layer: Layer) -> &LayerMap {
+        match layer {
+            Layer::Base => &self.base,
+            Layer::Fn => &self.fn_layer,
+        }
+    }
+
+    fn layer_mut(&mut self, layer: Layer) -> &mut LayerMap {
+        match layer {
+            Layer::Base => &mut self.base,
+            Layer::Fn => &mut self.fn_layer,
+        }
+    }
+
+    pub fn binding(&self, layer: Layer, key: PhysicalKey) -> KeyBinding {
+        self.layer(layer)
+            .get(key)
+            .cloned()
+            .unwrap_or(KeyBinding::Default)
+    }
+
+    pub fn set_binding(
+        &mut self,
+        layer: Layer,
+        key: PhysicalKey,
+        binding: KeyBinding,
+    ) -> Result<(), KeyBindingError> {
+        if layer == Layer::Fn && key.is_factory_fn_reserved() {
+            return Err(KeyBindingError::ReservedFnKey(key));
+        }
+        if layer == Layer::Fn && matches!(binding, KeyBinding::Fn) {
+            return Err(KeyBindingError::FnDisallowedOnFnLayer);
+        }
+        match &binding {
+            KeyBinding::Standard { usage: 0 } => {
+                return Err(KeyBindingError::InvalidHidUsage(0));
+            }
+            KeyBinding::Combo { usage, .. }
+                if *usage == 0 || HidModifier::from_usage(*usage).is_some() =>
+            {
+                return Err(KeyBindingError::InvalidHidUsage(*usage));
+            }
+            KeyBinding::Macro { .. } if !self.can_bind_macro(layer, key) => {
+                return Err(KeyBindingError::MacroSlotLimitReached {
+                    limit: MAX_MACRO_SLOTS,
+                });
+            }
+            _ => {}
+        }
+
+        if binding == KeyBinding::Default {
+            self.layer_mut(layer).0.remove(&key);
+        } else {
+            self.layer_mut(layer).0.insert(key, binding);
+        }
+        Ok(())
+    }
+
+    pub fn reset_layer(&mut self, layer: Layer) {
+        self.layer_mut(layer).0.clear();
+    }
+
+    /// Returns `true` if at least one Physical Key on Base Layer resolves to `Fn`.
+    pub fn has_base_fn_binding(&self) -> bool {
+        PHYSICAL_KEYS
+            .iter()
+            .any(|meta| match self.binding(Layer::Base, meta.key) {
+                KeyBinding::Fn => true,
+                KeyBinding::Default => meta.key == PhysicalKey::Fn,
+                _ => false,
+            })
+    }
+
+    /// Deterministic Macro Slot allocation across Base Layer then FN Layer in ascending `pos` order.
+    pub fn macro_slot_assignments(&self) -> Vec<(Layer, PhysicalKey, Uuid)> {
+        let mut slots = Vec::new();
+        for layer in [Layer::Base, Layer::Fn] {
+            for meta in &PHYSICAL_KEYS {
+                if layer == Layer::Fn && meta.factory_fn_reserved {
+                    continue;
+                }
+                if let Some(KeyBinding::Macro { macro_id }) = self.layer(layer).get(meta.key) {
+                    slots.push((layer, meta.key, *macro_id));
+                }
+            }
+        }
+        slots
+    }
+
+    pub fn used_macro_slot_count(&self) -> usize {
+        self.macro_slot_assignments().len()
+    }
+
+    pub fn can_bind_macro(&self, layer: Layer, key: PhysicalKey) -> bool {
+        if layer == Layer::Fn && key.is_factory_fn_reserved() {
+            return false;
+        }
+        matches!(self.layer(layer).get(key), Some(KeyBinding::Macro { .. }))
+            || self.used_macro_slot_count() < MAX_MACRO_SLOTS
+    }
+
+    pub fn override_count(&self) -> usize {
+        self.base.len() + self.fn_layer.len()
+    }
+
+    pub fn validate(&self) -> Result<(), KeyBindingError> {
+        for (layer, map) in [(Layer::Base, &self.base), (Layer::Fn, &self.fn_layer)] {
+            for (&key, binding) in &map.0 {
+                if layer == Layer::Fn && key.is_factory_fn_reserved() {
+                    return Err(KeyBindingError::ReservedFnKey(key));
+                }
+                if layer == Layer::Fn && matches!(binding, KeyBinding::Fn) {
+                    return Err(KeyBindingError::FnDisallowedOnFnLayer);
+                }
+                match binding {
+                    KeyBinding::Standard { usage: 0 } => {
+                        return Err(KeyBindingError::InvalidHidUsage(0));
+                    }
+                    KeyBinding::Combo { usage, .. }
+                        if *usage == 0 || HidModifier::from_usage(*usage).is_some() =>
+                    {
+                        return Err(KeyBindingError::InvalidHidUsage(*usage));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if self.used_macro_slot_count() > MAX_MACRO_SLOTS {
+            return Err(KeyBindingError::MacroSlotLimitReached {
+                limit: MAX_MACRO_SLOTS,
+            });
+        }
+        Ok(())
     }
 }
 
@@ -338,9 +862,7 @@ pub struct Profile {
     pub name: String,
     pub lighting: Lighting,
     #[serde(default)]
-    pub base_layer: LayerMap,
-    #[serde(default)]
-    pub fn_layer: LayerMap,
+    pub layers: ProfileLayers,
 }
 
 impl Profile {
@@ -349,8 +871,7 @@ impl Profile {
             id: Uuid::new_v4(),
             name: name.into(),
             lighting: Lighting::factory_default(),
-            base_layer: LayerMap::default(),
-            fn_layer: LayerMap::default(),
+            layers: ProfileLayers::default(),
         }
     }
 }
