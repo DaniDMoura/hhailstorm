@@ -1,0 +1,15 @@
+[package]
+name = "keyboard-stage-prototype"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# THROWAWAY PROTOTYPE for GitHub issue #10:
+# Validates normalized 69-key ABNT2 photo-overlay hitboxes (incl. L-shaped ISO Enter),
+# wgpu WGSL blend-mode per-key RGB glow + tiny-skia CPU fallback,
+# hover/click/drag-paint ergonomics, and semi-opaque obsidian override pill badges.
+
+[dependencies]
+iced = { version = "0.14.0", features = ["canvas", "image", "wgpu", "tiny-skia", "advanced"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
+bytemuck = { version = "1", features = ["derive"] }
