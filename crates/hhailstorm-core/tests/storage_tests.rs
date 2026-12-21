@@ -16,8 +16,8 @@ fn open_on_empty_dir_seeds_padrao_profile_and_atomic_json_files() {
     assert_eq!(active.lighting.brightness, 3);
     assert_eq!(active.lighting.speed, 2);
     assert_eq!(active.lighting.color_mode, ColorMode::Rainbow);
-    assert!(active.base_layer.is_empty());
-    assert!(active.fn_layer.is_empty());
+    assert!(active.layers.base.is_empty());
+    assert!(active.layers.fn_layer.is_empty());
     assert!(store.macros().is_empty());
     assert_eq!(store.state().schema_version, SCHEMA_VERSION);
     assert_eq!(store.state().active_profile_id, active.id);

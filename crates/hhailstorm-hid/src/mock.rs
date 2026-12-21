@@ -27,10 +27,12 @@ struct MockState {
     open_count: usize,
     close_count: usize,
     drain_count: usize,
+    total_drained_reports: usize,
     stale_inputs: VecDeque<[u8; REPORT_LEN]>,
     pending_reads: VecDeque<Result<Option<[u8; REPORT_LEN]>, String>>,
     recorded_reports: Vec<[u8; REPORT_LEN]>,
     next_write_error: Option<String>,
+    fail_write_countdown: Option<(usize, String)>,
     auto_reply_hailstorm: bool,
     firmware_csv: String,
 }
@@ -58,12 +60,25 @@ impl MockObserver {
         self.state.lock().unwrap().drain_count
     }
 
+    pub fn total_drained_reports(&self) -> usize {
+        self.state.lock().unwrap().total_drained_reports
+    }
+
+    pub fn pending_stale_inputs_len(&self) -> usize {
+        self.state.lock().unwrap().stale_inputs.len()
+    }
+
     pub fn push_stale_input(&self, report: [u8; REPORT_LEN]) {
         self.state.lock().unwrap().stale_inputs.push_back(report);
     }
 
     pub fn fail_next_write(&self, message: impl Into<String>) {
         self.state.lock().unwrap().next_write_error = Some(message.into());
+    }
+
+    /// Fails the `n`-th subsequent write (`1` = next write, `5` = 5th write from now).
+    pub fn fail_write_after(&self, nth_write: usize, message: impl Into<String>) {
+        self.state.lock().unwrap().fail_write_countdown = Some((nth_write.max(1), message.into()));
     }
 
     pub fn set_connected(&self, path: impl Into<String>) {
@@ -101,10 +116,12 @@ impl MockHidTransport {
                 open_count: 0,
                 close_count: 0,
                 drain_count: 0,
+                total_drained_reports: 0,
                 stale_inputs: VecDeque::new(),
                 pending_reads: VecDeque::new(),
                 recorded_reports: Vec::new(),
                 next_write_error: None,
+                fail_write_countdown: None,
                 auto_reply_hailstorm,
                 firmware_csv: DEFAULT_FIRMWARE_CSV.to_string(),
             })),
@@ -164,6 +181,12 @@ impl HidTransport for MockHidTransport {
         if let Some(msg) = st.next_write_error.take() {
             return Err(HidError::Io(msg));
         }
+        if let Some((remaining, msg)) = st.fail_write_countdown.take() {
+            if remaining <= 1 {
+                return Err(HidError::Io(msg));
+            }
+            st.fail_write_countdown = Some((remaining - 1, msg));
+        }
         let bytes = *report.as_bytes();
         st.recorded_reports.push(bytes);
 
@@ -187,6 +210,16 @@ impl HidTransport for MockHidTransport {
                     ];
                     reply[6..6 + payload.len()].copy_from_slice(&payload);
                     st.pending_reads.push_back(Ok(Some(reply)));
+                }
+                Opcode::LayerBindings => {
+                    // Physical firmware queues one unread 0x18 input report per 0x18 write
+                    // (20 queued reports across Base + FN layers; wire-protocol-verified.md §2.4).
+                    let mut queued = [0u8; REPORT_LEN];
+                    queued[0] = 0x01;
+                    queued[1] = 0x18;
+                    queued[2] = bytes[2];
+                    queued[4] = bytes[4];
+                    st.stale_inputs.push_back(queued);
                 }
                 _ => {}
             }
@@ -219,6 +252,7 @@ impl HidTransport for MockHidTransport {
         let count = st.stale_inputs.len();
         st.stale_inputs.clear();
         st.drain_count += 1;
+        st.total_drained_reports += count;
         Ok(count)
     }
 

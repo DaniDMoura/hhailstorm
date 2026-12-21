@@ -4,13 +4,21 @@
 //! with a closed `Opcode` variant (`0x07`, `0x09`, `0x0A`, `0x0D`, `0x18`, `0x19`), making
 //! unverified / MCU-hanging opcodes unrepresentable at compile time.
 
-use crate::domain::{Lighting, LightingEffect, PerKeyMap};
-use crate::matrix::{MATRIX_SLOTS, PHYSICAL_KEYS};
+use std::collections::HashMap;
+
+use crate::domain::{
+    KeyBinding, KeyBindingError, Layer, Lighting, LightingEffect, PerKeyMap, ProfileLayers,
+};
+use crate::matrix::{MATRIX_SLOTS, PHYSICAL_KEYS, PhysicalKey};
 
 pub const REPORT_LEN: usize = 64;
 pub const REPORT_ID: u8 = 0x01;
 pub const PER_KEY_PACKET_COUNT: usize = 8;
 const PER_KEY_SLOTS_PER_PACKET: usize = 18;
+pub const LAYER_PACKETS_PER_LAYER: usize = 10;
+pub const LAYER_TOTAL_PACKETS: usize = LAYER_PACKETS_PER_LAYER * 2;
+pub const LAYER_ENTRIES_PER_FULL_PACKET: usize = 14;
+pub const LAYER_ENTRIES_LAST_PACKET: usize = 6;
 
 pub const VENDOR_ID: u16 = 0x4A4C;
 pub const PRODUCT_ID: u16 = 0xE987;
@@ -146,6 +154,95 @@ pub fn encode_per_key_rgb(map: &PerKeyMap) -> [VerifiedReport; PER_KEY_PACKET_CO
 
         VerifiedReport::new(Opcode::PerKeyRgb, buf)
     })
+}
+
+/// Encodes all 20 `0x18` Key Binding reports: 10 packets for Base Layer (`LAYER = 0x00`)
+/// followed by 10 packets for FN Layer (`LAYER = 0x02`).
+///
+/// Verified invariants (`docs/hardware/wire-protocol-verified.md`):
+/// - `9 × 14` entries (`LEN = 0x38`) + `1 × 6` entries (`LEN = 0x18`) per layer
+/// - Unbound Physical Keys on BOTH layers carry their verified ABNT2 factory `Dec` default
+///   (including `]` = `0x32`, `/` = `0x87`, and `[0x01, 0, 0, 0]` for physical `Fn`)
+/// - Firmware-reserved FN Layer keys always encode factory default
+/// - Disabled keys and all 63 unused matrix slots encode `[0x00, 0x00, 0x00, 0x00]`
+pub fn encode_layer_bindings(
+    layers: &ProfileLayers,
+) -> Result<[VerifiedReport; LAYER_TOTAL_PACKETS], KeyBindingError> {
+    layers.validate()?;
+
+    let mut macro_slots: HashMap<(Layer, PhysicalKey), u8> = HashMap::new();
+    for (slot, (layer, key, _)) in layers.macro_slot_assignments().into_iter().enumerate() {
+        macro_slots.insert((layer, key), slot as u8);
+    }
+
+    let mut reports = Vec::with_capacity(LAYER_TOTAL_PACKETS);
+    for layer in [Layer::Base, Layer::Fn] {
+        let mut table = [[0u8; 4]; MATRIX_SLOTS];
+        for meta in &PHYSICAL_KEYS {
+            let entry = if layer == Layer::Fn && meta.factory_fn_reserved {
+                factory_default_entry(meta.key)
+            } else {
+                let binding = layers.binding(layer, meta.key);
+                let slot = macro_slots.get(&(layer, meta.key)).copied();
+                encode_entry(meta.key, &binding, slot)
+            };
+            table[usize::from(meta.pos)] = entry;
+        }
+
+        for pkt_idx in 0..LAYER_PACKETS_PER_LAYER {
+            let entry_count = if pkt_idx < LAYER_PACKETS_PER_LAYER - 1 {
+                LAYER_ENTRIES_PER_FULL_PACKET
+            } else {
+                LAYER_ENTRIES_LAST_PACKET
+            };
+            let start_pos = pkt_idx * LAYER_ENTRIES_PER_FULL_PACKET;
+            let payload_len = (entry_count * 4) as u8;
+
+            let mut buf = [0u8; REPORT_LEN];
+            buf[2] = layer.wire_byte();
+            buf[3] = 0x00;
+            buf[4] = pkt_idx as u8;
+            buf[5] = payload_len;
+
+            for i in 0..entry_count {
+                let offset = 6 + i * 4;
+                buf[offset..offset + 4].copy_from_slice(&table[start_pos + i]);
+            }
+
+            reports.push(VerifiedReport::new(Opcode::LayerBindings, buf));
+        }
+    }
+
+    Ok(reports
+        .try_into()
+        .expect("2 layers x 10 packets == LAYER_TOTAL_PACKETS"))
+}
+
+const fn factory_default_entry(key: PhysicalKey) -> [u8; 4] {
+    match key.factory_hid_usage() {
+        Some(dec) => [0x00, dec, 0x00, 0x00],
+        None => [0x01, 0x00, 0x00, 0x00],
+    }
+}
+
+fn encode_entry(key: PhysicalKey, binding: &KeyBinding, macro_slot: Option<u8>) -> [u8; 4] {
+    match binding {
+        KeyBinding::Default => factory_default_entry(key),
+        KeyBinding::Disabled => [0x00, 0x00, 0x00, 0x00],
+        KeyBinding::Standard { usage } => [0x00, *usage, 0x00, 0x00],
+        KeyBinding::Fn => [0x01, 0x00, 0x00, 0x00],
+        KeyBinding::Combo { modifiers, usage } => match modifiers.second() {
+            None => [0x13, modifiers.first().usage(), *usage, 0x00],
+            Some(mod2) => [0x13, modifiers.first().usage(), mod2.usage(), *usage],
+        },
+        KeyBinding::Media { action } => [0x07, action.witmod_code(), 0x00, 0x00],
+        KeyBinding::Mouse { action } => action.wire_entry(),
+        KeyBinding::Macro { .. } => {
+            let key_dec = key.factory_hid_usage().unwrap_or(0xF6);
+            let slot = macro_slot.unwrap_or(0);
+            [0x10, key_dec, slot, 0x00]
+        }
+    }
 }
 
 /// Parsed response to a `0x0D` firmware info query.

@@ -4,10 +4,11 @@
 
 use std::time::Duration;
 
-use hhailstorm_core::domain::{Lighting, LightingEffect};
+use hhailstorm_core::domain::{Lighting, LightingEffect, Profile};
 use hhailstorm_core::protocol::{
     EffectsCapabilities, FirmwareInfo, VerifiedReport, encode_effects_query, encode_firmware_query,
-    encode_lighting, encode_per_key_rgb, parse_effects_reply, parse_firmware_reply,
+    encode_layer_bindings, encode_lighting, encode_per_key_rgb, parse_effects_reply,
+    parse_firmware_reply,
 };
 
 use crate::transport::{Clock, DeviceInfo, HidError, HidTransport, MAX_READ_TIMEOUT};
@@ -16,6 +17,7 @@ const MAX_QUERY_READ_ATTEMPTS: usize = 4;
 const INTER_PER_KEY_SLEEP: Duration = Duration::from_millis(2);
 const PRE_CUSTOM_0X07_SLEEP: Duration = Duration::from_millis(5);
 const POST_LIGHTING_SLEEP: Duration = Duration::from_millis(30);
+pub const LAYER_PACKET_PACING: Duration = Duration::from_millis(10);
 
 pub struct KeyboardSession<T: HidTransport, C: Clock> {
     transport: T,
@@ -68,6 +70,42 @@ impl<T: HidTransport, C: Clock> KeyboardSession<T, C> {
         self.write_lighting_sequence(lighting)?;
         self.clock.sleep(POST_LIGHTING_SLEEP);
         Ok(())
+    }
+
+    /// Full Profile Apply: writes Lighting (`0x09` + `0x07` for `Custom`, or `0x07`) + 30 ms,
+    /// then all 10 `0x18` packets for Base Layer (`LAYER = 0`) and all 10 `0x18` packets for
+    /// FN Layer (`LAYER = 2`) paced at `10 ms` per packet, followed by a mandatory non-blocking
+    /// `drain_input` loop to clear the 20 queued `0x18` unread input reports.
+    pub fn apply_profile(&mut self, profile: &Profile) -> Result<(), HidError> {
+        if !self.transport.is_open() {
+            return Err(HidError::Disconnected);
+        }
+
+        let layer_reports = encode_layer_bindings(&profile.layers)
+            .map_err(|err| HidError::InvalidProfile(err.to_string()));
+        let layer_reports = match layer_reports {
+            Ok(reports) => reports,
+            Err(err) => {
+                self.transport.close();
+                return Err(err);
+            }
+        };
+
+        self.apply_lighting(&profile.lighting)?;
+
+        let result = (|| -> Result<(), HidError> {
+            for report in &layer_reports {
+                self.transport.write_report(report)?;
+                self.clock.sleep(LAYER_PACKET_PACING);
+            }
+            let _drained = self.transport.drain_input()?;
+            Ok(())
+        })();
+
+        if result.is_err() {
+            self.transport.close();
+        }
+        result
     }
 
     fn write_lighting_sequence(&mut self, lighting: &Lighting) -> Result<(), HidError> {
