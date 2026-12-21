@@ -45,6 +45,29 @@ DEVNAME=hidraw6\0";
 }
 
 #[test]
+fn parse_kobject_uevent_supports_libudev_group2_header_packets() {
+    let props = b"ACTION=add\0SUBSYSTEM=hidraw\0DEVNAME=hidraw6\0";
+    let mut packet = Vec::new();
+    packet.extend_from_slice(b"libudev\0"); // 0..8 magic
+    packet.extend_from_slice(&0xFEED_CAFEu32.to_be_bytes()); // 8..12 magic_num
+    packet.extend_from_slice(&40u32.to_ne_bytes()); // 12..16 header_size
+    packet.extend_from_slice(&40u32.to_ne_bytes()); // 16..20 properties_off
+    packet.extend_from_slice(&(props.len() as u32).to_ne_bytes()); // 20..24 properties_len
+    packet.extend_from_slice(&[0u8; 16]); // 24..40 filter hashes/bloom
+    packet.extend_from_slice(props);
+
+    assert_eq!(
+        parse_kobject_uevent(&packet),
+        Some(HotplugEvent::Added {
+            devnode: Some("/dev/hidraw6".to_string())
+        })
+    );
+
+    // Truncated libudev header returns None safely
+    assert_eq!(parse_kobject_uevent(b"libudev\0short"), None);
+}
+
+#[test]
 fn sysfs_poll_watcher_detects_hidraw_add_and_remove() {
     let dir = TempDir::new().unwrap();
     let mut watcher =

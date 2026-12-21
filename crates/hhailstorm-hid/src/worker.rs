@@ -49,6 +49,12 @@ pub enum HardwareEvent {
     },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ApplyMode {
+    Direct,
+    ReprobeIfClosed,
+}
+
 enum WorkerInput {
     Command {
         cmd: HardwareCommand,
@@ -63,18 +69,38 @@ struct PendingPreview {
     deadline: Duration,
 }
 
+/// Ensures background worker and hotplug threads exit cleanly when the last `HardwareHandle` drops.
+struct ShutdownGuard {
+    input_tx: std_mpsc::Sender<WorkerInput>,
+    shutdown_flag: Arc<AtomicBool>,
+}
+
+impl Drop for ShutdownGuard {
+    fn drop(&mut self) {
+        self.shutdown_flag.store(true, Ordering::Release);
+        let _ = self.input_tx.send(WorkerInput::Command {
+            cmd: HardwareCommand::Shutdown,
+            enqueued_at: Duration::ZERO,
+        });
+    }
+}
+
 /// Handle owned by the GUI (or headless tests) to communicate with `HardwareWorker`.
 #[derive(Clone)]
 pub struct HardwareHandle {
-    input_tx: std_mpsc::Sender<WorkerInput>,
+    guard: Arc<ShutdownGuard>,
     now_fn: Arc<dyn Fn() -> Duration + Send + Sync>,
     event_rx: Arc<Mutex<Option<tokio_mpsc::UnboundedReceiver<HardwareEvent>>>>,
 }
 
 impl HardwareHandle {
     pub fn send(&self, cmd: HardwareCommand) {
+        if matches!(cmd, HardwareCommand::Shutdown) {
+            self.guard.shutdown_flag.store(true, Ordering::Release);
+        }
         let enqueued_at = (self.now_fn)();
         let _ = self
+            .guard
             .input_tx
             .send(WorkerInput::Command { cmd, enqueued_at });
     }
@@ -176,13 +202,16 @@ impl HardwareWorker {
         thread::Builder::new()
             .name("hhailstorm-hid-worker".to_string())
             .spawn(move || {
-                let mut session = KeyboardSession::new(transport, Arc::clone(&worker_clock));
-                let mut current_connection = HardwareConnection::Disconnected;
-                let mut pending_preview: Option<PendingPreview> = None;
+                let mut state = WorkerState {
+                    session: KeyboardSession::new(transport, Arc::clone(&worker_clock)),
+                    current_connection: HardwareConnection::Disconnected,
+                    pending_preview: None,
+                    event_tx,
+                };
 
                 let mut running = true;
                 while running {
-                    let first_msg = if let Some(pending) = &pending_preview {
+                    let first_msg = if let Some(pending) = &state.pending_preview {
                         let remaining = pending.deadline.saturating_sub(worker_clock.now());
                         if remaining.is_zero() {
                             None
@@ -206,13 +235,7 @@ impl HardwareWorker {
                     };
 
                     if let Some(msg) = first_msg {
-                        running = handle_input(
-                            msg,
-                            &mut session,
-                            &mut current_connection,
-                            &mut pending_preview,
-                            &event_tx,
-                        );
+                        running = state.handle_input(msg);
                     }
 
                     // Drain any already-queued inputs so Apply / Cancel / Disconnect always
@@ -220,13 +243,7 @@ impl HardwareWorker {
                     while running {
                         match input_rx.try_recv() {
                             Ok(msg) => {
-                                running = handle_input(
-                                    msg,
-                                    &mut session,
-                                    &mut current_connection,
-                                    &mut pending_preview,
-                                    &event_tx,
-                                );
+                                running = state.handle_input(msg);
                             }
                             Err(std_mpsc::TryRecvError::Empty) => break,
                             Err(std_mpsc::TryRecvError::Disconnected) => {
@@ -240,210 +257,187 @@ impl HardwareWorker {
                         break;
                     }
 
-                    if let Some(pending) = &pending_preview
+                    if let Some(pending) = &state.pending_preview
                         && worker_clock.now() >= pending.deadline
                     {
-                        let lighting = pending_preview.take().unwrap().lighting;
-                        send_preview_lighting(
-                            &mut session,
-                            &lighting,
-                            &mut current_connection,
-                            &event_tx,
-                        );
+                        let lighting = state.pending_preview.take().unwrap().lighting;
+                        state.send_preview_lighting(&lighting);
                     }
                 }
 
                 worker_shutdown.store(true, Ordering::Release);
-                session.disconnect();
+                state.session.disconnect();
             })
             .expect("spawn hhailstorm-hid-worker thread");
 
         let now_clock = Arc::clone(&clock);
         HardwareHandle {
-            input_tx,
+            guard: Arc::new(ShutdownGuard {
+                input_tx,
+                shutdown_flag,
+            }),
             now_fn: Arc::new(move || now_clock.now()),
             event_rx: Arc::new(Mutex::new(Some(event_rx))),
         }
     }
 }
 
-fn handle_input<T: HidTransport, C: Clock>(
-    input: WorkerInput,
-    session: &mut KeyboardSession<T, C>,
-    current_connection: &mut HardwareConnection,
-    pending_preview: &mut Option<PendingPreview>,
-    event_tx: &tokio_mpsc::UnboundedSender<HardwareEvent>,
-) -> bool {
-    match input {
-        WorkerInput::ClockTick => true,
-        WorkerInput::Command { cmd, enqueued_at } => match cmd {
-            HardwareCommand::Probe => {
-                *pending_preview = None;
-                let conn = probe_connection(session);
-                *current_connection = conn.clone();
-                let _ = event_tx.send(HardwareEvent::ConnectionChanged(conn));
-                true
-            }
-            HardwareCommand::PreviewLighting { lighting, mode } => {
-                if !session.is_open() {
-                    *pending_preview = None;
-                    return true;
+struct WorkerState<T: HidTransport, C: Clock> {
+    session: KeyboardSession<T, C>,
+    current_connection: HardwareConnection,
+    pending_preview: Option<PendingPreview>,
+    event_tx: tokio_mpsc::UnboundedSender<HardwareEvent>,
+}
+
+impl<T: HidTransport, C: Clock> WorkerState<T, C> {
+    fn handle_input(&mut self, input: WorkerInput) -> bool {
+        match input {
+            WorkerInput::ClockTick => true,
+            WorkerInput::Command { cmd, enqueued_at } => match cmd {
+                HardwareCommand::Probe => {
+                    self.pending_preview = None;
+                    let conn = self.probe_connection();
+                    self.current_connection = conn.clone();
+                    let _ = self.event_tx.send(HardwareEvent::ConnectionChanged(conn));
+                    true
                 }
-                match mode {
-                    PreviewMode::Immediate => {
-                        *pending_preview = None;
-                        send_preview_lighting(session, &lighting, current_connection, event_tx);
+                HardwareCommand::PreviewLighting { lighting, mode } => {
+                    if !self.session.is_open() {
+                        self.pending_preview = None;
+                        return true;
                     }
-                    PreviewMode::Debounced => {
-                        *pending_preview = Some(PendingPreview {
-                            lighting,
-                            deadline: enqueued_at + LIVE_PREVIEW_DEBOUNCE,
-                        });
+                    match mode {
+                        PreviewMode::Immediate => {
+                            self.pending_preview = None;
+                            self.send_preview_lighting(&lighting);
+                        }
+                        PreviewMode::Debounced => {
+                            self.pending_preview = Some(PendingPreview {
+                                lighting,
+                                deadline: enqueued_at + LIVE_PREVIEW_DEBOUNCE,
+                            });
+                        }
                     }
+                    true
                 }
-                true
-            }
-            HardwareCommand::CancelPreview => {
-                *pending_preview = None;
-                true
-            }
-            HardwareCommand::ApplyLighting(lighting) => {
-                *pending_preview = None;
-                run_apply(session, &lighting, false, current_connection, event_tx);
-                true
-            }
-            HardwareCommand::RetryApplyLighting(lighting) => {
-                *pending_preview = None;
-                run_apply(session, &lighting, true, current_connection, event_tx);
-                true
-            }
-            HardwareCommand::Shutdown => {
-                *pending_preview = None;
-                session.disconnect();
-                false
-            }
-        },
-        WorkerInput::Hotplug(event) => {
-            handle_hotplug(
-                event,
-                session,
-                current_connection,
-                pending_preview,
-                event_tx,
-            );
-            true
-        }
-    }
-}
-
-fn handle_hotplug<T: HidTransport, C: Clock>(
-    event: HotplugEvent,
-    session: &mut KeyboardSession<T, C>,
-    current_connection: &mut HardwareConnection,
-    pending_preview: &mut Option<PendingPreview>,
-    event_tx: &tokio_mpsc::UnboundedSender<HardwareEvent>,
-) {
-    match event {
-        HotplugEvent::Removed { devnode } => {
-            let matches_active = match current_connection {
-                HardwareConnection::Connected(info) => {
-                    devnode.is_none() || devnode.as_deref() == Some(info.path.as_str())
+                HardwareCommand::CancelPreview => {
+                    self.pending_preview = None;
+                    true
                 }
-                HardwareConnection::PermissionDenied(diag) => {
-                    devnode.is_none() || devnode.as_deref() == Some(diag.device_path.as_str())
+                HardwareCommand::ApplyLighting(lighting) => {
+                    self.pending_preview = None;
+                    self.run_apply(&lighting, ApplyMode::Direct);
+                    true
                 }
-                HardwareConnection::Disconnected => false,
-            };
-
-            if matches_active {
-                *pending_preview = None;
-                session.disconnect();
-                *current_connection = HardwareConnection::Disconnected;
-                let _ = event_tx.send(HardwareEvent::ConnectionChanged(
-                    HardwareConnection::Disconnected,
-                ));
-            }
-        }
-        HotplugEvent::Added { .. } => {
-            if matches!(current_connection, HardwareConnection::Connected(_)) && session.is_open() {
-                return;
-            }
-            let conn = probe_connection(session);
-            if conn != *current_connection {
-                *current_connection = conn.clone();
-                let _ = event_tx.send(HardwareEvent::ConnectionChanged(conn));
+                HardwareCommand::RetryApplyLighting(lighting) => {
+                    self.pending_preview = None;
+                    self.run_apply(&lighting, ApplyMode::ReprobeIfClosed);
+                    true
+                }
+                HardwareCommand::Shutdown => {
+                    self.pending_preview = None;
+                    self.session.disconnect();
+                    false
+                }
+            },
+            WorkerInput::Hotplug(event) => {
+                self.handle_hotplug(event);
+                true
             }
         }
     }
-}
 
-fn probe_connection<T: HidTransport, C: Clock>(
-    session: &mut KeyboardSession<T, C>,
-) -> HardwareConnection {
-    match session.probe() {
-        Ok(info) => HardwareConnection::Connected(info),
-        Err(HidError::PermissionDenied(diag)) => HardwareConnection::PermissionDenied(diag),
-        Err(_) => HardwareConnection::Disconnected,
-    }
-}
+    fn handle_hotplug(&mut self, event: HotplugEvent) {
+        match event {
+            HotplugEvent::Removed { devnode } => {
+                let matches_active = match &self.current_connection {
+                    HardwareConnection::Connected(info) => {
+                        devnode.is_none() || devnode.as_deref() == Some(info.path.as_str())
+                    }
+                    HardwareConnection::PermissionDenied(diag) => {
+                        devnode.is_none() || devnode.as_deref() == Some(diag.device_path.as_str())
+                    }
+                    HardwareConnection::Disconnected => false,
+                };
 
-fn send_preview_lighting<T: HidTransport, C: Clock>(
-    session: &mut KeyboardSession<T, C>,
-    lighting: &Lighting,
-    current_connection: &mut HardwareConnection,
-    event_tx: &tokio_mpsc::UnboundedSender<HardwareEvent>,
-) {
-    match session.preview_lighting(lighting) {
-        Ok(()) => {
-            let _ = event_tx.send(HardwareEvent::LivePreviewSent);
+                if matches_active {
+                    self.pending_preview = None;
+                    self.session.disconnect();
+                    self.current_connection = HardwareConnection::Disconnected;
+                    let _ = self.event_tx.send(HardwareEvent::ConnectionChanged(
+                        HardwareConnection::Disconnected,
+                    ));
+                }
+            }
+            HotplugEvent::Added { .. } => {
+                if matches!(self.current_connection, HardwareConnection::Connected(_))
+                    && self.session.is_open()
+                {
+                    return;
+                }
+                let conn = self.probe_connection();
+                if conn != self.current_connection {
+                    self.current_connection = conn.clone();
+                    let _ = self.event_tx.send(HardwareEvent::ConnectionChanged(conn));
+                }
+            }
         }
-        Err(err) => {
-            let conn = connection_for_error(&err);
-            *current_connection = conn.clone();
-            let _ = event_tx.send(HardwareEvent::ConnectionChanged(conn));
+    }
+
+    fn probe_connection(&mut self) -> HardwareConnection {
+        match self.session.probe() {
+            Ok(info) => HardwareConnection::Connected(info),
+            Err(err) => connection_for_error(&err),
         }
     }
-}
 
-fn run_apply<T: HidTransport, C: Clock>(
-    session: &mut KeyboardSession<T, C>,
-    lighting: &Lighting,
-    reprobe_if_closed: bool,
-    current_connection: &mut HardwareConnection,
-    event_tx: &tokio_mpsc::UnboundedSender<HardwareEvent>,
-) {
-    let _ = event_tx.send(HardwareEvent::ApplyStarted);
-
-    if reprobe_if_closed && !session.is_open() {
-        match session.probe() {
-            Ok(info) => {
-                let conn = HardwareConnection::Connected(info);
-                *current_connection = conn.clone();
-                let _ = event_tx.send(HardwareEvent::ConnectionChanged(conn));
+    fn send_preview_lighting(&mut self, lighting: &Lighting) {
+        match self.session.preview_lighting(lighting) {
+            Ok(()) => {
+                let _ = self.event_tx.send(HardwareEvent::LivePreviewSent);
             }
             Err(err) => {
                 let conn = connection_for_error(&err);
-                *current_connection = conn.clone();
-                let _ = event_tx.send(HardwareEvent::ApplyFailed {
-                    message: err.to_string(),
-                    connection: conn,
-                });
-                return;
+                self.current_connection = conn.clone();
+                let _ = self.event_tx.send(HardwareEvent::ConnectionChanged(conn));
             }
         }
     }
 
-    match session.apply_lighting(lighting) {
-        Ok(()) => {
-            let _ = event_tx.send(HardwareEvent::ApplySucceeded);
+    fn run_apply(&mut self, lighting: &Lighting, mode: ApplyMode) {
+        let _ = self.event_tx.send(HardwareEvent::ApplyStarted);
+
+        if mode == ApplyMode::ReprobeIfClosed && !self.session.is_open() {
+            match self.session.probe() {
+                Ok(info) => {
+                    let conn = HardwareConnection::Connected(info);
+                    self.current_connection = conn.clone();
+                    let _ = self.event_tx.send(HardwareEvent::ConnectionChanged(conn));
+                }
+                Err(err) => {
+                    let conn = connection_for_error(&err);
+                    self.current_connection = conn.clone();
+                    let _ = self.event_tx.send(HardwareEvent::ApplyFailed {
+                        message: err.to_string(),
+                        connection: conn,
+                    });
+                    return;
+                }
+            }
         }
-        Err(err) => {
-            let conn = connection_for_error(&err);
-            *current_connection = conn.clone();
-            let _ = event_tx.send(HardwareEvent::ApplyFailed {
-                message: err.to_string(),
-                connection: conn,
-            });
+
+        match self.session.apply_lighting(lighting) {
+            Ok(()) => {
+                let _ = self.event_tx.send(HardwareEvent::ApplySucceeded);
+            }
+            Err(err) => {
+                let conn = connection_for_error(&err);
+                self.current_connection = conn.clone();
+                let _ = self.event_tx.send(HardwareEvent::ApplyFailed {
+                    message: err.to_string(),
+                    connection: conn,
+                });
+            }
         }
     }
 }

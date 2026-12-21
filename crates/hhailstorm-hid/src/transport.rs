@@ -17,11 +17,16 @@ pub const UDEV_RULE_FILENAME: &str = "69-husky-hailstorm.rules";
 /// Canonical Linux `udev` rule granting non-root seat-ACL access to Husky Hailstorm `hidraw`.
 pub const UDEV_RULE: &str = r#"SUBSYSTEM=="hidraw", ATTRS{idVendor}=="4a4c", ATTRS{idProduct}=="e987", MODE="0660", TAG+="uaccess""#;
 
+/// Formats the self-contained shell command installing a `udev` rule into `/etc/udev/rules.d/`.
+fn format_udev_setup_command(rule: &str) -> String {
+    format!(
+        "echo '{rule}' | sudo tee /etc/udev/rules.d/{UDEV_RULE_FILENAME} >/dev/null && sudo udevadm control --reload-rules && sudo udevadm trigger --subsystem-match=hidraw"
+    )
+}
+
 /// Self-contained shell command installing `UDEV_RULE` into `/etc/udev/rules.d/` and reloading.
 pub fn udev_setup_command() -> String {
-    format!(
-        "echo '{UDEV_RULE}' | sudo tee /etc/udev/rules.d/{UDEV_RULE_FILENAME} >/dev/null && sudo udevadm control --reload-rules && sudo udevadm trigger --subsystem-match=hidraw"
-    )
+    format_udev_setup_command(UDEV_RULE)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -39,7 +44,7 @@ impl UdevDiagnostic {
     }
 
     pub fn setup_command(&self) -> String {
-        udev_setup_command()
+        format_udev_setup_command(self.udev_rule)
     }
 }
 

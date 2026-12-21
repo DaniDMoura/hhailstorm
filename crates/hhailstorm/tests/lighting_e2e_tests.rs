@@ -1,67 +1,14 @@
-use std::time::Duration;
+mod common;
 
+use common::{click_and_apply, click_id_and_apply, pump_until, simulator_for};
 use hhailstorm::app::{App, Message, Shortcut, StatusPillKind, status_pill};
-use hhailstorm::assets::{FONT_INTER_BYTES, FONT_MONO_BYTES};
-use hhailstorm::theme::FONT_UI;
 use hhailstorm_core::domain::{ColorMode, LightingEffect, Locale, PRESET_COLORS, SyncState};
 use hhailstorm_core::protocol::Opcode;
 use hhailstorm_core::storage::ProfileStore;
 use hhailstorm_hid::mock::{MockHidTransport, MockHotplug, NoopClock};
 use hhailstorm_hid::transport::{HardwareConnection, UdevDiagnostic};
 use hhailstorm_hid::worker::{HardwareEvent, HardwareWorker};
-use iced::{Settings, Size};
-use iced_test::Simulator;
-use iced_test::selector::id as widget_id;
 use tempfile::TempDir;
-
-fn test_settings() -> Settings {
-    Settings {
-        default_font: FONT_UI,
-        fonts: vec![FONT_INTER_BYTES.into(), FONT_MONO_BYTES.into()],
-        ..Settings::default()
-    }
-}
-
-fn simulator_for(app: &App) -> Simulator<'_, Message> {
-    Simulator::with_size(test_settings(), Size::new(1360.0, 820.0), app.view())
-}
-
-fn click_and_apply(app: &mut App, label: &str) {
-    let mut ui = simulator_for(app);
-    ui.click(label)
-        .unwrap_or_else(|e| panic!("failed to click {label:?}: {e:?}"));
-    let msgs: Vec<Message> = ui.into_messages().collect();
-    for msg in msgs {
-        let _ = app.update(msg);
-    }
-}
-
-fn click_id_and_apply(app: &mut App, id_str: &'static str) {
-    let mut ui = simulator_for(app);
-    ui.click(widget_id(id_str))
-        .unwrap_or_else(|e| panic!("failed to click id {id_str:?}: {e:?}"));
-    let msgs: Vec<Message> = ui.into_messages().collect();
-    for msg in msgs {
-        let _ = app.update(msg);
-    }
-}
-
-fn pump_until<F>(app: &mut App, mut predicate: F)
-where
-    F: FnMut(&HardwareEvent) -> bool,
-{
-    let deadline = std::time::Instant::now() + Duration::from_secs(2);
-    while std::time::Instant::now() < deadline {
-        if let Some(ev) = app.hardware().recv_event_timeout(Duration::from_millis(50)) {
-            let matched = predicate(&ev);
-            let _ = app.update(Message::HardwareEvent(ev));
-            if matched {
-                return;
-            }
-        }
-    }
-    panic!("timed out waiting for expected HardwareEvent");
-}
 
 #[test]
 fn status_pill_enforces_strict_five_state_precedence() {

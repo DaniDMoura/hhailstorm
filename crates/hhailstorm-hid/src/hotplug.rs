@@ -1,10 +1,12 @@
 //! Linux USB `hidraw` hotplug seam (`HotplugWatcher`).
 //!
 //! Production order:
-//! 1. `NetlinkUeventWatcher`: raw `PF_NETLINK` / `NETLINK_KOBJECT_UEVENT` socket filtering
-//!    `SUBSYSTEM=hidraw` `add`/`remove` events with zero extra C dependencies.
+//! 1. `NetlinkUeventWatcher`: raw `PF_NETLINK` / `NETLINK_KOBJECT_UEVENT` socket subscribing to
+//!    both kernel (`1`) and udev (`2`) multicast groups and filtering `SUBSYSTEM=hidraw`
+//!    `add`/`remove` events with zero extra C dependencies. Subscribing to udev group `2` ensures
+//!    replug events fire *after* `systemd-udevd` applies `69-husky-hailstorm.rules` `uaccess` ACLs.
 //! 2. `SysfsPollWatcher`: automatic fallback polling `/sys/class/hidraw` if netlink is
-//!    unavailable (e.g. restricted container/sandbox).
+//!    unavailable or fails at runtime.
 
 use std::collections::{BTreeSet, VecDeque};
 use std::fs;
@@ -13,7 +15,10 @@ use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-const NETLINK_UEVENT_GROUP: u32 = 1;
+/// Subscribe to both kernel (`1 << 0`) and udev (`1 << 1`) uevent multicast groups.
+const NETLINK_UEVENT_GROUPS: u32 = (1 << 0) | (1 << 1);
+const LIBUDEV_MAGIC: &[u8; 8] = b"libudev\0";
+const LIBUDEV_MIN_HEADER_LEN: usize = 24;
 const NETLINK_BUF_LEN: usize = 8192;
 const DEFAULT_SYSFS_HIDRAW_DIR: &str = "/sys/class/hidraw";
 const DEFAULT_SYSFS_POLL_INTERVAL: Duration = Duration::from_millis(500);
@@ -36,15 +41,18 @@ pub trait HotplugWatcher: Send + 'static {
     fn next_event(&mut self, timeout: Duration) -> Result<Option<HotplugEvent>, HotplugClosed>;
 }
 
-/// Parses a NUL-delimited Linux kernel `NETLINK_KOBJECT_UEVENT` packet.
+/// Parses a Linux `NETLINK_KOBJECT_UEVENT` packet (either raw kernel group-1 NUL-delimited
+/// fields or a `libudev\0`-prefixed group-2 packet emitted after udev rules have run).
 ///
 /// Filters strictly to `SUBSYSTEM=hidraw` with `ACTION=add` or `ACTION=remove`.
 pub fn parse_kobject_uevent(payload: &[u8]) -> Option<HotplugEvent> {
+    let fields = extract_uevent_properties(payload)?;
+
     let mut action: Option<&str> = None;
     let mut subsystem: Option<&str> = None;
     let mut devname: Option<&str> = None;
 
-    for part in payload.split(|&b| b == 0) {
+    for part in fields.split(|&b| b == 0) {
         if part.is_empty() {
             continue;
         }
@@ -76,6 +84,23 @@ pub fn parse_kobject_uevent(payload: &[u8]) -> Option<HotplugEvent> {
         Some("add") => Some(HotplugEvent::Added { devnode }),
         Some("remove") => Some(HotplugEvent::Removed { devnode }),
         _ => None,
+    }
+}
+
+fn extract_uevent_properties(payload: &[u8]) -> Option<&[u8]> {
+    if payload.starts_with(LIBUDEV_MAGIC) {
+        if payload.len() < LIBUDEV_MIN_HEADER_LEN {
+            return None;
+        }
+        let props_off = u32::from_ne_bytes(payload[16..20].try_into().ok()?) as usize;
+        let props_len = u32::from_ne_bytes(payload[20..24].try_into().ok()?) as usize;
+        let end = props_off.checked_add(props_len)?.min(payload.len());
+        if props_off > payload.len() {
+            return None;
+        }
+        Some(&payload[props_off..end])
+    } else {
+        Some(payload)
     }
 }
 
@@ -112,12 +137,7 @@ impl HotplugWatcher for NetlinkUeventWatcher {
                             return Ok(None);
                         }
                     }
-                    Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
-                        if Instant::now() >= deadline {
-                            return Ok(None);
-                        }
-                    }
-                    Err(err) if err.kind() == io::ErrorKind::Interrupted => {
+                    Err(err) if is_recoverable_netlink_err(&err) => {
                         if Instant::now() >= deadline {
                             return Ok(None);
                         }
@@ -135,10 +155,18 @@ impl HotplugWatcher for NetlinkUeventWatcher {
     }
 }
 
+fn is_recoverable_netlink_err(err: &io::Error) -> bool {
+    matches!(
+        err.kind(),
+        io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
+    ) || err.raw_os_error() == Some(libc::ENOBUFS)
+}
+
 /// Fallback hotplug watcher polling `/sys/class/hidraw` when netlink is unavailable.
 pub struct SysfsPollWatcher {
     sysfs_root: PathBuf,
     poll_interval: Duration,
+    next_scan: Instant,
     known_nodes: BTreeSet<String>,
     pending: VecDeque<HotplugEvent>,
 }
@@ -153,9 +181,11 @@ impl SysfsPollWatcher {
 
     pub fn with_root(sysfs_root: PathBuf, poll_interval: Duration) -> Self {
         let known_nodes = scan_hidraw_nodes(&sysfs_root);
+        let interval = poll_interval.max(Duration::from_millis(1));
         Self {
             sysfs_root,
-            poll_interval: poll_interval.max(Duration::from_millis(1)),
+            poll_interval: interval,
+            next_scan: Instant::now(),
             known_nodes,
             pending: VecDeque::new(),
         }
@@ -174,6 +204,7 @@ impl SysfsPollWatcher {
             });
         }
         self.known_nodes = current;
+        self.next_scan = Instant::now() + self.poll_interval;
     }
 }
 
@@ -191,21 +222,29 @@ impl HotplugWatcher for SysfsPollWatcher {
 
         let deadline = Instant::now() + timeout;
         loop {
-            self.refresh();
-            if let Some(ev) = self.pending.pop_front() {
-                return Ok(Some(ev));
+            let now = Instant::now();
+            if now >= self.next_scan {
+                self.refresh();
+                if let Some(ev) = self.pending.pop_front() {
+                    return Ok(Some(ev));
+                }
             }
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            if remaining.is_zero() {
+
+            let now = Instant::now();
+            if now >= deadline {
                 return Ok(None);
             }
-            std::thread::sleep(remaining.min(self.poll_interval));
+            let wait_until = deadline.min(self.next_scan);
+            let sleep_dur = wait_until.saturating_duration_since(now);
+            if !sleep_dur.is_zero() {
+                std::thread::sleep(sleep_dur);
+            }
         }
     }
 }
 
 /// Production Linux hotplug watcher: `NetlinkUeventWatcher` with automatic
-/// `SysfsPollWatcher` fallback.
+/// `SysfsPollWatcher` fallback at startup or on fatal netlink errors.
 pub enum LinuxHotplugWatcher {
     Netlink(NetlinkUeventWatcher),
     SysfsPoll(SysfsPollWatcher),
@@ -229,7 +268,13 @@ impl Default for LinuxHotplugWatcher {
 impl HotplugWatcher for LinuxHotplugWatcher {
     fn next_event(&mut self, timeout: Duration) -> Result<Option<HotplugEvent>, HotplugClosed> {
         match self {
-            Self::Netlink(w) => w.next_event(timeout),
+            Self::Netlink(w) => match w.next_event(timeout) {
+                Ok(ev) => Ok(ev),
+                Err(HotplugClosed) => {
+                    *self = Self::SysfsPoll(SysfsPollWatcher::new());
+                    Ok(None)
+                }
+            },
             Self::SysfsPoll(w) => w.next_event(timeout),
         }
     }
@@ -266,7 +311,7 @@ fn open_netlink_uevent_socket() -> io::Result<OwnedFd> {
     let mut addr: libc::sockaddr_nl = unsafe { std::mem::zeroed() };
     addr.nl_family = libc::AF_NETLINK as libc::sa_family_t;
     addr.nl_pid = 0;
-    addr.nl_groups = NETLINK_UEVENT_GROUP;
+    addr.nl_groups = NETLINK_UEVENT_GROUPS;
 
     // SAFETY: `fd` is valid and `addr` is properly initialized for `size_of::<sockaddr_nl>()`.
     let rc = unsafe {
@@ -296,13 +341,14 @@ fn poll_readable(fd: &OwnedFd, timeout_ms: i32) -> io::Result<bool> {
         Err(io::Error::last_os_error())
     } else if rc == 0 {
         Ok(false)
-    } else if (pfd.revents & (libc::POLLERR | libc::POLLHUP | libc::POLLNVAL)) != 0 {
+    } else if (pfd.revents & (libc::POLLHUP | libc::POLLNVAL)) != 0 {
         Err(io::Error::new(
             io::ErrorKind::BrokenPipe,
-            "netlink socket error",
+            "netlink socket closed",
         ))
     } else {
-        Ok((pfd.revents & libc::POLLIN) != 0)
+        // Return true on POLLIN or POLLERR so recv_packet can inspect/drain transient ENOBUFS.
+        Ok((pfd.revents & (libc::POLLIN | libc::POLLERR)) != 0)
     }
 }
 

@@ -70,6 +70,12 @@ pub const fn status_pill(connection: &HardwareConnection, sync_state: SyncState)
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ApplyStrategy {
+    Direct,
+    Retry,
+}
+
 #[derive(Debug, Clone)]
 pub enum Message {
     SelectScreen(Screen),
@@ -209,17 +215,16 @@ impl App {
         }
     }
 
-    fn start_apply(&mut self, retry: bool) {
+    fn start_apply(&mut self, strategy: ApplyStrategy) {
         // Disk-save-before-write invariant: persist Draft before sending 0x07.
         if self.persist_draft() {
             self.applying = true;
             self.apply_error = None;
             let lighting = self.draft.working().lighting.clone();
             self.pending_apply_lighting = Some(lighting.clone());
-            if retry {
-                self.hardware.retry_apply_lighting(lighting);
-            } else {
-                self.hardware.apply_lighting(lighting);
+            match strategy {
+                ApplyStrategy::Direct => self.hardware.apply_lighting(lighting),
+                ApplyStrategy::Retry => self.hardware.retry_apply_lighting(lighting),
             }
         }
     }
@@ -304,12 +309,12 @@ impl App {
             }
             Message::ApplyToKeyboard => {
                 if self.can_apply() {
-                    self.start_apply(false);
+                    self.start_apply(ApplyStrategy::Direct);
                 }
             }
             Message::RetryApply => {
                 if !self.applying {
-                    self.start_apply(true);
+                    self.start_apply(ApplyStrategy::Retry);
                 }
             }
             Message::CopyUdevCommand => {
@@ -332,20 +337,16 @@ impl App {
             }
             Message::HardwareEvent(event) => match event {
                 HardwareEvent::ConnectionChanged(conn) => {
+                    if !matches!(conn, HardwareConnection::PermissionDenied(_)) {
+                        self.udev_command_copied = false;
+                    }
                     match &conn {
                         HardwareConnection::Connected(_) => {
                             self.sync_state = SyncState::Unknown;
                             self.last_applied_lighting = None;
-                            self.udev_command_copied = false;
                         }
-                        HardwareConnection::Disconnected => {
-                            self.sync_state = SyncState::Disconnected;
-                            self.applying = false;
-                            self.pending_apply_lighting = None;
-                            self.last_applied_lighting = None;
-                            self.udev_command_copied = false;
-                        }
-                        HardwareConnection::PermissionDenied(_) => {
+                        HardwareConnection::Disconnected
+                        | HardwareConnection::PermissionDenied(_) => {
                             self.sync_state = SyncState::Disconnected;
                             self.applying = false;
                             self.pending_apply_lighting = None;
@@ -383,7 +384,14 @@ impl App {
                         HardwareConnection::Connected(_) => SyncState::Unknown,
                         _ => SyncState::Disconnected,
                     };
-                    self.apply_error = Some(message);
+                    // When EACCES is active, the dedicated udev banner takes precedence over a
+                    // duplicate Apply failure banner in the shared inline slot.
+                    self.apply_error =
+                        if matches!(self.connection, HardwareConnection::PermissionDenied(_)) {
+                            None
+                        } else {
+                            Some(message)
+                        };
                 }
             },
             Message::DismissBanner => {

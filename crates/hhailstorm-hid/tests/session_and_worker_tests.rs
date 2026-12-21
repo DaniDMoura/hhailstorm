@@ -248,7 +248,7 @@ fn apply_and_disconnect_immediately_cancel_pending_debounced_preview() {
 }
 
 #[test]
-fn hotplug_ignores_unrelated_remove_and_probes_on_reconnect_without_writing_config() {
+fn hotplug_ignores_unrelated_remove_and_probes_on_reconnect_without_auto_applying() {
     let mock = MockHidTransport::connected_hailstorm("/dev/hidraw6");
     let observer = mock.observer();
     let (hotplug, hp_ctrl) = MockHotplug::new();
@@ -293,10 +293,39 @@ fn hotplug_ignores_unrelated_remove_and_probes_on_reconnect_without_writing_conf
     ));
 
     let packets = observer.recorded_reports();
-    assert_eq!(packets.len(), 4); // 2x (0x0D, 0x0A), zero config writes
+    assert_eq!(packets.len(), 4); // 2x (0x0D, 0x0A), zero auto-apply writes
     assert!(packets.iter().all(|p| p[1] != Opcode::Lighting.wire_byte()));
 
     handle.shutdown();
+}
+
+#[test]
+fn dropping_last_hardware_handle_shuts_down_worker_and_closes_hid_handle() {
+    let mock = MockHidTransport::connected_hailstorm("/dev/hidraw6");
+    let observer = mock.observer();
+    let (hotplug, _hp_ctrl) = MockHotplug::new();
+    let handle = HardwareWorker::spawn(mock, NoopClock::new(0x0001), hotplug);
+
+    handle.probe();
+    assert!(matches!(
+        handle.recv_event_timeout(Duration::from_secs(2)),
+        Some(HardwareEvent::ConnectionChanged(
+            HardwareConnection::Connected(_)
+        ))
+    ));
+    assert!(observer.is_open());
+
+    // Dropping without calling .shutdown() must still close the HID handle cleanly
+    drop(handle);
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    while observer.is_open() && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(
+        !observer.is_open(),
+        "dropping last HardwareHandle must shut down worker and close HID handle"
+    );
 }
 
 #[test]

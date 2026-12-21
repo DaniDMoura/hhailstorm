@@ -1,56 +1,16 @@
+mod common;
+
 use std::time::Duration;
 
+use common::{click_and_apply, pump_until, simulator_for};
 use hhailstorm::app::{App, Message};
-use hhailstorm::assets::{FONT_INTER_BYTES, FONT_MONO_BYTES};
-use hhailstorm::theme::FONT_UI;
 use hhailstorm_core::domain::{LightingEffect, Locale, SyncState};
 use hhailstorm_core::protocol::Opcode;
 use hhailstorm_core::storage::ProfileStore;
 use hhailstorm_hid::mock::{MockHidTransport, MockHotplug, NoopClock};
 use hhailstorm_hid::transport::{HardwareConnection, UDEV_RULE, udev_setup_command};
 use hhailstorm_hid::worker::{HardwareEvent, HardwareWorker, LIVE_PREVIEW_DEBOUNCE};
-use iced::{Settings, Size};
-use iced_test::Simulator;
 use tempfile::TempDir;
-
-fn test_settings() -> Settings {
-    Settings {
-        default_font: FONT_UI,
-        fonts: vec![FONT_INTER_BYTES.into(), FONT_MONO_BYTES.into()],
-        ..Settings::default()
-    }
-}
-
-fn simulator_for(app: &App) -> Simulator<'_, Message> {
-    Simulator::with_size(test_settings(), Size::new(1360.0, 820.0), app.view())
-}
-
-fn click_and_apply(app: &mut App, label: &str) {
-    let mut ui = simulator_for(app);
-    ui.click(label)
-        .unwrap_or_else(|e| panic!("failed to click {label:?}: {e:?}"));
-    let msgs: Vec<Message> = ui.into_messages().collect();
-    for msg in msgs {
-        let _ = app.update(msg);
-    }
-}
-
-fn pump_until<F>(app: &mut App, mut predicate: F)
-where
-    F: FnMut(&HardwareEvent) -> bool,
-{
-    let deadline = std::time::Instant::now() + Duration::from_secs(2);
-    while std::time::Instant::now() < deadline {
-        if let Some(ev) = app.hardware().recv_event_timeout(Duration::from_millis(50)) {
-            let matched = predicate(&ev);
-            let _ = app.update(Message::HardwareEvent(ev));
-            if matched {
-                return;
-            }
-        }
-    }
-    panic!("timed out waiting for expected HardwareEvent");
-}
 
 #[test]
 fn live_preview_discrete_debounce_discard_revert_and_sync_transitions() {
@@ -387,6 +347,42 @@ fn apply_failure_shows_retry_banner_and_recovers_with_guaranteed_handle_closure(
         assert!(ui.find("Tentar novamente").is_ok());
         assert!(ui.find("Desconectado").is_ok());
     }
+
+    // If retry encounters EACCES, only the udev banner shows (no duplicate Apply-failure banner)
+    observer.set_permission_denied("/dev/hidraw6");
+    click_and_apply(&mut app, "Tentar novamente");
+    pump_until(&mut app, |ev| {
+        matches!(
+            ev,
+            HardwareEvent::ApplyFailed {
+                connection: HardwareConnection::PermissionDenied(_),
+                ..
+            }
+        )
+    });
+    assert!(app.error_banner().is_none());
+    {
+        let mut ui = simulator_for(&app);
+        assert!(ui.find("Sem permissão HID").is_ok());
+        assert!(ui.find("Verificar novamente").is_ok());
+        assert!(ui.find("Tentar novamente").is_err());
+    }
+
+    // Restore permissions and re-check, then retry/apply succeeds cleanly
+    observer.set_connected("/dev/hidraw6");
+    click_and_apply(&mut app, "Verificar novamente");
+    pump_until(&mut app, |ev| {
+        matches!(
+            ev,
+            HardwareEvent::ConnectionChanged(HardwareConnection::Connected(_))
+        )
+    });
+    observer.fail_next_write("EIO: transient second bump");
+    click_and_apply(&mut app, "Aplicar no Teclado");
+    pump_until(&mut app, |ev| {
+        matches!(ev, HardwareEvent::ApplyFailed { .. })
+    });
+    assert!(!observer.is_open());
 
     // Clicking "Tentar novamente" re-opens handle, completes Apply, clears banner, and enters Synced
     click_and_apply(&mut app, "Tentar novamente");
