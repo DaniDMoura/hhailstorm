@@ -23,7 +23,7 @@ pub enum Opcode {
     PerKeyRgb = 0x09,
     EffectsQuery = 0x0A,
     FirmwareQuery = 0x0D,
-    Keymap = 0x18,
+    LayerBindings = 0x18,
     Macro = 0x19,
 }
 
@@ -38,7 +38,7 @@ impl Opcode {
             0x09 => Some(Self::PerKeyRgb),
             0x0A => Some(Self::EffectsQuery),
             0x0D => Some(Self::FirmwareQuery),
-            0x18 => Some(Self::Keymap),
+            0x18 => Some(Self::LayerBindings),
             0x19 => Some(Self::Macro),
             _ => None,
         }
@@ -164,14 +164,20 @@ pub fn parse_effects_reply(report: &[u8]) -> Option<EffectsCapabilities> {
     let payload = &report[6..];
     let mut raw_effect_ids = Vec::new();
     let mut idx = 0;
+    let mut found_sentinel = false;
 
     while idx < payload.len() {
         let byte = payload[idx];
         if byte == 0xA5 || byte == 0x5A {
+            found_sentinel = true;
             break;
         }
         raw_effect_ids.push(byte);
         idx += 1;
+    }
+
+    if !found_sentinel {
+        return None;
     }
 
     // Skip one or more consecutive sentinel bytes (e.g. [..., 0xA5, 0x5A, speed, bright])

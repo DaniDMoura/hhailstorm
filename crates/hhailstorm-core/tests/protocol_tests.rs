@@ -180,6 +180,16 @@ fn parse_firmware_and_effects_replies_from_live_captured_payloads() {
     let caps_zero = parse_effects_reply(&fx_zero).expect("valid 0x0A fallback");
     assert_eq!(caps_zero.speed_steps, 5);
     assert_eq!(caps_zero.bright_steps, 5);
+
+    // Sentinel-less / all-zero 0x0A reply must be rejected (not parsed as 58 Static entries)
+    let mut fx_no_sentinel = [0u8; REPORT_LEN];
+    fx_no_sentinel[0] = 0x01;
+    fx_no_sentinel[1] = 0x0A;
+    assert!(parse_effects_reply(&fx_no_sentinel).is_none());
+
+    // Multi-byte UTF-8 6-byte string must return None without panicking
+    assert_eq!(RgbColor::from_hex("#🚀ab"), None);
+    assert_eq!(RgbColor::from_hex("🚀ab"), None);
 }
 
 #[test]

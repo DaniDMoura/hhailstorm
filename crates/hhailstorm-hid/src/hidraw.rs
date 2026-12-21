@@ -184,7 +184,9 @@ fn find_sysfs_control_hidraw() -> Option<String> {
         let name_str = name.to_string_lossy();
         let dev_dir = entry.path().join("device");
 
-        let uevent = fs::read_to_string(dev_dir.join("uevent")).ok()?;
+        let Ok(uevent) = fs::read_to_string(dev_dir.join("uevent")) else {
+            continue;
+        };
         if !uevent_matches_hailstorm(&uevent) {
             continue;
         }

@@ -67,57 +67,35 @@ pub struct MockHidTransport {
 }
 
 impl MockHidTransport {
+    fn with_outcome(open_outcome: OpenOutcome, auto_reply_hailstorm: bool) -> Self {
+        Self {
+            state: Arc::new(Mutex::new(MockState {
+                open_outcome,
+                is_open: false,
+                open_count: 0,
+                close_count: 0,
+                drain_count: 0,
+                stale_inputs: VecDeque::new(),
+                pending_reads: VecDeque::new(),
+                recorded_reports: Vec::new(),
+                next_write_error: None,
+                auto_reply_hailstorm,
+            })),
+        }
+    }
+
     /// Creates a mock connected Husky Hailstorm 65% ABNT2 (`MK69_JLRGB,1.04`) that responds
     /// authentically to `0x0D` and `0x0A` queries.
     pub fn connected_hailstorm(path: impl Into<String>) -> Self {
-        Self {
-            state: Arc::new(Mutex::new(MockState {
-                open_outcome: OpenOutcome::Connected(path.into()),
-                is_open: false,
-                open_count: 0,
-                close_count: 0,
-                drain_count: 0,
-                stale_inputs: VecDeque::new(),
-                pending_reads: VecDeque::new(),
-                recorded_reports: Vec::new(),
-                next_write_error: None,
-                auto_reply_hailstorm: true,
-            })),
-        }
+        Self::with_outcome(OpenOutcome::Connected(path.into()), true)
     }
 
     pub fn disconnected() -> Self {
-        Self {
-            state: Arc::new(Mutex::new(MockState {
-                open_outcome: OpenOutcome::Disconnected,
-                is_open: false,
-                open_count: 0,
-                close_count: 0,
-                drain_count: 0,
-                stale_inputs: VecDeque::new(),
-                pending_reads: VecDeque::new(),
-                recorded_reports: Vec::new(),
-                next_write_error: None,
-                auto_reply_hailstorm: false,
-            })),
-        }
+        Self::with_outcome(OpenOutcome::Disconnected, false)
     }
 
     pub fn permission_denied(path: impl Into<String>) -> Self {
-        Self {
-            state: Arc::new(Mutex::new(MockState {
-                open_outcome: OpenOutcome::PermissionDenied(path.into()),
-                is_open: false,
-                open_count: 0,
-                close_count: 0,
-                drain_count: 0,
-                stale_inputs: VecDeque::new(),
-                pending_reads: VecDeque::new(),
-                recorded_reports: Vec::new(),
-                next_write_error: None,
-                auto_reply_hailstorm: false,
-            })),
-        }
+        Self::with_outcome(OpenOutcome::PermissionDenied(path.into()), false)
     }
 
     pub fn observer(&self) -> MockObserver {

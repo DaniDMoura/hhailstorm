@@ -55,6 +55,11 @@ const fn default_live_preview() -> bool {
     true
 }
 
+#[derive(Debug, Deserialize)]
+struct SchemaHeader {
+    schema_version: u32,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ProfileFile {
@@ -112,12 +117,10 @@ impl ProfileStore {
             return Self::seed_fresh(root);
         }
 
-        let state: AppState = read_json(&state_path)?;
-        ensure_schema_version(&state_path, state.schema_version)?;
+        let state: AppState = read_versioned_json(&state_path)?;
 
         let macros = if macros_path.exists() {
-            let macros_file: MacrosFile = read_json(&macros_path)?;
-            ensure_schema_version(&macros_path, macros_file.schema_version)?;
+            let macros_file: MacrosFile = read_versioned_json(&macros_path)?;
             MacroLibrary(macros_file.macros)
         } else {
             let empty = MacrosFile {
@@ -141,8 +144,7 @@ impl ProfileStore {
             if path.extension().and_then(|e| e.to_str()) != Some("json") {
                 continue;
             }
-            let file: ProfileFile = read_json(&path)?;
-            ensure_schema_version(&path, file.schema_version)?;
+            let file: ProfileFile = read_versioned_json(&path)?;
             loaded_by_id.insert(file.profile.id, file.profile);
         }
 
@@ -299,11 +301,18 @@ fn ensure_schema_version(path: &Path, found: u32) -> Result<(), StorageError> {
     Ok(())
 }
 
-fn read_json<T: for<'de> Deserialize<'de>>(path: &Path) -> Result<T, StorageError> {
+/// Checks `schema_version` before strict `deny_unknown_fields` deserialization so newer
+/// schema files fail with `UnsupportedSchemaVersion` rather than `Json` (ADR-0003).
+fn read_versioned_json<T: for<'de> Deserialize<'de>>(path: &Path) -> Result<T, StorageError> {
     let raw = fs::read_to_string(path).map_err(|source| StorageError::Io {
         path: path.to_path_buf(),
         source,
     })?;
+    let header: SchemaHeader = serde_json::from_str(&raw).map_err(|source| StorageError::Json {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    ensure_schema_version(path, header.schema_version)?;
     serde_json::from_str(&raw).map_err(|source| StorageError::Json {
         path: path.to_path_buf(),
         source,

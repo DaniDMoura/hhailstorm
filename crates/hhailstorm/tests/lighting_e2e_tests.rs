@@ -206,6 +206,18 @@ fn headless_e2e_launch_edit_discard_save_and_apply_lighting() {
     assert_eq!(p07[16], 0x00); // colourful = 0
     assert_eq!(&p07[62..64], &[0x42, 0x42]);
 
+    // No-op click on already-active effect while Synced must NOT flip to OutOfSync
+    click_and_apply(&mut app, "Neon");
+    assert_eq!(app.sync_state(), SyncState::Synced);
+    assert!(!app.draft().is_dirty());
+
+    // Subsequent edit transitions Synced -> OutOfSync, and Discard restores Synced
+    click_and_apply(&mut app, "Radar");
+    assert_eq!(app.sync_state(), SyncState::OutOfSync);
+    click_and_apply(&mut app, "Descartar");
+    assert_eq!(app.sync_state(), SyncState::Synced);
+    assert!(!app.draft().is_dirty());
+
     // Subsequent edit transitions Synced -> OutOfSync
     click_and_apply(&mut app, "Estático");
     assert_eq!(app.sync_state(), SyncState::OutOfSync);

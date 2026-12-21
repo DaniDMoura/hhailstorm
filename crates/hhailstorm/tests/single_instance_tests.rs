@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::process::Command;
 
 use hhailstorm::platform::{LockError, SingleInstanceLock};
 use tempfile::TempDir;
@@ -34,4 +35,28 @@ fn default_lock_path_prefers_xdg_runtime_dir_and_falls_back_to_tmp_uid() {
 
     let empty_xdg = SingleInstanceLock::resolve_lock_path(Some(PathBuf::new()), 42);
     assert_eq!(empty_xdg, PathBuf::from("/tmp/hhailstorm-42.lock"));
+}
+
+#[test]
+fn duplicate_binary_launch_prints_stderr_and_exits_zero() {
+    let runtime_dir = TempDir::new().unwrap();
+    let lock_path = runtime_dir.path().join("hhailstorm.lock");
+    let _held = SingleInstanceLock::acquire_at(&lock_path).expect("hold primary lock");
+
+    let output = Command::new(env!("CARGO_BIN_EXE_hhailstorm"))
+        .env("XDG_RUNTIME_DIR", runtime_dir.path())
+        .output()
+        .expect("spawn hhailstorm binary");
+
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "duplicate launch must exit 0, stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("already running"),
+        "expected clear stderr message, got: {stderr:?}"
+    );
 }

@@ -4,8 +4,8 @@
 
 struct Uniforms {
     stage_uv: vec4<f32>,
+    // (brightness, output_is_srgb, aspect, _pad)
     params: vec4<f32>,
-    extra: vec4<f32>,
 };
 
 struct GpuKey {
@@ -59,6 +59,12 @@ fn sd_box_aspect(p: vec2<f32>, r: vec4<f32>, aspect: f32) -> f32 {
     return length(max(d, vec2<f32>(0.0))) + min(max(d.x, d.y), 0.0);
 }
 
+fn key_weights(d: f32, inten: f32) -> vec2<f32> {
+    let inside = (1.0 - smoothstep(-0.0025, 0.0025, d)) * inten;
+    let halo = exp(-max(d, 0.0) * 62.0) * inten;
+    return vec2<f32>(inside, halo);
+}
+
 @fragment
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let bg_srgb = vec3<f32>(5.0 / 255.0, 5.0 / 255.0, 7.0 / 255.0); // #050507 ag-stage
@@ -77,7 +83,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let shadow_sample = textureSample(photo_tex, photo_sampler, clamp(shadow_uv, vec2<f32>(0.0), vec2<f32>(1.0)));
 
     if (!in_photo) {
-        let final_rgb = select(out_rgb, srgb_to_linear(out_rgb), u.params.z > 0.5);
+        let final_rgb = select(out_rgb, srgb_to_linear(out_rgb), u.params.y > 0.5);
         return vec4<f32>(final_rgb, 1.0);
     }
 
@@ -86,12 +92,12 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     out_rgb = mix(out_rgb, vec3<f32>(0.0), shadow_a * (1.0 - alpha));
 
     if (alpha < 0.004) {
-        let final_rgb = select(out_rgb, srgb_to_linear(out_rgb), u.params.z > 0.5);
+        let final_rgb = select(out_rgb, srgb_to_linear(out_rgb), u.params.y > 0.5);
         return vec4<f32>(final_rgb, 1.0);
     }
 
-    let brightness = u.params.y;
-    let aspect = u.params.w;
+    let brightness = u.params.x;
+    let aspect = u.params.z;
 
     let lum = dot(photo.rgb, vec3<f32>(0.299, 0.587, 0.114));
     let in_well =
@@ -112,14 +118,11 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             if (inten > 0.001) {
                 let d = sd_box_aspect(puv, k.rect, aspect);
                 if (d <= 0.048) {
-                    let col = k.color.rgb;
-                    let inside = 1.0 - smoothstep(-0.0025, 0.0025, d);
-                    face_color = face_color + col * (inside * inten);
-                    face_weight = face_weight + inside * inten;
-
-                    let halo = exp(-max(d, 0.0) * 62.0) * inten;
-                    halo_color = halo_color + col * halo;
-                    halo_weight = halo_weight + halo;
+                    let w = key_weights(d, inten);
+                    face_color = face_color + k.color.rgb * w.x;
+                    face_weight = face_weight + w.x;
+                    halo_color = halo_color + k.color.rgb * w.y;
+                    halo_weight = halo_weight + w.y;
                 }
             }
         }
@@ -128,20 +131,16 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         let kt = key_buf.keys[68u];
         let kb = key_buf.keys[69u];
         if (kt.color.w > 0.001) {
-            let inten = kt.color.w;
             let d = min(
                 sd_box_aspect(puv, kt.rect, aspect),
                 sd_box_aspect(puv, kb.rect, aspect),
             );
             if (d <= 0.048) {
-                let col = kt.color.rgb;
-                let inside = 1.0 - smoothstep(-0.0025, 0.0025, d);
-                face_color = face_color + col * (inside * inten);
-                face_weight = face_weight + inside * inten;
-
-                let halo = exp(-max(d, 0.0) * 62.0) * inten;
-                halo_color = halo_color + col * halo;
-                halo_weight = halo_weight + halo;
+                let w = key_weights(d, kt.color.w);
+                face_color = face_color + kt.color.rgb * w.x;
+                face_weight = face_weight + w.x;
+                halo_color = halo_color + kt.color.rgb * w.y;
+                halo_weight = halo_weight + w.y;
             }
         }
 
@@ -162,6 +161,6 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     }
 
     let composited = mix(out_rgb, clamp(key_rgb, vec3<f32>(0.0), vec3<f32>(1.0)), alpha);
-    let final_rgb = select(composited, srgb_to_linear(composited), u.params.z > 0.5);
+    let final_rgb = select(composited, srgb_to_linear(composited), u.params.y > 0.5);
     return vec4<f32>(final_rgb, 1.0);
 }

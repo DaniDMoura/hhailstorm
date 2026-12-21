@@ -1,7 +1,7 @@
 use std::fs;
 
 use hhailstorm_core::domain::{ColorMode, LightingEffect, Locale, RgbColor};
-use hhailstorm_core::storage::{ProfileStore, SCHEMA_VERSION};
+use hhailstorm_core::storage::{ProfileStore, SCHEMA_VERSION, StorageError};
 use tempfile::TempDir;
 
 #[test]
@@ -106,5 +106,32 @@ fn unknown_fields_in_state_json_are_rejected() {
     assert!(
         err.to_string().contains("unexpected_field") || err.to_string().contains("unknown field"),
         "unexpected error: {err}"
+    );
+}
+
+#[test]
+fn newer_schema_version_with_new_fields_reports_unsupported_schema_version() {
+    let dir = TempDir::new().unwrap();
+    let store = ProfileStore::open(dir.path()).unwrap();
+    let id = store.active_profile().id;
+    drop(store);
+
+    fs::write(
+        dir.path().join("state.json"),
+        format!(
+            r#"{{
+                "schema_version": 2,
+                "active_profile_id": "{id}",
+                "profile_order": ["{id}"],
+                "future_v2_field": true
+            }}"#
+        ),
+    )
+    .unwrap();
+
+    let err = ProfileStore::open(dir.path()).unwrap_err();
+    assert!(
+        matches!(err, StorageError::UnsupportedSchemaVersion { found: 2, .. }),
+        "expected UnsupportedSchemaVersion(2), got {err:?}"
     );
 }

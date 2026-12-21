@@ -1,0 +1,5 @@
+[env]
+# `iced_test::Simulator` reads `ICED_TEST_BACKEND` (separate from `ICED_BACKEND`).
+# Defaulting headless tests to `tiny-skia` prevents concurrent `wgpu`/Vulkan probing
+# across parallel Rust test threads on headless Linux and CI runners.
+ICED_TEST_BACKEND = "tiny-skia"

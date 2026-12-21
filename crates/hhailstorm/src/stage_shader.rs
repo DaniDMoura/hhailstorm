@@ -8,14 +8,13 @@ use iced::{Color, Point, Rectangle};
 use image::ImageFormat;
 
 use crate::assets::STAGE_PHOTO_PNG;
-use crate::stage::{KEY_SHAPES, KeyShape, PHOTO_ASPECT, PHOTO_HEIGHT, PHOTO_WIDTH, StageTransform};
+use crate::stage::{KEY_SHAPES, KeyShape, PHOTO_ASPECT, StageTransform};
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable)]
 struct Uniforms {
     stage_uv: [f32; 4],
     params: [f32; 4],
-    extra: [f32; 4],
 }
 
 #[repr(C)]
@@ -274,12 +273,11 @@ impl shader::Primitive for StagePrimitive {
                 tf.photo_rect.height / bh,
             ],
             params: [
-                0.0,
                 self.brightness,
                 if pipeline.target_is_srgb { 1.0 } else { 0.0 },
                 PHOTO_ASPECT,
+                0.0,
             ],
-            extra: [-1.0, -1.0, PHOTO_WIDTH, PHOTO_HEIGHT],
         };
 
         let mut gpu_keys = [GpuKey::zeroed(); 70];

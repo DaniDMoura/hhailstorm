@@ -1,8 +1,8 @@
 //! Main Elm application state, 3-column dark studio shell, and Screen 1 (`Iluminação`).
 
 use hhailstorm_core::domain::{
-    ColorMode, Draft, LightingEffect, Locale, MAX_BRIGHTNESS, MAX_SPEED, PRESET_COLORS, RgbColor,
-    SyncState,
+    ColorMode, Draft, Lighting, LightingEffect, Locale, MAX_BRIGHTNESS, MAX_SPEED, PRESET_COLORS,
+    RgbColor, SyncState,
 };
 use hhailstorm_core::storage::ProfileStore;
 use hhailstorm_hid::transport::HardwareConnection;
@@ -19,9 +19,13 @@ use crate::i18n::Strings;
 use crate::stage::{StageCanvas, preview_colors, rgb_to_iced};
 use crate::stage_shader::StageShaderProgram;
 use crate::theme::{
-    self, AG_BORDER, AG_CARD, AG_TEXT, AG_TEXT_MUTED, FONT_MONO, FONT_UI, FONT_UI_MEDIUM,
-    FONT_UI_SEMIBOLD, STATUS_ERROR, STATUS_SYNCED, STATUS_WARN,
+    self, AG_BORDER, AG_TEXT, AG_TEXT_MUTED, FONT_MONO, FONT_UI, FONT_UI_MEDIUM, FONT_UI_SEMIBOLD,
+    STATUS_ERROR, STATUS_SYNCED, STATUS_WARN,
 };
+
+const SWATCH_IDS: [&str; PRESET_COLORS.len()] = [
+    "swatch-0", "swatch-1", "swatch-2", "swatch-3", "swatch-4", "swatch-5",
+];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Screen {
@@ -91,6 +95,8 @@ pub struct App {
     locale: Locale,
     screen: Screen,
     applying: bool,
+    pending_apply_lighting: Option<Lighting>,
+    last_applied_lighting: Option<Lighting>,
     error_banner: Option<String>,
     photo_handle: image::Handle,
 }
@@ -110,6 +116,8 @@ impl App {
             locale,
             screen: Screen::Lighting,
             applying: false,
+            pending_apply_lighting: None,
+            last_applied_lighting: None,
             error_banner: None,
             photo_handle: image::Handle::from_bytes(STAGE_PHOTO_PNG),
         }
@@ -147,9 +155,16 @@ impl App {
         matches!(self.connection, HardwareConnection::Connected(_)) && !self.applying
     }
 
-    fn mark_lighting_edited(&mut self) {
-        if self.sync_state == SyncState::Synced {
-            self.sync_state = SyncState::OutOfSync;
+    fn refresh_sync_after_lighting_edit(&mut self) {
+        if !matches!(self.connection, HardwareConnection::Connected(_)) {
+            return;
+        }
+        if let Some(applied) = &self.last_applied_lighting {
+            self.sync_state = if &self.draft.working().lighting == applied {
+                SyncState::Synced
+            } else {
+                SyncState::OutOfSync
+            };
         }
     }
 
@@ -175,44 +190,53 @@ impl App {
                 }
             }
             Message::SelectEffect(effect) => {
-                if !self.applying {
+                if !self.applying && self.draft.working().lighting.effect != effect {
                     self.draft.working_mut().lighting.effect = effect;
-                    self.mark_lighting_edited();
+                    self.refresh_sync_after_lighting_edit();
                 }
             }
             Message::SelectColorMode(mode) => {
-                if !self.applying && self.draft.working().lighting.effect.supports_color_mode() {
+                if !self.applying
+                    && self.draft.working().lighting.effect.supports_color_mode()
+                    && self.draft.working().lighting.color_mode != mode
+                {
                     self.draft.working_mut().lighting.color_mode = mode;
-                    self.mark_lighting_edited();
+                    self.refresh_sync_after_lighting_edit();
                 }
             }
             Message::SelectPresetColor(color) => {
-                if !self.applying {
+                if !self.applying && self.draft.working().lighting.color != color {
                     self.draft.working_mut().lighting.color = color;
-                    self.mark_lighting_edited();
+                    self.refresh_sync_after_lighting_edit();
                 }
             }
             Message::ToggleLedPower(on) => {
-                if !self.applying {
+                if !self.applying && self.draft.working().lighting.is_led_on() != on {
                     self.draft.set_led_power(on);
-                    self.mark_lighting_edited();
+                    self.refresh_sync_after_lighting_edit();
                 }
             }
             Message::SetBrightness(bright) => {
-                if !self.applying {
-                    self.draft.set_brightness(bright);
-                    self.mark_lighting_edited();
+                let clamped = bright.min(MAX_BRIGHTNESS);
+                if !self.applying && self.draft.working().lighting.brightness != clamped {
+                    self.draft.set_brightness(clamped);
+                    self.refresh_sync_after_lighting_edit();
                 }
             }
             Message::SetSpeed(speed) => {
-                if !self.applying && self.draft.working().lighting.effect.supports_speed() {
-                    self.draft.working_mut().lighting.speed = speed.min(MAX_SPEED);
-                    self.mark_lighting_edited();
+                let clamped = speed.min(MAX_SPEED);
+                if !self.applying
+                    && self.draft.working().lighting.effect.supports_speed()
+                    && self.draft.working().lighting.speed != clamped
+                {
+                    self.draft.working_mut().lighting.speed = clamped;
+                    self.refresh_sync_after_lighting_edit();
                 }
             }
             Message::DiscardDraft => {
                 if !self.applying && self.draft.is_dirty() {
                     self.draft.discard();
+                    self.refresh_sync_after_lighting_edit();
                 }
             }
             Message::SaveDraft => {
@@ -226,6 +250,7 @@ impl App {
                     if self.persist_draft() {
                         self.applying = true;
                         let lighting = self.draft.working().lighting.clone();
+                        self.pending_apply_lighting = Some(lighting.clone());
                         self.hardware.apply_lighting(lighting);
                     }
                 }
@@ -240,14 +265,15 @@ impl App {
                 HardwareEvent::ConnectionChanged(conn) => {
                     match &conn {
                         HardwareConnection::Connected(_) => {
-                            if self.sync_state == SyncState::Disconnected {
-                                self.sync_state = SyncState::Unknown;
-                            }
+                            self.sync_state = SyncState::Unknown;
+                            self.last_applied_lighting = None;
                         }
                         HardwareConnection::Disconnected
                         | HardwareConnection::PermissionDenied(_) => {
                             self.sync_state = SyncState::Disconnected;
                             self.applying = false;
+                            self.pending_apply_lighting = None;
+                            self.last_applied_lighting = None;
                         }
                     }
                     self.connection = conn;
@@ -257,18 +283,24 @@ impl App {
                 }
                 HardwareEvent::ApplySucceeded => {
                     self.applying = false;
+                    self.last_applied_lighting = self
+                        .pending_apply_lighting
+                        .take()
+                        .or_else(|| Some(self.draft.working().lighting.clone()));
                     self.sync_state = SyncState::Synced;
                     self.error_banner = None;
                     let profile_id = self.draft.working().id;
-                    let _ = self
-                        .store
-                        .record_applied(profile_id, unix_timestamp_string());
+                    if let Err(err) = self.store.record_applied(profile_id, utc_iso8601_now()) {
+                        self.error_banner = Some(err.to_string());
+                    }
                 }
                 HardwareEvent::ApplyFailed {
                     message,
                     connection,
                 } => {
                     self.applying = false;
+                    self.pending_apply_lighting = None;
+                    self.last_applied_lighting = None;
                     self.connection = connection;
                     self.sync_state = match self.connection {
                         HardwareConnection::Connected(_) => SyncState::Unknown,
@@ -294,6 +326,7 @@ impl App {
             keyboard::Event::KeyPressed {
                 key,
                 modifiers: Modifiers::CTRL,
+                repeat: false,
                 ..
             } => match key {
                 Key::Character(ref c) if c.eq_ignore_ascii_case("s") => {
@@ -344,7 +377,7 @@ impl App {
         let nav_items = [
             (Screen::Lighting, s.nav_lighting),
             (Screen::PerKeyRgb, s.nav_per_key),
-            (Screen::KeyBindings, s.nav_remap),
+            (Screen::KeyBindings, s.nav_key_bindings),
             (Screen::Macros, s.nav_macros),
             (Screen::Settings, s.nav_settings),
         ];
@@ -570,7 +603,7 @@ impl App {
             let title = match self.screen {
                 Screen::Lighting => s.nav_lighting,
                 Screen::PerKeyRgb => s.nav_per_key,
-                Screen::KeyBindings => s.nav_remap,
+                Screen::KeyBindings => s.nav_key_bindings,
                 Screen::Macros => s.nav_macros,
                 Screen::Settings => s.nav_settings,
             };
@@ -722,7 +755,7 @@ impl App {
                 let selected = lighting.color == preset;
                 let mut sw = button(
                     container(space::horizontal())
-                        .id(Id::new(swatch_id(idx)))
+                        .id(Id::new(SWATCH_IDS[idx]))
                         .width(Fill)
                         .height(Fill),
                 )
@@ -874,35 +907,34 @@ fn telemetry_card<'a>(label: &'static str, value: String) -> Element<'a, Message
     )
     .width(Fill)
     .padding(Padding::from([10, 12]))
-    .style(move |_t| container::Style {
-        background: Some(AG_CARD.into()),
-        border: iced::Border {
-            color: Color::TRANSPARENT,
-            width: 0.0,
-            radius: 12.0.into(),
-        },
-        ..Default::default()
-    })
+    .style(theme::card_container)
     .into()
 }
 
-fn swatch_id(idx: usize) -> &'static str {
-    match idx {
-        0 => "swatch-0",
-        1 => "swatch-1",
-        2 => "swatch-2",
-        3 => "swatch-3",
-        4 => "swatch-4",
-        _ => "swatch-5",
-    }
-}
-
-fn unix_timestamp_string() -> String {
+fn utc_iso8601_now() -> String {
     let secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    format!("{secs}")
+    let days = (secs / 86_400) as i64;
+    let rem = secs % 86_400;
+    let hour = rem / 3_600;
+    let minute = (rem % 3_600) / 60;
+    let second = rem % 60;
+
+    // Howard Hinnant's civil_from_days algorithm (Gregorian UTC date from Unix epoch days).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = y + i64::from(month <= 2);
+
+    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z")
 }
 
 #[derive(Clone)]

@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use hhailstorm_core::domain::Lighting;
 use hhailstorm_core::protocol::{
-    EffectsCapabilities, FirmwareInfo, Opcode, encode_effects_query, encode_firmware_query,
+    EffectsCapabilities, FirmwareInfo, VerifiedReport, encode_effects_query, encode_firmware_query,
     encode_lighting, parse_effects_reply, parse_firmware_reply,
 };
 
@@ -71,42 +71,31 @@ impl<T: HidTransport, C: Clock> KeyboardSession<T, C> {
     }
 
     fn query_firmware(&mut self) -> Result<FirmwareInfo, HidError> {
-        self.transport.drain_input()?;
-        self.transport.write_report(&encode_firmware_query())?;
-
-        for _ in 0..MAX_QUERY_READ_ATTEMPTS {
-            let Some(raw) = self.transport.read_report(MAX_READ_TIMEOUT)? else {
-                return Err(HidError::Timeout {
-                    opcode: Opcode::FirmwareQuery,
-                });
-            };
-            if let Some(info) = parse_firmware_reply(&raw) {
-                return Ok(info);
-            }
-        }
-
-        Err(HidError::UnexpectedReply {
-            opcode: Opcode::FirmwareQuery,
-        })
+        self.query_report(encode_firmware_query(), parse_firmware_reply)
     }
 
     fn query_effects(&mut self) -> Result<EffectsCapabilities, HidError> {
+        self.query_report(encode_effects_query(), parse_effects_reply)
+    }
+
+    fn query_report<R>(
+        &mut self,
+        report: VerifiedReport,
+        parse: impl Fn(&[u8]) -> Option<R>,
+    ) -> Result<R, HidError> {
+        let opcode = report.opcode();
         self.transport.drain_input()?;
-        self.transport.write_report(&encode_effects_query())?;
+        self.transport.write_report(&report)?;
 
         for _ in 0..MAX_QUERY_READ_ATTEMPTS {
             let Some(raw) = self.transport.read_report(MAX_READ_TIMEOUT)? else {
-                return Err(HidError::Timeout {
-                    opcode: Opcode::EffectsQuery,
-                });
+                return Err(HidError::Timeout { opcode });
             };
-            if let Some(caps) = parse_effects_reply(&raw) {
-                return Ok(caps);
+            if let Some(parsed) = parse(&raw) {
+                return Ok(parsed);
             }
         }
 
-        Err(HidError::UnexpectedReply {
-            opcode: Opcode::EffectsQuery,
-        })
+        Err(HidError::UnexpectedReply { opcode })
     }
 }
