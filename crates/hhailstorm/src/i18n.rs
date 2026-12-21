@@ -1,0 +1,202 @@
+//! Zero-crate static localization catalog (`pt-BR` and `en-US`).
+//!
+//! Matches `docs/design/ui-spec.md` §2 and §5.
+
+use hhailstorm_core::domain::{LightingEffect, Locale};
+
+#[derive(Debug, Clone, Copy)]
+pub struct Strings {
+    pub locale: Locale,
+    // Navigation
+    pub nav_lighting: &'static str,
+    pub nav_per_key: &'static str,
+    pub nav_key_bindings: &'static str,
+    pub nav_macros: &'static str,
+    pub nav_settings: &'static str,
+    // Sidebar profiles
+    pub profiles_header: &'static str,
+    // Status pill (5-state strict precedence)
+    pub status_disconnected: &'static str,
+    pub status_permission_denied: &'static str,
+    pub status_unknown: &'static str,
+    pub status_out_of_sync: &'static str,
+    pub status_synced: &'static str,
+    // Top bar
+    pub keys_unit: &'static str,
+    // Screen 1: Lighting inspector
+    pub global_lighting_title: &'static str,
+    pub lighting_effect_label: &'static str,
+    pub modes_count: &'static str,
+    pub color_mode_label: &'static str,
+    pub color_mode_fixed: &'static str,
+    pub color_mode_rainbow: &'static str,
+    pub base_color_label: &'static str,
+    pub brightness_label: &'static str,
+    pub brightness_off: &'static str,
+    pub speed_label: &'static str,
+    pub level_prefix: &'static str,
+    // Footer actions
+    pub action_discard: &'static str,
+    pub action_save: &'static str,
+    pub action_apply: &'static str,
+    pub action_applying: &'static str,
+    // Telemetry cards
+    pub card_active_effect: &'static str,
+    pub card_color: &'static str,
+    pub card_color_per_key: &'static str,
+    pub card_brightness: &'static str,
+    pub card_speed: &'static str,
+    // Banners / placeholders
+    pub dismiss: &'static str,
+    pub udev_banner_prefix: &'static str,
+    pub placeholder_coming_soon: &'static str,
+}
+
+impl Strings {
+    pub const fn for_locale(locale: Locale) -> Self {
+        match locale {
+            Locale::PtBr => PT_BR,
+            Locale::EnUs => EN_US,
+        }
+    }
+
+    pub const fn effect_name(&self, effect: LightingEffect) -> &'static str {
+        match self.locale {
+            Locale::PtBr => match effect {
+                LightingEffect::Static => "Estático",
+                LightingEffect::Breath => "Respiração",
+                LightingEffect::Wave => "Onda",
+                LightingEffect::Neon => "Neon",
+                LightingEffect::Radar => "Radar",
+                LightingEffect::Reactive => "Reativo",
+                LightingEffect::Aurora => "Aurora",
+                LightingEffect::Ripple => "Ondulação",
+                LightingEffect::Twinkle => "Cintilar",
+                LightingEffect::Custom => "Personalizado",
+                LightingEffect::Cross => "Cruzado",
+                LightingEffect::SpeedRespond => "Resposta Rápida",
+                LightingEffect::AutoRipple => "Ondulação Auto",
+                LightingEffect::Striation => "Estrias",
+                LightingEffect::Fireworks => "Fogos",
+            },
+            Locale::EnUs => match effect {
+                LightingEffect::Static => "Static",
+                LightingEffect::Breath => "Breath",
+                LightingEffect::Wave => "Wave",
+                LightingEffect::Neon => "Neon",
+                LightingEffect::Radar => "Radar",
+                LightingEffect::Reactive => "Reactive",
+                LightingEffect::Aurora => "Aurora",
+                LightingEffect::Ripple => "Ripple",
+                LightingEffect::Twinkle => "Twinkle",
+                LightingEffect::Custom => "Custom (Per-Key)",
+                LightingEffect::Cross => "Cross",
+                LightingEffect::SpeedRespond => "Speed Respond",
+                LightingEffect::AutoRipple => "Auto Ripple",
+                LightingEffect::Striation => "Striation",
+                LightingEffect::Fireworks => "Fireworks",
+            },
+        }
+    }
+
+    pub fn brightness_value(&self, brightness: u8) -> String {
+        match brightness {
+            0 => self.brightness_off.to_string(),
+            1 => "25%".to_string(),
+            2 => "50%".to_string(),
+            3 => "75%".to_string(),
+            _ => "100%".to_string(),
+        }
+    }
+
+    pub fn speed_value(&self, effect: LightingEffect, speed: u8) -> String {
+        if !effect.supports_speed() {
+            return "—".to_string();
+        }
+        let level = speed.min(4) + 1;
+        format!("{} {level}", self.level_prefix)
+    }
+
+    pub fn header_pill(&self, profile_name: &str, dirty: bool) -> String {
+        let dot = if dirty { " · ●" } else { "" };
+        format!("65% ABNT2 · 69 {} · {profile_name}{dot}", self.keys_unit)
+    }
+}
+
+const PT_BR: Strings = Strings {
+    locale: Locale::PtBr,
+    nav_lighting: "Iluminação",
+    nav_per_key: "RGB per-key",
+    nav_key_bindings: "Remapeamento",
+    nav_macros: "Macros",
+    nav_settings: "Configurações",
+    profiles_header: "Perfis",
+    status_disconnected: "Desconectado",
+    status_permission_denied: "Sem permissão HID",
+    status_unknown: "Não verificado",
+    status_out_of_sync: "Não sincronizado",
+    status_synced: "Sincronizado",
+    keys_unit: "teclas",
+    global_lighting_title: "Iluminação Global",
+    lighting_effect_label: "Modo de Luz",
+    modes_count: "15 modos",
+    color_mode_label: "Modo de Cor",
+    color_mode_fixed: "Cor Fixa",
+    color_mode_rainbow: "Arco-íris",
+    base_color_label: "Cor Base & Paleta",
+    brightness_label: "Intensidade LED",
+    brightness_off: "Desligado",
+    speed_label: "Cadência",
+    level_prefix: "Nível",
+    action_discard: "Descartar",
+    action_save: "Salvar",
+    action_apply: "Aplicar no Teclado",
+    action_applying: "Aplicando…",
+    card_active_effect: "Efeito Ativo",
+    card_color: "Cor",
+    card_color_per_key: "Por tecla",
+    card_brightness: "Intensidade",
+    card_speed: "Cadência",
+    dismiss: "Fechar",
+    udev_banner_prefix: "Permissão HID negada em",
+    placeholder_coming_soon: "Esta tela será ativada nas próximas entregas.",
+};
+
+const EN_US: Strings = Strings {
+    locale: Locale::EnUs,
+    nav_lighting: "Lighting",
+    nav_per_key: "Per-Key RGB",
+    nav_key_bindings: "Key Bindings",
+    nav_macros: "Macros",
+    nav_settings: "Settings",
+    profiles_header: "Profiles",
+    status_disconnected: "Disconnected",
+    status_permission_denied: "HID Permission Needed",
+    status_unknown: "Unverified",
+    status_out_of_sync: "Out of Sync",
+    status_synced: "Synced",
+    keys_unit: "keys",
+    global_lighting_title: "Global Lighting",
+    lighting_effect_label: "Lighting Effect",
+    modes_count: "15 modes",
+    color_mode_label: "Color Mode",
+    color_mode_fixed: "Fixed Color",
+    color_mode_rainbow: "Rainbow",
+    base_color_label: "Base Color & Palette",
+    brightness_label: "Brightness",
+    brightness_off: "Off",
+    speed_label: "Speed",
+    level_prefix: "Level",
+    action_discard: "Discard",
+    action_save: "Save",
+    action_apply: "Apply to Keyboard",
+    action_applying: "Applying…",
+    card_active_effect: "Active Effect",
+    card_color: "Color",
+    card_color_per_key: "Per-key",
+    card_brightness: "Brightness",
+    card_speed: "Speed",
+    dismiss: "Dismiss",
+    udev_banner_prefix: "HID permission denied on",
+    placeholder_coming_soon: "This screen will be enabled in upcoming milestones.",
+};

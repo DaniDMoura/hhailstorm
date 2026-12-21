@@ -1,0 +1,26 @@
+[package]
+name = "hhailstorm"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+bytemuck.workspace = true
+hhailstorm-core = { path = "../hhailstorm-core" }
+hhailstorm-hid = { path = "../hhailstorm-hid" }
+iced.workspace = true
+image.workspace = true
+libc.workspace = true
+tokio.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+hhailstorm-hid = { path = "../hhailstorm-hid", features = ["test-support"] }
+iced_test.workspace = true
+tempfile.workspace = true

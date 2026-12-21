@@ -1,0 +1,479 @@
+//! Core domain types for Husky Hailstorm 65% ABNT2 host-side configuration.
+//!
+//! Terminology strictly follows `GLOSSARY.md`.
+
+use std::collections::BTreeMap;
+use std::fmt;
+
+use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
+use uuid::Uuid;
+
+use crate::matrix::PhysicalKey;
+
+pub const MAX_BRIGHTNESS: u8 = 4;
+pub const MAX_SPEED: u8 = 4;
+
+/// RGB color serialized as `#RRGGBB` hex for clean human-readable JSON.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct RgbColor {
+    pub r: u8,
+    pub g: u8,
+    pub b: u8,
+}
+
+impl RgbColor {
+    pub const fn new(r: u8, g: u8, b: u8) -> Self {
+        Self { r, g, b }
+    }
+
+    pub fn to_hex(self) -> String {
+        format!("#{:02X}{:02X}{:02X}", self.r, self.g, self.b)
+    }
+
+    pub fn from_hex(s: &str) -> Option<Self> {
+        let hex = s.strip_prefix('#').unwrap_or(s);
+        if hex.len() != 6 || !hex.is_ascii() {
+            return None;
+        }
+        let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
+        let g = u8::from_str_radix(&hex[2..4], 16).ok()?;
+        let b = u8::from_str_radix(&hex[4..6], 16).ok()?;
+        Some(Self { r, g, b })
+    }
+}
+
+impl fmt::Display for RgbColor {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "#{:02X}{:02X}{:02X}", self.r, self.g, self.b)
+    }
+}
+
+impl Serialize for RgbColor {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.to_hex())
+    }
+}
+
+impl<'de> Deserialize<'de> for RgbColor {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let s = String::deserialize(deserializer)?;
+        Self::from_hex(&s)
+            .ok_or_else(|| de::Error::invalid_value(de::Unexpected::Str(&s), &"#RRGGBB hex color"))
+    }
+}
+
+/// 6 curated preset swatches from `docs/design/ui-spec.md` §4.2.
+pub const PRESET_COLORS: [RgbColor; 6] = [
+    RgbColor::new(0xFF, 0xFF, 0xFF), // Pure White
+    RgbColor::new(0x38, 0xBD, 0xF8), // Ice Cyan
+    RgbColor::new(0x63, 0x66, 0xF1), // Electric Indigo
+    RgbColor::new(0xA8, 0x55, 0xF7), // Violet
+    RgbColor::new(0xF4, 0x3F, 0x5E), // Coral Red
+    RgbColor::new(0xF5, 0x9E, 0x0B), // Amber
+];
+
+/// All 15 firmware-verified Lighting Effects for the Husky Hailstorm 65% ABNT2.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LightingEffect {
+    Static,
+    Breath,
+    Wave,
+    Neon,
+    Radar,
+    Reactive,
+    Aurora,
+    Ripple,
+    Twinkle,
+    Custom,
+    Cross,
+    SpeedRespond,
+    AutoRipple,
+    Striation,
+    Fireworks,
+}
+
+impl LightingEffect {
+    pub const ALL: [LightingEffect; 15] = [
+        LightingEffect::Static,
+        LightingEffect::Breath,
+        LightingEffect::Wave,
+        LightingEffect::Neon,
+        LightingEffect::Radar,
+        LightingEffect::Reactive,
+        LightingEffect::Aurora,
+        LightingEffect::Ripple,
+        LightingEffect::Twinkle,
+        LightingEffect::Custom,
+        LightingEffect::Cross,
+        LightingEffect::SpeedRespond,
+        LightingEffect::AutoRipple,
+        LightingEffect::Striation,
+        LightingEffect::Fireworks,
+    ];
+
+    pub const fn wire_id(self) -> u8 {
+        match self {
+            Self::Static => 0,
+            Self::Breath => 1,
+            Self::Wave => 2,
+            Self::Neon => 3,
+            Self::Radar => 4,
+            Self::Reactive => 6,
+            Self::Aurora => 7,
+            Self::Ripple => 8,
+            Self::Twinkle => 9,
+            Self::Custom => 10,
+            Self::Cross => 11,
+            Self::SpeedRespond => 12,
+            Self::AutoRipple => 14,
+            Self::Striation => 15,
+            Self::Fireworks => 16,
+        }
+    }
+
+    pub const fn from_wire_id(id: u8) -> Option<Self> {
+        match id {
+            0 => Some(Self::Static),
+            1 => Some(Self::Breath),
+            2 => Some(Self::Wave),
+            3 => Some(Self::Neon),
+            4 => Some(Self::Radar),
+            6 => Some(Self::Reactive),
+            7 => Some(Self::Aurora),
+            8 => Some(Self::Ripple),
+            9 => Some(Self::Twinkle),
+            10 => Some(Self::Custom),
+            11 => Some(Self::Cross),
+            12 => Some(Self::SpeedRespond),
+            14 => Some(Self::AutoRipple),
+            15 => Some(Self::Striation),
+            16 => Some(Self::Fireworks),
+            _ => None,
+        }
+    }
+
+    pub const fn supports_speed(self) -> bool {
+        !matches!(self, Self::Static | Self::Custom)
+    }
+
+    pub const fn supports_color_mode(self) -> bool {
+        !matches!(self, Self::Static | Self::Custom)
+    }
+
+    pub const fn supports_fixed_color(self) -> bool {
+        !matches!(self, Self::Custom)
+    }
+}
+
+/// Color mode for animated Lighting Effects (`Cor Fixa` vs `Arco-íris`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ColorMode {
+    Fixed,
+    Rainbow,
+}
+
+/// Sparse Per-Key Map assigning individual RGB colors to Physical Keys.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct PerKeyMap(pub BTreeMap<PhysicalKey, RgbColor>);
+
+impl PerKeyMap {
+    pub fn get(&self, key: PhysicalKey) -> Option<RgbColor> {
+        self.0.get(&key).copied()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+/// Complete visual illumination configuration of a Profile.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Lighting {
+    pub effect: LightingEffect,
+    pub brightness: u8,
+    pub speed: u8,
+    pub color_mode: ColorMode,
+    pub color: RgbColor,
+    #[serde(default)]
+    pub per_key: PerKeyMap,
+}
+
+impl Lighting {
+    /// Verified factory baseline Lighting (`Wave`, rainbow, 75% brightness, level 3 speed).
+    pub fn factory_default() -> Self {
+        Self {
+            effect: LightingEffect::Wave,
+            brightness: 3,
+            speed: 2,
+            color_mode: ColorMode::Rainbow,
+            color: PRESET_COLORS[0],
+            per_key: PerKeyMap::default(),
+        }
+    }
+
+    pub const fn is_led_on(&self) -> bool {
+        self.brightness > 0
+    }
+
+    pub const fn clamped_brightness(&self) -> u8 {
+        if self.brightness > MAX_BRIGHTNESS {
+            MAX_BRIGHTNESS
+        } else {
+            self.brightness
+        }
+    }
+
+    pub const fn clamped_speed(&self) -> u8 {
+        if self.speed > MAX_SPEED {
+            MAX_SPEED
+        } else {
+            self.speed
+        }
+    }
+
+    /// Wire `colourful` flag: forced `false` (`0`) on `Static` and `Custom`.
+    pub const fn effective_colourful(&self) -> bool {
+        self.effect.supports_color_mode() && matches!(self.color_mode, ColorMode::Rainbow)
+    }
+}
+
+/// Active modifier layer on the Keyboard.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Layer {
+    Base,
+    Fn,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MouseAction {
+    LeftClick,
+    RightClick,
+    MiddleClick,
+    Back,
+    Forward,
+    WheelUp,
+    WheelDown,
+}
+
+/// Assigned action for a Physical Key on a Layer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum KeyBinding {
+    Default,
+    Standard { usage: u8 },
+    Combo { modifiers: Vec<u8>, usage: u8 },
+    Fn,
+    Media { code: u8 },
+    Mouse { action: MouseAction },
+    Macro { macro_id: Uuid },
+    Disabled,
+}
+
+/// Sparse overrides of non-default Key Bindings keyed by semantic Physical Key slug.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct LayerMap(pub BTreeMap<PhysicalKey, KeyBinding>);
+
+impl LayerMap {
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum PlaybackMode {
+    PlayOnce,
+    Repeat { count: u8 },
+    Toggle,
+    WhileHeld,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum MacroInput {
+    Key { usage: u8 },
+    Mouse { button: u8 },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MacroEvent {
+    pub input: MacroInput,
+    pub pressed: bool,
+    pub delay_ms: u16,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Macro {
+    pub id: Uuid,
+    pub name: String,
+    pub playback_mode: PlaybackMode,
+    pub events: Vec<MacroEvent>,
+}
+
+/// Shared host-side collection of named Macros available to any Profile.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct MacroLibrary(pub Vec<Macro>);
+
+impl MacroLibrary {
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+/// Named host-side configuration bundling Lighting, Base/FN Layers, and Macro references.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Profile {
+    pub id: Uuid,
+    pub name: String,
+    pub lighting: Lighting,
+    #[serde(default)]
+    pub base_layer: LayerMap,
+    #[serde(default)]
+    pub fn_layer: LayerMap,
+}
+
+impl Profile {
+    pub fn factory_default(name: impl Into<String>) -> Self {
+        Self {
+            id: Uuid::new_v4(),
+            name: name.into(),
+            lighting: Lighting::factory_default(),
+            base_layer: LayerMap::default(),
+            fn_layer: LayerMap::default(),
+        }
+    }
+}
+
+/// In-memory working copy of the active Profile holding unsaved edits.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Draft {
+    saved: Profile,
+    working: Profile,
+    last_nonzero_brightness: u8,
+}
+
+impl Draft {
+    pub fn new(profile: Profile) -> Self {
+        let last_nonzero_brightness = if profile.lighting.brightness > 0 {
+            profile.lighting.clamped_brightness()
+        } else {
+            3
+        };
+        Self {
+            working: profile.clone(),
+            saved: profile,
+            last_nonzero_brightness,
+        }
+    }
+
+    pub fn saved(&self) -> &Profile {
+        &self.saved
+    }
+
+    pub fn working(&self) -> &Profile {
+        &self.working
+    }
+
+    pub fn working_mut(&mut self) -> &mut Profile {
+        &mut self.working
+    }
+
+    pub fn is_dirty(&self) -> bool {
+        self.working != self.saved
+    }
+
+    pub fn set_brightness(&mut self, brightness: u8) {
+        let clamped = brightness.min(MAX_BRIGHTNESS);
+        if clamped > 0 {
+            self.last_nonzero_brightness = clamped;
+        }
+        self.working.lighting.brightness = clamped;
+    }
+
+    pub fn set_led_power(&mut self, on: bool) {
+        if on {
+            if self.working.lighting.brightness == 0 {
+                self.working.lighting.brightness =
+                    self.last_nonzero_brightness.clamp(1, MAX_BRIGHTNESS);
+            }
+        } else {
+            if self.working.lighting.brightness > 0 {
+                self.last_nonzero_brightness = self.working.lighting.clamped_brightness();
+            }
+            self.working.lighting.brightness = 0;
+        }
+    }
+
+    pub fn discard(&mut self) {
+        self.working = self.saved.clone();
+        if self.working.lighting.brightness > 0 {
+            self.last_nonzero_brightness = self.working.lighting.clamped_brightness();
+        }
+    }
+
+    pub fn mark_saved(&mut self) {
+        self.saved = self.working.clone();
+    }
+}
+
+/// Relationship between the active Profile on the host and the Keyboard's onboard memory.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SyncState {
+    Disconnected,
+    Unknown,
+    OutOfSync,
+    Synced,
+}
+
+/// Supported UI locales (`pt-BR` and `en-US`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Locale {
+    #[serde(rename = "pt-BR")]
+    PtBr,
+    #[serde(rename = "en-US")]
+    EnUs,
+}
+
+impl Locale {
+    pub fn detect_from_env() -> Self {
+        Self::detect_from_vars(
+            std::env::var("LC_ALL").ok().as_deref(),
+            std::env::var("LC_MESSAGES").ok().as_deref(),
+            std::env::var("LANG").ok().as_deref(),
+        )
+    }
+
+    pub fn detect_from_vars(
+        lc_all: Option<&str>,
+        lc_messages: Option<&str>,
+        lang: Option<&str>,
+    ) -> Self {
+        let candidate = [lc_all, lc_messages, lang]
+            .into_iter()
+            .flatten()
+            .find(|v| !v.trim().is_empty());
+
+        match candidate {
+            Some(val) if val.to_ascii_lowercase().starts_with("pt") => Self::PtBr,
+            _ => Self::EnUs,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LastApplied {
+    pub profile_id: Uuid,
+    pub applied_at: String,
+}
