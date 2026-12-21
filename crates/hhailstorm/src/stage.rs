@@ -502,6 +502,24 @@ fn rgb_to_lit_iced(c: RgbColor) -> Option<Color> {
     }
 }
 
+/// Per-Key RGB stage preview colors for Screen 2 (`RGB per-key`).
+///
+/// Always renders the Profile's saved `PerKeyMap` (even while another Lighting Effect is
+/// active for passive inspection). When `brightness == 0`, renders a `35%` dimmed preview
+/// so users can continue editing while physical LEDs are off.
+pub fn per_key_preview_colors(lighting: &Lighting) -> ([Option<Color>; PHYSICAL_KEY_COUNT], f32) {
+    let mut colors = [None; PHYSICAL_KEY_COUNT];
+    for meta in &PHYSICAL_KEYS {
+        colors[meta.index] = lighting.per_key.get(meta.key).and_then(rgb_to_lit_iced);
+    }
+    let brightness = if lighting.brightness == 0 {
+        0.35
+    } else {
+        f32::from(lighting.clamped_brightness()) / 4.0
+    };
+    (colors, brightness)
+}
+
 /// Representative static preview colors for Screen 1 (`Iluminação`, zero idle animation ticks).
 pub fn preview_colors(lighting: &Lighting) -> ([Option<Color>; PHYSICAL_KEY_COUNT], f32) {
     if lighting.brightness == 0 {

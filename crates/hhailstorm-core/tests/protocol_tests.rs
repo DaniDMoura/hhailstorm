@@ -1,9 +1,11 @@
 use hhailstorm_core::domain::{
-    ColorMode, Draft, Lighting, LightingEffect, Locale, PRESET_COLORS, Profile, RgbColor,
+    ColorMode, Draft, Lighting, LightingEffect, Locale, PRESET_COLORS, PerKeyMap, Profile, RgbColor,
 };
+use hhailstorm_core::matrix::{PHYSICAL_KEYS, PhysicalKey, UNUSED_SLOTS};
 use hhailstorm_core::protocol::{
-    Opcode, REPORT_LEN, encode_effects_query, encode_firmware_query, encode_lighting,
-    parse_effects_reply, parse_firmware_reply,
+    Opcode, PER_KEY_PACKET_COUNT, REPORT_LEN, encode_effects_query, encode_firmware_query,
+    encode_lighting, encode_lighting_sequence, encode_per_key_rgb, parse_effects_reply,
+    parse_firmware_reply,
 };
 
 #[test]
@@ -249,4 +251,96 @@ fn all_15_lighting_effects_have_expected_wire_ids_and_capabilities() {
     assert!(LightingEffect::Neon.supports_color_mode());
     assert!(LightingEffect::Neon.supports_speed());
     assert!(LightingEffect::Neon.supports_fixed_color());
+}
+
+#[test]
+fn per_key_0x09_encodes_eight_packets_with_iso_enter_and_63_zeroed_unused_slots() {
+    let mut map = PerKeyMap::default();
+    map.set(PhysicalKey::Esc, RgbColor::new(0x11, 0x22, 0x33)); // pos 22 -> n=1, slot 4, bytes 18..21
+    map.set(PhysicalKey::Enter, RgbColor::new(0xAA, 0xBB, 0xCC)); // (3,14) pos 80 -> n=4, slot 8, bytes 30..33
+    map.set(PhysicalKey::Right, RgbColor::new(0xFE, 0xDC, 0xBA)); // pos 126 -> n=7, slot 0, bytes 6..9
+    map.set(PhysicalKey::Space, RgbColor::BLACK); // black omitted
+
+    assert_eq!(map.lit_count(), 3);
+    assert_eq!(map.get(PhysicalKey::Space), None);
+    assert_eq!(map.color_or_black(PhysicalKey::Space), RgbColor::BLACK);
+
+    let packets = encode_per_key_rgb(&map);
+    assert_eq!(packets.len(), PER_KEY_PACKET_COUNT);
+    assert_eq!(PER_KEY_PACKET_COUNT, 8);
+
+    for (n, report) in packets.iter().enumerate() {
+        assert_eq!(report.opcode(), Opcode::PerKeyRgb);
+        let b = report.as_bytes();
+        let expected_len: usize = if n < 7 { 54 } else { 18 };
+        assert_eq!(b[0], 0x01);
+        assert_eq!(b[1], 0x09);
+        assert_eq!(b[2], 0x00); // slot = 0
+        assert_eq!(b[3], 0x00);
+        assert_eq!(b[4], n as u8);
+        assert_eq!(b[5], expected_len as u8);
+        assert!(
+            b[6 + expected_len..].iter().all(|&v| v == 0),
+            "trailing bytes must be zero in packet {n}"
+        );
+    }
+
+    assert_eq!(&packets[1].as_bytes()[18..21], &[0x11, 0x22, 0x33]);
+    assert_eq!(&packets[4].as_bytes()[30..33], &[0xAA, 0xBB, 0xCC]);
+    assert_eq!(&packets[7].as_bytes()[6..9], &[0xFE, 0xDC, 0xBA]);
+
+    // Fill all 69 Physical Keys and verify all 63 unused matrix slots remain strictly [0, 0, 0]
+    let mut full = PerKeyMap::default();
+    full.fill_all(RgbColor::new(0xFF, 0x80, 0x40));
+    assert_eq!(full.lit_count(), PHYSICAL_KEYS.len());
+
+    let full_packets = encode_per_key_rgb(&full);
+    for &unused_pos in &UNUSED_SLOTS {
+        let pkt = usize::from(unused_pos) / 18;
+        let offset = 6 + (usize::from(unused_pos) % 18) * 3;
+        assert_eq!(
+            &full_packets[pkt].as_bytes()[offset..offset + 3],
+            &[0, 0, 0],
+            "unused matrix slot {unused_pos} must stay [0, 0, 0]"
+        );
+    }
+    for meta in &PHYSICAL_KEYS {
+        let pkt = usize::from(meta.pos) / 18;
+        let offset = 6 + (usize::from(meta.pos) % 18) * 3;
+        assert_eq!(
+            &full_packets[pkt].as_bytes()[offset..offset + 3],
+            &[0xFF, 0x80, 0x40],
+            "mapped physical key {} (pos {}) must carry fill RGB",
+            meta.slug,
+            meta.pos
+        );
+    }
+}
+
+#[test]
+fn lighting_sequence_emits_eight_0x09_then_0x07_for_custom_and_single_0x07_otherwise() {
+    let mut custom = Lighting::factory_default();
+    custom.effect = LightingEffect::Custom;
+    custom.brightness = 4;
+    custom
+        .per_key
+        .set(PhysicalKey::Enter, RgbColor::new(0x38, 0xBD, 0xF8));
+
+    let seq = encode_lighting_sequence(&custom, 0xABCD);
+    assert_eq!(seq.len(), 9);
+    for (n, report) in seq[..8].iter().enumerate() {
+        assert_eq!(report.opcode(), Opcode::PerKeyRgb);
+        assert_eq!(report.as_bytes()[4], n as u8);
+    }
+    assert_eq!(seq[8].opcode(), Opcode::Lighting);
+    assert_eq!(seq[8].as_bytes()[6], 10); // Custom
+    assert_eq!(seq[8].as_bytes()[7], 4); // brightness
+    assert_eq!(seq[8].as_bytes()[16], 0); // colourful forced 0
+    assert_eq!(&seq[8].as_bytes()[62..64], &[0x00, 0x00]); // ms forced 0
+
+    let wave = Lighting::factory_default();
+    let wave_seq = encode_lighting_sequence(&wave, 0x1234);
+    assert_eq!(wave_seq.len(), 1);
+    assert_eq!(wave_seq[0].opcode(), Opcode::Lighting);
+    assert_eq!(&wave_seq[0].as_bytes()[62..64], &[0x12, 0x34]);
 }

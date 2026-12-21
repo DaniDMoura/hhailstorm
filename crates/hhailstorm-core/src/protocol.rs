@@ -4,10 +4,13 @@
 //! with a closed `Opcode` variant (`0x07`, `0x09`, `0x0A`, `0x0D`, `0x18`, `0x19`), making
 //! unverified / MCU-hanging opcodes unrepresentable at compile time.
 
-use crate::domain::{Lighting, LightingEffect};
+use crate::domain::{Lighting, LightingEffect, PerKeyMap};
+use crate::matrix::{MATRIX_SLOTS, PHYSICAL_KEYS};
 
 pub const REPORT_LEN: usize = 64;
 pub const REPORT_ID: u8 = 0x01;
+pub const PER_KEY_PACKET_COUNT: usize = 8;
+const PER_KEY_SLOTS_PER_PACKET: usize = 18;
 
 pub const VENDOR_ID: u16 = 0x4A4C;
 pub const PRODUCT_ID: u16 = 0xE987;
@@ -110,6 +113,53 @@ pub fn encode_lighting(lighting: &Lighting, epoch_ms_low16: u16) -> VerifiedRepo
     buf[63] = ms_lo;
 
     VerifiedReport::new(Opcode::Lighting, buf)
+}
+
+/// Encodes all 8 `0x09` Per-Key RGB packets covering the 132-slot matrix (`slot = 0`).
+///
+/// Verified wire layout:
+/// - `n = 0..=6`: `len = 54` (`18` slots × 3 RGB bytes)
+/// - `n = 7`: `len = 18` (`6` slots × 3 RGB bytes)
+/// - All 63 unused matrix slots are guaranteed `[0, 0, 0]`.
+pub fn encode_per_key_rgb(map: &PerKeyMap) -> [VerifiedReport; PER_KEY_PACKET_COUNT] {
+    let mut matrix = [[0u8; 3]; MATRIX_SLOTS];
+    for meta in &PHYSICAL_KEYS {
+        if let Some(color) = map.get(meta.key) {
+            matrix[usize::from(meta.pos)] = [color.r, color.g, color.b];
+        }
+    }
+
+    std::array::from_fn(|n| {
+        let start = n * PER_KEY_SLOTS_PER_PACKET;
+        let count = (MATRIX_SLOTS - start).min(PER_KEY_SLOTS_PER_PACKET);
+        let payload_len = count * 3;
+        let mut buf = [0u8; REPORT_LEN];
+        buf[2] = 0x00; // slot = 0 (live-verified onboard slot)
+        buf[3] = 0x00;
+        buf[4] = n as u8;
+        buf[5] = payload_len as u8;
+
+        for (slot_idx, rgb) in matrix[start..start + count].iter().enumerate() {
+            let offset = 6 + slot_idx * 3;
+            buf[offset..offset + 3].copy_from_slice(rgb);
+        }
+
+        VerifiedReport::new(Opcode::PerKeyRgb, buf)
+    })
+}
+
+/// Encodes the complete Lighting packet sequence:
+/// - `Custom (10)`: 8× `0x09` Per-Key RGB packets followed by `0x07` (`type = 10, ms = 0`)
+/// - All other 14 effects: single `0x07` packet
+pub fn encode_lighting_sequence(lighting: &Lighting, epoch_ms_low16: u16) -> Vec<VerifiedReport> {
+    if lighting.effect == LightingEffect::Custom {
+        let mut reports = Vec::with_capacity(PER_KEY_PACKET_COUNT + 1);
+        reports.extend_from_slice(&encode_per_key_rgb(&lighting.per_key));
+        reports.push(encode_lighting(lighting, 0));
+        reports
+    } else {
+        vec![encode_lighting(lighting, epoch_ms_low16)]
+    }
 }
 
 /// Parsed response to a `0x0D` firmware info query.
