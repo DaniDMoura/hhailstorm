@@ -104,6 +104,18 @@ pub fn card_container(_theme: &Theme) -> container::Style {
     }
 }
 
+pub fn inspector_card_container(_theme: &Theme) -> container::Style {
+    container::Style {
+        background: Some(AG_CARD.into()),
+        border: Border {
+            color: Color::TRANSPARENT,
+            width: 0.0,
+            radius: 8.0.into(),
+        },
+        ..Default::default()
+    }
+}
+
 pub fn pill_container(_theme: &Theme) -> container::Style {
     container::Style {
         background: Some(AG_CARD.into()),
@@ -123,6 +135,27 @@ pub fn error_banner_container(_theme: &Theme) -> container::Style {
         ),
         border: Border {
             color: Color::from_rgba(248.0 / 255.0, 113.0 / 255.0, 113.0 / 255.0, 0.45),
+            width: 1.0,
+            radius: 8.0.into(),
+        },
+        ..Default::default()
+    }
+}
+
+pub fn warn_banner_container(_theme: &Theme) -> container::Style {
+    container::Style {
+        background: Some(
+            Color {
+                a: 0.10,
+                ..STATUS_WARN
+            }
+            .into(),
+        ),
+        border: Border {
+            color: Color {
+                a: 0.40,
+                ..STATUS_WARN
+            },
             width: 1.0,
             radius: 8.0.into(),
         },

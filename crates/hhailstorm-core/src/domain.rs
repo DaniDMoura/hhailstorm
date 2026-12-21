@@ -8,7 +8,7 @@ use std::fmt;
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 use uuid::Uuid;
 
-use crate::matrix::PhysicalKey;
+use crate::matrix::{PHYSICAL_KEYS, PhysicalKey};
 
 pub const MAX_BRIGHTNESS: u8 = 4;
 pub const MAX_SPEED: u8 = 4;
@@ -22,8 +22,14 @@ pub struct RgbColor {
 }
 
 impl RgbColor {
+    pub const BLACK: Self = Self::new(0, 0, 0);
+
     pub const fn new(r: u8, g: u8, b: u8) -> Self {
         Self { r, g, b }
+    }
+
+    pub const fn is_black(self) -> bool {
+        self.r == 0 && self.g == 0 && self.b == 0
     }
 
     pub fn to_hex(self) -> String {
@@ -175,17 +181,83 @@ pub enum ColorMode {
 }
 
 /// Sparse Per-Key Map assigning individual RGB colors to Physical Keys.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(transparent)]
+///
+/// Invariant: `#000000` (unlit) keys are omitted from the map and from JSON serialization.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PerKeyMap(pub BTreeMap<PhysicalKey, RgbColor>);
 
 impl PerKeyMap {
     pub fn get(&self, key: PhysicalKey) -> Option<RgbColor> {
-        self.0.get(&key).copied()
+        self.0.get(&key).copied().filter(|c| !c.is_black())
+    }
+
+    pub fn color_or_black(&self, key: PhysicalKey) -> RgbColor {
+        self.get(key).unwrap_or(RgbColor::BLACK)
+    }
+
+    /// Sets a key's RGB color (removing it when `#000000`). Returns `true` if the map changed.
+    pub fn set(&mut self, key: PhysicalKey, color: RgbColor) -> bool {
+        if color.is_black() {
+            self.0.remove(&key).is_some()
+        } else {
+            self.0.insert(key, color) != Some(color)
+        }
+    }
+
+    /// Clears all keys to `#000000`. Returns `true` if any key was lit.
+    pub fn clear(&mut self) -> bool {
+        if self.is_empty() {
+            self.0.clear();
+            false
+        } else {
+            self.0.clear();
+            true
+        }
+    }
+
+    /// Paints all 69 Physical Keys with `color` (or clears when `#000000`).
+    /// Returns `true` if the map changed.
+    pub fn fill_all(&mut self, color: RgbColor) -> bool {
+        if color.is_black() {
+            return self.clear();
+        }
+        let mut changed = false;
+        for meta in &PHYSICAL_KEYS {
+            if self.0.insert(meta.key, color) != Some(color) {
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    pub fn lit_count(&self) -> usize {
+        self.0.values().filter(|c| !c.is_black()).count()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.lit_count() == 0
+    }
+}
+
+impl Serialize for PerKeyMap {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let len = self.lit_count();
+        let mut map = serializer.serialize_map(Some(len))?;
+        for (&key, &color) in &self.0 {
+            if !color.is_black() {
+                map.serialize_entry(&key, &color)?;
+            }
+        }
+        map.end()
+    }
+}
+
+impl<'de> Deserialize<'de> for PerKeyMap {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let mut raw = BTreeMap::<PhysicalKey, RgbColor>::deserialize(deserializer)?;
+        raw.retain(|_, color| !color.is_black());
+        Ok(Self(raw))
     }
 }
 

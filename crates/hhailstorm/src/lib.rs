@@ -4,6 +4,7 @@ pub mod app;
 pub mod assets;
 pub mod color_picker;
 pub mod i18n;
+pub mod per_key;
 pub mod platform;
 pub mod stage;
 pub mod stage_shader;

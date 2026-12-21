@@ -1,15 +1,17 @@
-//! Main Elm application state, 3-column dark studio shell, and Screen 1 (`Iluminação`).
+//! Main Elm application state, 3-column dark studio shell, and Screens 1–2 (`Iluminação` & `RGB per-key`).
 
 use hhailstorm_core::domain::{
-    ColorMode, Draft, Lighting, LightingEffect, Locale, MAX_BRIGHTNESS, MAX_SPEED, SyncState,
+    ColorMode, Draft, Lighting, LightingEffect, Locale, MAX_BRIGHTNESS, MAX_SPEED, RgbColor,
+    SyncState,
 };
+use hhailstorm_core::matrix::PhysicalKey;
 use hhailstorm_core::storage::ProfileStore;
 use hhailstorm_hid::transport::HardwareConnection;
 use hhailstorm_hid::worker::{HardwareEvent, HardwareHandle, PreviewMode};
 use iced::clipboard;
 use iced::keyboard::{self, Key, Modifiers, key::Named};
 use iced::widget::{
-    Canvas, button, column, container, image, row, scrollable, shader as shader_widget, slider,
+    Canvas, Id, button, column, container, image, row, scrollable, shader as shader_widget, slider,
     space, stack, text, toggler,
 };
 use iced::{Alignment, Color, Element, Fill, Length, Padding, Subscription, Task, Theme};
@@ -17,15 +19,18 @@ use iced::{Alignment, Color, Element, Fill, Length, Padding, Subscription, Task,
 use crate::assets::{APP_VERSION, STAGE_PHOTO_PNG};
 use crate::color_picker::{self, ColorPickerEvent, ColorPickerLabels, ColorPickerState};
 use crate::i18n::Strings;
+use crate::per_key::{self, PerKeyState, PerKeyTool, QuickZone};
 use crate::stage::{
     KeyOverlay, StageCanvas, StageEvent, StageInteractionMode, StageSelection, empty_overlays,
-    preview_colors,
+    per_key_preview_colors, preview_colors,
 };
 use crate::stage_shader::StageShaderProgram;
 use crate::theme::{
     self, AG_TEXT, AG_TEXT_MUTED, FONT_MONO, FONT_UI, FONT_UI_MEDIUM, FONT_UI_SEMIBOLD,
     STATUS_ERROR, STATUS_SYNCED, STATUS_WARN,
 };
+
+pub const STAGE_CANVAS_ID: &str = "keyboard-stage-canvas";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Screen {
@@ -82,6 +87,12 @@ pub enum Message {
     SelectEffect(LightingEffect),
     SelectColorMode(ColorMode),
     ColorPicker(ColorPickerEvent),
+    ActivateCustomEffect,
+    SelectPerKeyTool(PerKeyTool),
+    SelectQuickZone(QuickZone),
+    PerKeyColorPicker(ColorPickerEvent),
+    ClearAllPerKey,
+    FillAllPerKey,
     ToggleLedPower(bool),
     SetBrightness(u8),
     SetSpeed(u8),
@@ -113,6 +124,8 @@ pub struct App {
     udev_command_copied: bool,
     photo_handle: image::Handle,
     lighting_color_picker: ColorPickerState,
+    per_key: PerKeyState,
+    stage_hovered: Option<PhysicalKey>,
     stage_selection: StageSelection,
     stage_overlays: [KeyOverlay; hhailstorm_core::matrix::PHYSICAL_KEY_COUNT],
 }
@@ -140,6 +153,8 @@ impl App {
             udev_command_copied: false,
             photo_handle: image::Handle::from_bytes(STAGE_PHOTO_PNG),
             lighting_color_picker: ColorPickerState::new(initial_color, false),
+            per_key: PerKeyState::default(),
+            stage_hovered: None,
             stage_selection: StageSelection::new(),
             stage_overlays: empty_overlays(),
         }
@@ -187,6 +202,22 @@ impl App {
         self.lighting_color_picker.is_expanded()
     }
 
+    pub fn is_per_key_color_picker_expanded(&self) -> bool {
+        self.per_key.color_picker.is_expanded()
+    }
+
+    pub fn per_key_tool(&self) -> PerKeyTool {
+        self.per_key.tool
+    }
+
+    pub fn per_key_brush_color(&self) -> RgbColor {
+        self.per_key.brush_color()
+    }
+
+    pub fn stage_selection(&self) -> &StageSelection {
+        &self.stage_selection
+    }
+
     fn can_apply(&self) -> bool {
         matches!(self.connection, HardwareConnection::Connected(_)) && !self.applying
     }
@@ -232,10 +263,11 @@ impl App {
     }
 
     fn start_apply(&mut self, strategy: ApplyStrategy) {
-        // Disk-save-before-write invariant: persist Draft before sending 0x07.
+        // Disk-save-before-write invariant: persist Draft before sending hardware packets.
         if self.persist_draft() {
             self.applying = true;
             self.apply_error = None;
+            self.stage_hovered = None;
             let lighting = self.draft.working().lighting.clone();
             self.pending_apply_lighting = Some(lighting.clone());
             match strategy {
@@ -245,11 +277,61 @@ impl App {
         }
     }
 
+    /// Ensures `LightingEffect::Custom` is active before applying a per-key mutation,
+    /// then refreshes sync state and dispatches Live Preview if anything changed.
+    fn apply_per_key_mutation(
+        &mut self,
+        preview_mode: PreviewMode,
+        mutate: impl FnOnce(&mut hhailstorm_core::domain::PerKeyMap) -> bool,
+    ) {
+        let lighting = &mut self.draft.working_mut().lighting;
+        let effect_changed = lighting.effect != LightingEffect::Custom;
+        if effect_changed {
+            lighting.effect = LightingEffect::Custom;
+        }
+        let map_changed = mutate(&mut lighting.per_key);
+        if effect_changed || map_changed {
+            self.refresh_sync_after_lighting_edit();
+            self.send_live_preview(preview_mode);
+        }
+    }
+
+    fn clear_stage_selection(&mut self) {
+        self.stage_selection.clear();
+        self.per_key.active_zone = None;
+    }
+
+    /// Direct brush painting or erasing clears any active Quick Zone / multi-selection so
+    /// subsequent color changes adjust the brush without overwriting previously painted or
+    /// erased keys.
+    fn paint_or_erase_stage_key(&mut self, key: PhysicalKey, erase: bool) {
+        let color = if erase {
+            RgbColor::BLACK
+        } else {
+            self.per_key.brush_color()
+        };
+        self.clear_stage_selection();
+        self.apply_per_key_mutation(PreviewMode::Debounced, |map| map.set(key, color));
+    }
+
+    fn apply_active_per_key_tool(&mut self, key: PhysicalKey, allow_eyedropper: bool) {
+        match self.per_key.tool {
+            PerKeyTool::Paint => self.paint_or_erase_stage_key(key, false),
+            PerKeyTool::Erase => self.paint_or_erase_stage_key(key, true),
+            PerKeyTool::Eyedropper if allow_eyedropper => {
+                let sampled = self.draft.working().lighting.per_key.color_or_black(key);
+                self.per_key.sample_color(sampled);
+            }
+            PerKeyTool::Eyedropper => {}
+        }
+    }
+
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::SelectScreen(screen) => {
                 if !self.applying {
                     self.screen = screen;
+                    self.stage_hovered = None;
                     let _ = self.lighting_color_picker.collapse();
                 }
             }
@@ -278,13 +360,64 @@ impl App {
                 }
             }
             Message::ColorPicker(ev) => {
+                let preview_mode = color_picker_preview_mode(&ev);
                 if !self.applying
                     && let Some(color) = self.lighting_color_picker.update(ev)
                     && self.draft.working().lighting.color != color
                 {
                     self.draft.working_mut().lighting.color = color;
                     self.refresh_sync_after_lighting_edit();
+                    self.send_live_preview(preview_mode);
+                }
+            }
+            Message::ActivateCustomEffect => {
+                if !self.applying && self.draft.working().lighting.effect != LightingEffect::Custom
+                {
+                    self.draft.working_mut().lighting.effect = LightingEffect::Custom;
+                    self.refresh_sync_after_lighting_edit();
                     self.send_live_preview(PreviewMode::Immediate);
+                }
+            }
+            Message::SelectPerKeyTool(tool) => {
+                if !self.applying {
+                    self.per_key.tool = tool;
+                }
+            }
+            Message::SelectQuickZone(zone) => {
+                if !self.applying {
+                    self.stage_selection
+                        .select_keys(zone.keys().iter().copied());
+                    self.per_key.active_zone = Some(zone);
+                }
+            }
+            Message::PerKeyColorPicker(ev) => {
+                let preview_mode = color_picker_preview_mode(&ev);
+                if !self.applying
+                    && let Some(color) = self.per_key.color_picker.update(ev)
+                    && !self.stage_selection.is_empty()
+                {
+                    let keys: Vec<PhysicalKey> =
+                        self.stage_selection.keys().iter().copied().collect();
+                    self.apply_per_key_mutation(preview_mode, |map| {
+                        let mut changed = false;
+                        for key in keys {
+                            if map.set(key, color) {
+                                changed = true;
+                            }
+                        }
+                        changed
+                    });
+                }
+            }
+            Message::ClearAllPerKey => {
+                if !self.applying {
+                    self.apply_per_key_mutation(PreviewMode::Immediate, |map| map.clear());
+                }
+            }
+            Message::FillAllPerKey => {
+                if !self.applying {
+                    let color = self.per_key.brush_color();
+                    self.apply_per_key_mutation(PreviewMode::Immediate, |map| map.fill_all(color));
                 }
             }
             Message::ToggleLedPower(on) => {
@@ -321,6 +454,7 @@ impl App {
                     self.lighting_color_picker
                         .sync_external(self.draft.working().lighting.color);
                     let _ = self.lighting_color_picker.collapse();
+                    self.stage_hovered = None;
                     self.refresh_sync_after_lighting_edit();
                     if lighting_changed && self.can_live_preview() {
                         self.hardware.preview_lighting(
@@ -365,9 +499,15 @@ impl App {
             Message::Shortcut(Shortcut::Apply) => {
                 return self.update(Message::ApplyToKeyboard);
             }
-            Message::Shortcut(Shortcut::Escape) => {
-                let _ = self.lighting_color_picker.collapse();
-            }
+            Message::Shortcut(Shortcut::Escape) => match self.screen {
+                Screen::Lighting => {
+                    let _ = self.lighting_color_picker.collapse();
+                }
+                Screen::PerKeyRgb if !self.per_key.color_picker.collapse() => {
+                    self.clear_stage_selection();
+                }
+                _ => {}
+            },
             Message::HardwareEvent(event) => match event {
                 HardwareEvent::ConnectionChanged(conn) => {
                     if !matches!(conn, HardwareConnection::PermissionDenied(_)) {
@@ -427,12 +567,49 @@ impl App {
                         };
                 }
             },
-            Message::StageEvent(StageEvent::StageClicked) => {
-                if !self.applying {
-                    self.screen = Screen::PerKeyRgb;
+            Message::StageEvent(event) => {
+                if self.applying {
+                    return Task::none();
+                }
+                match (self.screen, event) {
+                    (Screen::Lighting, StageEvent::StageClicked) => {
+                        self.screen = Screen::PerKeyRgb;
+                        self.stage_hovered = None;
+                        let _ = self.lighting_color_picker.collapse();
+                    }
+                    (Screen::PerKeyRgb, StageEvent::HoverChanged(hovered)) => {
+                        self.stage_hovered = hovered;
+                    }
+                    (Screen::PerKeyRgb, StageEvent::BackgroundClicked) => {
+                        self.clear_stage_selection();
+                    }
+                    (
+                        Screen::PerKeyRgb,
+                        StageEvent::KeyClicked {
+                            key,
+                            shift,
+                            right_button,
+                        },
+                    ) => {
+                        if right_button {
+                            self.paint_or_erase_stage_key(key, true);
+                        } else if shift {
+                            self.stage_selection.click(key, true);
+                            self.per_key.active_zone = None;
+                        } else {
+                            self.apply_active_per_key_tool(key, true);
+                        }
+                    }
+                    (Screen::PerKeyRgb, StageEvent::DragKey { key, erase }) => {
+                        if erase {
+                            self.paint_or_erase_stage_key(key, true);
+                        } else {
+                            self.apply_active_per_key_tool(key, false);
+                        }
+                    }
+                    _ => {}
                 }
             }
-            Message::StageEvent(_) => {}
             Message::DismissBanner => {
                 self.apply_error = None;
                 self.storage_error = None;
@@ -735,17 +912,68 @@ impl App {
             stage_col = stage_col.push(banner);
         }
 
+        let is_per_key = self.screen == Screen::PerKeyRgb;
+        let lighting = &self.draft.working().lighting;
+
+        if is_per_key && lighting.effect != LightingEffect::Custom {
+            let mut activate_btn = button(
+                text(s.per_key_banner_activate)
+                    .size(11)
+                    .font(FONT_UI_MEDIUM),
+            )
+            .padding(Padding::from([5, 10]))
+            .style(theme::secondary_button(!self.applying));
+            if !self.applying {
+                activate_btn = activate_btn.on_press(Message::ActivateCustomEffect);
+            }
+
+            let passive_banner = container(
+                row![
+                    text(s.per_key_passive_banner(lighting.effect))
+                        .size(12)
+                        .font(FONT_UI_MEDIUM)
+                        .color(STATUS_WARN),
+                    space::horizontal(),
+                    activate_btn,
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center)
+                .width(Fill),
+            )
+            .width(Fill)
+            .padding(Padding::from([8, 12]))
+            .style(theme::warn_banner_container);
+            stage_col = stage_col.push(passive_banner);
+        }
+
         // Photo-overlay keyboard stage (WGSL shader + automatic tiny-skia CPU fallback)
-        let (colors, brightness) = preview_colors(&self.draft.working().lighting);
-        let stage_mode = if !self.applying
-            && self.screen == Screen::Lighting
-            && self.draft.working().lighting.effect == LightingEffect::Custom
-        {
-            StageInteractionMode::ClickToEdit
+        let ((colors, brightness), stage_mode, hovered, selected) = if is_per_key {
+            let mode = if self.applying {
+                StageInteractionMode::Passive
+            } else if self.per_key.tool == PerKeyTool::Eyedropper {
+                StageInteractionMode::Eyedropper
+            } else {
+                StageInteractionMode::PaintDrag
+            };
+            (
+                per_key_preview_colors(lighting),
+                mode,
+                self.stage_hovered,
+                self.stage_selection.keys(),
+            )
         } else {
-            StageInteractionMode::Passive
+            let mode = if !self.applying
+                && self.screen == Screen::Lighting
+                && lighting.effect == LightingEffect::Custom
+            {
+                StageInteractionMode::ClickToEdit
+            } else {
+                StageInteractionMode::Passive
+            };
+            (preview_colors(lighting), mode, None, empty_selection_keys())
         };
-        let stage_visual = stack![
+
+        let mut stage_layers = stack![
             shader_widget(StageShaderProgram { colors, brightness })
                 .width(Fill)
                 .height(Fill),
@@ -755,8 +983,8 @@ impl App {
                     colors,
                     brightness,
                     mode: stage_mode,
-                    hovered: None,
-                    selected: self.stage_selection.keys(),
+                    hovered,
+                    selected,
                     overlays: &self.stage_overlays,
                 })
                 .width(Fill)
@@ -767,7 +995,37 @@ impl App {
         .width(Fill)
         .height(Fill);
 
-        stage_col = stage_col.push(stage_visual);
+        if is_per_key && !lighting.is_led_on() {
+            let leds_off_chip = container(
+                container(
+                    row![
+                        text("●").size(9).color(STATUS_WARN),
+                        text(s.per_key_leds_off_indicator)
+                            .size(11)
+                            .font(FONT_MONO)
+                            .color(AG_TEXT_MUTED),
+                    ]
+                    .spacing(6)
+                    .align_y(Alignment::Center),
+                )
+                .padding(Padding::from([4, 10]))
+                .style(theme::pill_container),
+            )
+            .width(Fill)
+            .height(Fill)
+            .padding(Padding::from([8, 8]))
+            .align_x(Alignment::End)
+            .align_y(Alignment::Start);
+
+            stage_layers = stage_layers.push(leds_off_chip);
+        }
+
+        stage_col = stage_col.push(
+            container(stage_layers)
+                .id(Id::new(STAGE_CANVAS_ID))
+                .width(Fill)
+                .height(Fill),
+        );
         stage_col = stage_col.push(self.view_telemetry_cards(s));
 
         container(stage_col)
@@ -779,6 +1037,15 @@ impl App {
     }
 
     fn view_telemetry_cards(&self, s: Strings) -> Element<'_, Message> {
+        if self.screen == Screen::PerKeyRgb {
+            return per_key::view_telemetry(
+                &self.draft.working().lighting,
+                &self.per_key,
+                &self.stage_selection,
+                s,
+            );
+        }
+
         let lighting = &self.draft.working().lighting;
         let effect_val = s.effect_name(lighting.effect).to_string();
         let color_val = if lighting.effect == LightingEffect::Custom {
@@ -802,7 +1069,58 @@ impl App {
         .into()
     }
 
+    fn view_inspector_footer(&self, s: Strings) -> Element<'_, Message> {
+        let locked = self.applying;
+        let dirty = self.draft.is_dirty();
+        let can_discard = dirty && !locked;
+        let can_save = dirty && !locked;
+        let can_apply = self.can_apply();
+
+        let mut discard_btn = button(text(s.action_discard).size(12).font(FONT_UI_MEDIUM))
+            .padding(Padding::from([9, 12]))
+            .style(theme::secondary_button(can_discard));
+        if can_discard {
+            discard_btn = discard_btn.on_press(Message::DiscardDraft);
+        }
+
+        let mut save_btn = button(text(s.action_save).size(12).font(FONT_UI_MEDIUM))
+            .padding(Padding::from([9, 12]))
+            .style(theme::secondary_button(can_save));
+        if can_save {
+            save_btn = save_btn.on_press(Message::SaveDraft);
+        }
+
+        let apply_label = if self.applying {
+            s.action_applying
+        } else {
+            s.action_apply
+        };
+        let mut apply_btn = button(text(apply_label).size(12).font(FONT_UI_SEMIBOLD))
+            .width(Fill)
+            .padding(Padding::from([9, 14]))
+            .style(theme::primary_button(can_apply));
+        if can_apply {
+            apply_btn = apply_btn.on_press(Message::ApplyToKeyboard);
+        }
+
+        row![discard_btn, save_btn, apply_btn]
+            .spacing(8)
+            .width(Fill)
+            .into()
+    }
+
     fn view_inspector(&self, s: Strings) -> Element<'_, Message> {
+        if self.screen == Screen::PerKeyRgb {
+            return per_key::view_inspector(
+                &self.draft.working().lighting,
+                &self.per_key,
+                &self.stage_selection,
+                self.applying,
+                s,
+                self.view_inspector_footer(s),
+            );
+        }
+
         if self.screen != Screen::Lighting {
             let title = match self.screen {
                 Screen::Lighting => s.nav_lighting,
@@ -1017,41 +1335,7 @@ impl App {
         }
 
         // 7. Pinned 3-action footer (Descartar / Salvar / Aplicar no Teclado)
-        let dirty = self.draft.is_dirty();
-        let can_discard = dirty && !locked;
-        let can_save = dirty && !locked;
-        let can_apply = self.can_apply();
-
-        let mut discard_btn = button(text(s.action_discard).size(12).font(FONT_UI_MEDIUM))
-            .padding(Padding::from([9, 12]))
-            .style(theme::secondary_button(can_discard));
-        if can_discard {
-            discard_btn = discard_btn.on_press(Message::DiscardDraft);
-        }
-
-        let mut save_btn = button(text(s.action_save).size(12).font(FONT_UI_MEDIUM))
-            .padding(Padding::from([9, 12]))
-            .style(theme::secondary_button(can_save));
-        if can_save {
-            save_btn = save_btn.on_press(Message::SaveDraft);
-        }
-
-        let apply_label = if self.applying {
-            s.action_applying
-        } else {
-            s.action_apply
-        };
-        let mut apply_btn = button(text(apply_label).size(12).font(FONT_UI_SEMIBOLD))
-            .width(Fill)
-            .padding(Padding::from([9, 14]))
-            .style(theme::primary_button(can_apply));
-        if can_apply {
-            apply_btn = apply_btn.on_press(Message::ApplyToKeyboard);
-        }
-
-        let footer = row![discard_btn, save_btn, apply_btn]
-            .spacing(8)
-            .width(Fill);
+        let footer = self.view_inspector_footer(s);
 
         let inspector_col = column![
             header,
@@ -1074,7 +1358,22 @@ impl App {
     }
 }
 
-fn telemetry_card<'a>(label: &'static str, value: String) -> Element<'a, Message> {
+fn color_picker_preview_mode(ev: &ColorPickerEvent) -> PreviewMode {
+    match ev {
+        ColorPickerEvent::SetSv { .. } | ColorPickerEvent::SetHue(_) => PreviewMode::Debounced,
+        ColorPickerEvent::ToggleExpanded
+        | ColorPickerEvent::HexChanged(_)
+        | ColorPickerEvent::SelectPreset(_) => PreviewMode::Immediate,
+    }
+}
+
+fn empty_selection_keys() -> &'static std::collections::BTreeSet<PhysicalKey> {
+    static EMPTY: std::sync::OnceLock<std::collections::BTreeSet<PhysicalKey>> =
+        std::sync::OnceLock::new();
+    EMPTY.get_or_init(std::collections::BTreeSet::new)
+}
+
+pub(crate) fn telemetry_card<'a>(label: &'static str, value: String) -> Element<'a, Message> {
     container(
         column![
             text(label).size(11).font(FONT_UI).color(AG_TEXT_MUTED),
