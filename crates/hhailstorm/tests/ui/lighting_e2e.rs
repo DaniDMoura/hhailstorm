@@ -4,7 +4,7 @@ use hhailstorm::stage::StageEvent;
 use hhailstorm_core::domain::{
     ColorMode, LightingEffect, Locale, PRESET_COLORS, RgbColor, SyncState,
 };
-use hhailstorm_core::protocol::{LAYER_TOTAL_PACKETS, Opcode};
+use hhailstorm_core::protocol::{LAYER_TOTAL_PACKETS, MACRO_TOTAL_PACKETS, Opcode};
 use hhailstorm_core::storage::ProfileStore;
 use hhailstorm_hid::mock::{MockHidTransport, MockHotplug, NoopClock};
 use hhailstorm_hid::transport::{HardwareConnection, UdevDiagnostic};
@@ -146,9 +146,9 @@ fn headless_e2e_launch_edit_discard_save_and_apply_lighting() {
         assert!(ui.find("Sincronizado").is_ok());
     }
 
-    // Verify exact recorded 64-byte 0x07 + 20x 0x18 Apply packets
+    // Verify exact recorded 64-byte 0x07 + 20x 0x18 + 50x 0x19 Apply packets
     let reports = observer.recorded_reports();
-    let apply_slice = &reports[reports.len() - (1 + LAYER_TOTAL_PACKETS)..];
+    let apply_slice = &reports[reports.len() - (1 + LAYER_TOTAL_PACKETS + MACRO_TOTAL_PACKETS)..];
     let p07 = apply_slice[0];
     assert_eq!(p07[0], 0x01);
     assert_eq!(p07[1], Opcode::Lighting.wire_byte());
@@ -162,9 +162,14 @@ fn headless_e2e_launch_edit_discard_save_and_apply_lighting() {
     assert_eq!(p07[16], 0x00); // colourful = 0
     assert_eq!(&p07[62..64], &[0x42, 0x42]);
     assert!(
-        apply_slice[1..]
+        apply_slice[1..1 + LAYER_TOTAL_PACKETS]
             .iter()
             .all(|p| p[1] == Opcode::LayerBindings.wire_byte())
+    );
+    assert!(
+        apply_slice[1 + LAYER_TOTAL_PACKETS..]
+            .iter()
+            .all(|p| p[1] == Opcode::Macro.wire_byte())
     );
 
     // No-op click on already-active effect while Synced must NOT flip to OutOfSync
@@ -220,14 +225,14 @@ fn headless_e2e_launch_edit_discard_save_and_apply_lighting() {
         LightingEffect::Static
     );
 
-    // Ctrl+Enter applies Static (0x07) + 20x 0x18 to the keyboard
+    // Ctrl+Enter applies Static (0x07) + 20x 0x18 + 50x 0x19 to the keyboard
     let _ = app.update(Message::Shortcut(Shortcut::Apply));
     pump_until(&mut app, |ev| matches!(ev, HardwareEvent::ApplySucceeded));
     assert_eq!(app.sync_state(), SyncState::Synced);
     let reports2 = observer.recorded_reports();
     assert_eq!(
         reports2.len(),
-        reports_before_save + 1 + LAYER_TOTAL_PACKETS
+        reports_before_save + 1 + LAYER_TOTAL_PACKETS + MACRO_TOTAL_PACKETS
     );
     let p07_second = reports2[reports_before_save];
     assert_eq!(p07_second[1], Opcode::Lighting.wire_byte());

@@ -15,6 +15,10 @@ pub const MAX_BRIGHTNESS: u8 = 4;
 pub const MAX_SPEED: u8 = 4;
 pub const MAX_COMBO_MODIFIERS: usize = 2;
 pub const MAX_MACRO_SLOTS: usize = 10;
+pub const MAX_MACRO_EVENTS: usize = 62;
+pub const MAX_MACRO_DELAY_MS: u16 = 9999;
+pub const DEFAULT_FIXED_MACRO_DELAY_MS: u16 = 20;
+pub const MIN_MACRO_REPEAT_COUNT: u8 = 2;
 
 /// RGB color serialized as `#RRGGBB` hex for clean human-readable JSON.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -812,6 +816,37 @@ impl ProfileLayers {
         self.base.len() + self.fn_layer.len()
     }
 
+    /// Returns `true` if any Key Binding on Base Layer or FN Layer references `macro_id`.
+    pub fn references_macro(&self, macro_id: Uuid) -> bool {
+        self.base
+            .0
+            .values()
+            .chain(self.fn_layer.0.values())
+            .any(|b| matches!(b, KeyBinding::Macro { macro_id: id } if *id == macro_id))
+    }
+
+    /// Returns all `(Layer, PhysicalKey)` triggers bound to `macro_id` in deterministic
+    /// Base Layer then FN Layer `pos` order.
+    pub fn keys_bound_to_macro(&self, macro_id: Uuid) -> Vec<(Layer, PhysicalKey)> {
+        self.macro_slot_assignments()
+            .into_iter()
+            .filter_map(|(layer, key, id)| (id == macro_id).then_some((layer, key)))
+            .collect()
+    }
+
+    /// Reverts every Key Binding referencing `macro_id` across both Layers back to `Default`.
+    /// Returns `true` if at least one binding was reverted.
+    pub fn remove_macro_references(&mut self, macro_id: Uuid) -> bool {
+        let before = self.custom_binding_count();
+        self.base
+            .0
+            .retain(|_, b| !matches!(b, KeyBinding::Macro { macro_id: id } if *id == macro_id));
+        self.fn_layer
+            .0
+            .retain(|_, b| !matches!(b, KeyBinding::Macro { macro_id: id } if *id == macro_id));
+        self.custom_binding_count() != before
+    }
+
     pub fn validate(&self) -> Result<(), KeyBindingError> {
         for (layer, map) in [(Layer::Base, &self.base), (Layer::Fn, &self.fn_layer)] {
             for (&key, binding) in &map.0 {
@@ -827,8 +862,51 @@ impl ProfileLayers {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+/// Domain validation and encoding errors for Macros and Macro Slots.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum MacroError {
+    #[error("Macro name cannot be empty")]
+    EmptyName,
+    #[error("Macro must contain at least 1 Macro Event (1..={MAX_MACRO_EVENTS})")]
+    EmptyEvents,
+    #[error("Macro supports at most {MAX_MACRO_EVENTS} Macro Events (got {count})")]
+    TooManyEvents { count: usize },
+    #[error("invalid keyboard HID usage 0x{0:02X} in Macro Event")]
+    InvalidKeyUsage(u8),
+    #[error("Repeat Playback Mode count must be in {MIN_MACRO_REPEAT_COUNT}..=255 (got {0})")]
+    InvalidRepeatCount(u8),
+    #[error("Macro Slot {0} out of range (must be 0..10)")]
+    SlotOutOfRange(u8),
+    #[error("Profile exceeds {MAX_MACRO_SLOTS} Macro Slots (got {count})")]
+    TooManyMacroSlots { count: usize },
+    #[error("referenced Macro {macro_id} was not found in the Macro Library")]
+    MissingMacro { macro_id: Uuid },
+}
+
+/// Primary mouse buttons supported inside firmware `0x19` Macro Events.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MacroMouseButton {
+    Left,
+    Right,
+    Middle,
+}
+
+impl MacroMouseButton {
+    pub const ALL: [MacroMouseButton; 3] = [Self::Left, Self::Right, Self::Middle];
+
+    pub const fn wire_code(self) -> u8 {
+        match self {
+            Self::Left => 0x01,
+            Self::Right => 0x02,
+            Self::Middle => 0x04,
+        }
+    }
+}
+
+/// Repetition rule governing how a Macro executes on the Keyboard.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PlaybackMode {
     PlayOnce,
     Repeat { count: u8 },
@@ -836,23 +914,149 @@ pub enum PlaybackMode {
     WhileHeld,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub enum MacroInput {
-    Key { usage: u8 },
-    Mouse { button: u8 },
+enum RawPlaybackMode {
+    PlayOnce,
+    Repeat { count: u8 },
+    Toggle,
+    WhileHeld,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+impl<'de> Deserialize<'de> for PlaybackMode {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let mode = match RawPlaybackMode::deserialize(deserializer)? {
+            RawPlaybackMode::PlayOnce => Self::PlayOnce,
+            RawPlaybackMode::Repeat { count } => Self::Repeat { count },
+            RawPlaybackMode::Toggle => Self::Toggle,
+            RawPlaybackMode::WhileHeld => Self::WhileHeld,
+        };
+        mode.validate().map_err(de::Error::custom)?;
+        Ok(mode)
+    }
+}
+
+impl PlaybackMode {
+    pub const fn validate(self) -> Result<(), MacroError> {
+        match self {
+            Self::Repeat { count } if count < MIN_MACRO_REPEAT_COUNT => {
+                Err(MacroError::InvalidRepeatCount(count))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    pub const fn wire_mode_and_repeat(self) -> Result<(u8, u8), MacroError> {
+        match self {
+            Self::PlayOnce => Ok((0x00, 1)),
+            Self::Repeat { count } => {
+                if count < MIN_MACRO_REPEAT_COUNT {
+                    Err(MacroError::InvalidRepeatCount(count))
+                } else {
+                    Ok((0x01, count))
+                }
+            }
+            Self::Toggle => Ok((0x02, 1)),
+            Self::WhileHeld => Ok((0x03, 1)),
+        }
+    }
+}
+
+/// Single keyboard HID usage or primary mouse button target inside a Macro Event.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum MacroInput {
+    Key { usage: u8 },
+    Mouse { button: MacroMouseButton },
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+enum RawMacroInput {
+    Key { usage: u8 },
+    Mouse { button: MacroMouseButton },
+}
+
+impl<'de> Deserialize<'de> for MacroInput {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let input = match RawMacroInput::deserialize(deserializer)? {
+            RawMacroInput::Key { usage } => Self::Key { usage },
+            RawMacroInput::Mouse { button } => Self::Mouse { button },
+        };
+        input.validate().map_err(de::Error::custom)?;
+        Ok(input)
+    }
+}
+
+impl MacroInput {
+    pub const fn validate(self) -> Result<(), MacroError> {
+        match self {
+            Self::Key { usage: 0 } => Err(MacroError::InvalidKeyUsage(0)),
+            Self::Key { .. } | Self::Mouse { .. } => Ok(()),
+        }
+    }
+}
+
+/// Single keyboard or primary mouse button press/release followed by a post-event delay (`0..=9999 ms`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct MacroEvent {
     pub input: MacroInput,
     pub pressed: bool,
     pub delay_ms: u16,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct RawMacroEvent {
+    input: MacroInput,
+    pressed: bool,
+    delay_ms: u16,
+}
+
+impl<'de> Deserialize<'de> for MacroEvent {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let raw = RawMacroEvent::deserialize(deserializer)?;
+        raw.input.validate().map_err(de::Error::custom)?;
+        Ok(Self {
+            input: raw.input,
+            pressed: raw.pressed,
+            delay_ms: Self::clamp_delay(raw.delay_ms),
+        })
+    }
+}
+
+impl MacroEvent {
+    pub const fn clamp_delay(delay_ms: u16) -> u16 {
+        if delay_ms > MAX_MACRO_DELAY_MS {
+            MAX_MACRO_DELAY_MS
+        } else {
+            delay_ms
+        }
+    }
+
+    pub const fn key(usage: u8, pressed: bool, delay_ms: u16) -> Self {
+        Self {
+            input: MacroInput::Key { usage },
+            pressed,
+            delay_ms: Self::clamp_delay(delay_ms),
+        }
+    }
+
+    pub const fn mouse(button: MacroMouseButton, pressed: bool, delay_ms: u16) -> Self {
+        Self {
+            input: MacroInput::Mouse { button },
+            pressed,
+            delay_ms: Self::clamp_delay(delay_ms),
+        }
+    }
+
+    pub const fn validate(&self) -> Result<(), MacroError> {
+        self.input.validate()
+    }
+}
+
+/// Named sequence of 1..=62 Macro Events paired with a Playback Mode.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Macro {
     pub id: Uuid,
     pub name: String,
@@ -860,14 +1064,93 @@ pub struct Macro {
     pub events: Vec<MacroEvent>,
 }
 
-/// Shared host-side collection of named Macros available to any Profile.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct MacroLibrary(pub Vec<Macro>);
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawMacro {
+    id: Uuid,
+    name: String,
+    playback_mode: PlaybackMode,
+    events: Vec<MacroEvent>,
+}
+
+impl<'de> Deserialize<'de> for Macro {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let raw = RawMacro::deserialize(deserializer)?;
+        let m = Self {
+            id: raw.id,
+            name: raw.name,
+            playback_mode: raw.playback_mode,
+            events: raw.events,
+        };
+        m.validate().map_err(de::Error::custom)?;
+        Ok(m)
+    }
+}
+
+impl Macro {
+    pub fn validate(&self) -> Result<(), MacroError> {
+        if self.name.trim().is_empty() {
+            return Err(MacroError::EmptyName);
+        }
+        self.playback_mode.validate()?;
+        if self.events.is_empty() {
+            return Err(MacroError::EmptyEvents);
+        }
+        if self.events.len() > MAX_MACRO_EVENTS {
+            return Err(MacroError::TooManyEvents {
+                count: self.events.len(),
+            });
+        }
+        for ev in &self.events {
+            ev.validate()?;
+        }
+        Ok(())
+    }
+
+    pub fn normalize_delays(&mut self) {
+        for ev in &mut self.events {
+            ev.delay_ms = MacroEvent::clamp_delay(ev.delay_ms);
+        }
+    }
+}
+
+/// Shared host-side collection of named Macros keyed by Macro UUID.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MacroLibrary(pub BTreeMap<Uuid, Macro>);
 
 impl MacroLibrary {
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
+    }
+
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub fn get(&self, id: Uuid) -> Option<&Macro> {
+        self.0.get(&id)
+    }
+
+    pub fn insert(&mut self, mut macro_def: Macro) -> Option<Macro> {
+        macro_def.normalize_delays();
+        self.0.insert(macro_def.id, macro_def)
+    }
+
+    pub fn remove(&mut self, id: Uuid) -> Option<Macro> {
+        self.0.remove(&id)
+    }
+
+    /// Returns Macros in deterministic display order (case-insensitive name, tie-broken by UUID).
+    pub fn ordered(&self) -> Vec<&Macro> {
+        let mut items: Vec<&Macro> = self.0.values().collect();
+        items.sort_by(|a, b| {
+            a.name
+                .to_lowercase()
+                .cmp(&b.name.to_lowercase())
+                .then_with(|| a.name.cmp(&b.name))
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        items
     }
 }
 
@@ -962,6 +1245,14 @@ impl Draft {
 
     pub fn mark_saved(&mut self) {
         self.saved = self.working.clone();
+    }
+
+    /// Reverts any Key Bindings referencing `macro_id` in both `saved` and `working`
+    /// while preserving all unrelated unsaved Draft edits.
+    pub fn remove_macro_references_everywhere(&mut self, macro_id: Uuid) -> bool {
+        let saved_changed = self.saved.layers.remove_macro_references(macro_id);
+        let working_changed = self.working.layers.remove_macro_references(macro_id);
+        saved_changed || working_changed
     }
 }
 

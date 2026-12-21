@@ -6,8 +6,11 @@
 
 use std::collections::HashMap;
 
+use uuid::Uuid;
+
 use crate::domain::{
-    KeyBinding, KeyBindingError, Layer, Lighting, LightingEffect, PerKeyMap, ProfileLayers,
+    KeyBinding, KeyBindingError, Layer, Lighting, LightingEffect, MAX_MACRO_SLOTS, Macro,
+    MacroError, MacroEvent, MacroInput, MacroLibrary, PerKeyMap, ProfileLayers,
 };
 use crate::matrix::{MATRIX_SLOTS, PHYSICAL_KEYS, PhysicalKey};
 
@@ -19,6 +22,12 @@ pub const LAYER_PACKETS_PER_LAYER: usize = 10;
 pub const LAYER_TOTAL_PACKETS: usize = LAYER_PACKETS_PER_LAYER * 2;
 pub const LAYER_ENTRIES_PER_FULL_PACKET: usize = 14;
 pub const LAYER_ENTRIES_LAST_PACKET: usize = 6;
+pub const MACRO_PACKETS_PER_SLOT: usize = 5;
+pub const MACRO_TOTAL_PACKETS: usize = MAX_MACRO_SLOTS * MACRO_PACKETS_PER_SLOT;
+pub const MACRO_BLOCK_LEN: usize = 256;
+pub const MACRO_HEADER_LEN: usize = 8;
+pub const MACRO_FULL_PACKET_PAYLOAD_LEN: usize = 0x3A;
+pub const MACRO_LAST_PACKET_PAYLOAD_LEN: usize = 0x18;
 
 pub const VENDOR_ID: u16 = 0x4A4C;
 pub const PRODUCT_ID: u16 = 0xE987;
@@ -243,6 +252,140 @@ fn encode_entry(key: PhysicalKey, binding: &KeyBinding, macro_slot: Option<u8>) 
             [0x10, key_dec, slot, 0x00]
         }
     }
+}
+
+/// Encoded active onboard Macro Slot (`0..10`) paired with its deterministic trigger key.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PackedMacroSlot {
+    pub slot: u8,
+    pub layer: Layer,
+    pub key: PhysicalKey,
+    pub macro_id: Uuid,
+    pub packets: [VerifiedReport; MACRO_PACKETS_PER_SLOT],
+}
+
+/// Complete deterministic Macro Slot packing for a full-Profile Apply:
+/// active `0x19` slots (`0..used`) plus zero-clear `0x19` packets for unused slots (`used..10`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PackedMacroSlots {
+    pub active_slots: Vec<PackedMacroSlot>,
+    pub clear_slots: Vec<[VerifiedReport; MACRO_PACKETS_PER_SLOT]>,
+}
+
+impl PackedMacroSlots {
+    pub fn used_slots(&self) -> usize {
+        self.active_slots.len()
+    }
+}
+
+/// Encodes one Macro into 5 `0x19` packets covering a 256-byte block (`LEN = 0x3A × 4, 0x18`).
+///
+/// Verified hardware invariants (`docs/hardware/wire-protocol-verified.md` §3):
+/// - 8-byte header: `[0x00, mode_0_based, 0x00, (events.len() * 4) as u8, 0x00, repeat, 0x00, 0x00]`
+/// - 4-byte event record: `[code, (pressed << 4) | is_mouse, wait_hi, wait_lo]`
+/// - Post-event delays are **plain `u16` big-endian milliseconds** clamped to `0..=9999` (never BCD).
+pub fn encode_macro_slot(
+    slot: u8,
+    macro_def: &Macro,
+) -> Result<[VerifiedReport; MACRO_PACKETS_PER_SLOT], MacroError> {
+    if usize::from(slot) >= MAX_MACRO_SLOTS {
+        return Err(MacroError::SlotOutOfRange(slot));
+    }
+    macro_def.validate()?;
+    let (mode_byte, repeat) = macro_def.playback_mode.wire_mode_and_repeat()?;
+
+    let mut block = [0u8; MACRO_BLOCK_LEN];
+    block[1] = mode_byte;
+    block[3] = (macro_def.events.len() * 4) as u8;
+    block[5] = repeat;
+
+    for (idx, event) in macro_def.events.iter().enumerate() {
+        let offset = MACRO_HEADER_LEN + idx * 4;
+        let (code, is_mouse) = match event.input {
+            MacroInput::Key { usage } => (usage, 0x00u8),
+            MacroInput::Mouse { button } => (button.wire_code(), 0x01u8),
+        };
+        let event_type = (u8::from(event.pressed) << 4) | is_mouse;
+        let clamped_delay = MacroEvent::clamp_delay(event.delay_ms);
+        let [wait_hi, wait_lo] = clamped_delay.to_be_bytes();
+        block[offset] = code;
+        block[offset + 1] = event_type;
+        block[offset + 2] = wait_hi;
+        block[offset + 3] = wait_lo;
+    }
+
+    Ok(chunk_macro_block(slot, &block))
+}
+
+/// Encodes 5 all-zero `0x19` packets to clear an unused onboard Macro Slot (`0..10`).
+pub fn encode_macro_clear_slot(
+    slot: u8,
+) -> Result<[VerifiedReport; MACRO_PACKETS_PER_SLOT], MacroError> {
+    if usize::from(slot) >= MAX_MACRO_SLOTS {
+        return Err(MacroError::SlotOutOfRange(slot));
+    }
+    Ok(chunk_macro_block(slot, &[0u8; MACRO_BLOCK_LEN]))
+}
+
+/// Deterministically packs up to 10 Macro Slots scanning Base Layer then FN Layer in ascending
+/// matrix `pos` order, and generates zero-clear packets for all unused slots `used..10`.
+pub fn pack_profile_macros(
+    layers: &ProfileLayers,
+    macros: &MacroLibrary,
+) -> Result<PackedMacroSlots, MacroError> {
+    let assignments = layers.macro_slot_assignments();
+    if assignments.len() > MAX_MACRO_SLOTS {
+        return Err(MacroError::TooManyMacroSlots {
+            count: assignments.len(),
+        });
+    }
+
+    let mut active_slots = Vec::with_capacity(assignments.len());
+    for (slot_idx, (layer, key, macro_id)) in assignments.into_iter().enumerate() {
+        let macro_def = macros
+            .get(macro_id)
+            .ok_or(MacroError::MissingMacro { macro_id })?;
+        let slot = slot_idx as u8;
+        let packets = encode_macro_slot(slot, macro_def)?;
+        active_slots.push(PackedMacroSlot {
+            slot,
+            layer,
+            key,
+            macro_id,
+            packets,
+        });
+    }
+
+    let mut clear_slots = Vec::with_capacity(MAX_MACRO_SLOTS - active_slots.len());
+    for slot_idx in active_slots.len()..MAX_MACRO_SLOTS {
+        clear_slots.push(encode_macro_clear_slot(slot_idx as u8)?);
+    }
+
+    Ok(PackedMacroSlots {
+        active_slots,
+        clear_slots,
+    })
+}
+
+fn chunk_macro_block(
+    slot: u8,
+    block: &[u8; MACRO_BLOCK_LEN],
+) -> [VerifiedReport; MACRO_PACKETS_PER_SLOT] {
+    std::array::from_fn(|n| {
+        let offset = n * MACRO_FULL_PACKET_PAYLOAD_LEN;
+        let payload_len = if n < MACRO_PACKETS_PER_SLOT - 1 {
+            MACRO_FULL_PACKET_PAYLOAD_LEN
+        } else {
+            MACRO_LAST_PACKET_PAYLOAD_LEN
+        };
+        let mut buf = [0u8; REPORT_LEN];
+        buf[2] = slot;
+        buf[3] = 0x00;
+        buf[4] = n as u8;
+        buf[5] = payload_len as u8;
+        buf[6..6 + payload_len].copy_from_slice(&block[offset..offset + payload_len]);
+        VerifiedReport::new(Opcode::Macro, buf)
+    })
 }
 
 /// Parsed response to a `0x0D` firmware info query.

@@ -4,11 +4,11 @@
 
 use std::time::Duration;
 
-use hhailstorm_core::domain::{Lighting, LightingEffect, Profile};
+use hhailstorm_core::domain::{Lighting, LightingEffect, MacroLibrary, Profile};
 use hhailstorm_core::protocol::{
-    EffectsCapabilities, FirmwareInfo, VerifiedReport, encode_effects_query, encode_firmware_query,
-    encode_layer_bindings, encode_lighting, encode_per_key_rgb, parse_effects_reply,
-    parse_firmware_reply,
+    EffectsCapabilities, FirmwareInfo, Opcode, VerifiedReport, encode_effects_query,
+    encode_firmware_query, encode_layer_bindings, encode_lighting, encode_per_key_rgb,
+    pack_profile_macros, parse_effects_reply, parse_firmware_reply,
 };
 
 use crate::transport::{Clock, DeviceInfo, HidError, HidTransport, MAX_READ_TIMEOUT};
@@ -18,6 +18,9 @@ const INTER_PER_KEY_SLEEP: Duration = Duration::from_millis(2);
 const PRE_CUSTOM_0X07_SLEEP: Duration = Duration::from_millis(5);
 const POST_LIGHTING_SLEEP: Duration = Duration::from_millis(30);
 pub const LAYER_PACKET_PACING: Duration = Duration::from_millis(10);
+pub const MACRO_ACK_MAX_ATTEMPTS: usize = 4;
+pub const MACRO_ACK_TIMEOUT: Duration = Duration::from_millis(100);
+const MAX_NON_ACK_POLLS_PER_ATTEMPT: usize = 32;
 
 pub struct KeyboardSession<T: HidTransport, C: Clock> {
     transport: T,
@@ -72,11 +75,21 @@ impl<T: HidTransport, C: Clock> KeyboardSession<T, C> {
         Ok(())
     }
 
-    /// Full Profile Apply: writes Lighting (`0x09` + `0x07` for `Custom`, or `0x07`) + 30 ms,
-    /// then all 10 `0x18` packets for Base Layer (`LAYER = 0`) and all 10 `0x18` packets for
-    /// FN Layer (`LAYER = 2`) paced at `10 ms` per packet, followed by a mandatory non-blocking
-    /// `drain_input` loop to clear the 20 queued `0x18` unread input reports.
-    pub fn apply_profile(&mut self, profile: &Profile) -> Result<(), HidError> {
+    /// Full Profile Apply:
+    /// 1. Pre-validates and encodes `0x18` Layers and `0x19` Macro Slots (active `0..used` +
+    ///    unused zero-clears `used..10`) before sending any USB packets.
+    /// 2. Writes Lighting (`0x09` + `0x07` for `Custom`, or `0x07`) + 30 ms.
+    /// 3. Writes active `0x19` Macro Slots (`0..used`) with mandatory pre-write `drain_input`
+    ///    and up to 4 retries (`100 ms` per attempt) waiting strictly for `r[1] == 0x19`.
+    /// 4. Writes all 20 `0x18` packets (Base Layer then FN Layer) paced at `10 ms` per packet,
+    ///    then drains the 20 queued unread `0x18` input reports.
+    /// 5. Zero-clears unused `0x19` Macro Slots (`used..10`) with the same `drain_input` +
+    ///    4-retry `r[1] == 0x19` ACK validation.
+    pub fn apply_profile(
+        &mut self,
+        profile: &Profile,
+        macros: &MacroLibrary,
+    ) -> Result<(), HidError> {
         if !self.transport.is_open() {
             return Err(HidError::Disconnected);
         }
@@ -91,14 +104,36 @@ impl<T: HidTransport, C: Clock> KeyboardSession<T, C> {
             }
         };
 
+        let packed_macros = pack_profile_macros(&profile.layers, macros)
+            .map_err(|err| HidError::InvalidProfile(err.to_string()));
+        let packed_macros = match packed_macros {
+            Ok(packed) => packed,
+            Err(err) => {
+                self.transport.close();
+                return Err(err);
+            }
+        };
+
         self.apply_lighting(&profile.lighting)?;
 
         let result = (|| -> Result<(), HidError> {
+            for active in &packed_macros.active_slots {
+                for report in &active.packets {
+                    self.write_macro_report(report)?;
+                }
+            }
+
             for report in &layer_reports {
                 self.transport.write_report(report)?;
                 self.clock.sleep(LAYER_PACKET_PACING);
             }
             let _drained = self.transport.drain_input()?;
+
+            for clear_slot in &packed_macros.clear_slots {
+                for report in clear_slot {
+                    self.write_macro_report(report)?;
+                }
+            }
             Ok(())
         })();
 
@@ -106,6 +141,32 @@ impl<T: HidTransport, C: Clock> KeyboardSession<T, C> {
             self.transport.close();
         }
         result
+    }
+
+    fn write_macro_report(&mut self, report: &VerifiedReport) -> Result<(), HidError> {
+        for _attempt in 0..MACRO_ACK_MAX_ATTEMPTS {
+            self.transport.drain_input()?;
+            self.transport.write_report(report)?;
+
+            let deadline = self.clock.now() + MACRO_ACK_TIMEOUT;
+            for _ in 0..MAX_NON_ACK_POLLS_PER_ATTEMPT {
+                let now = self.clock.now();
+                if now >= deadline {
+                    break;
+                }
+                let remaining = (deadline - now).min(MACRO_ACK_TIMEOUT);
+                let Some(raw) = self.transport.read_report(remaining)? else {
+                    break;
+                };
+                if raw[1] == Opcode::Macro.wire_byte() {
+                    return Ok(());
+                }
+            }
+        }
+
+        Err(HidError::Timeout {
+            opcode: Opcode::Macro,
+        })
     }
 
     fn write_lighting_sequence(&mut self, lighting: &Lighting) -> Result<(), HidError> {

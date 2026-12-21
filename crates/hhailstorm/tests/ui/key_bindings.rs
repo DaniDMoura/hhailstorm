@@ -9,7 +9,9 @@ use hhailstorm_core::domain::{
     ComboModifiers, HidModifier, KeyBinding, Layer, Locale, MediaAction, MouseAction, SyncState,
 };
 use hhailstorm_core::matrix::{PHYSICAL_KEYS, PhysicalKey, RESERVED_FN_KEY_COUNT};
-use hhailstorm_core::protocol::{LAYER_PACKETS_PER_LAYER, LAYER_TOTAL_PACKETS, Opcode};
+use hhailstorm_core::protocol::{
+    LAYER_PACKETS_PER_LAYER, LAYER_TOTAL_PACKETS, MACRO_TOTAL_PACKETS, Opcode,
+};
 use hhailstorm_core::storage::ProfileStore;
 use hhailstorm_hid::mock::{MockHidTransport, MockHotplug, NoopClock};
 use hhailstorm_hid::transport::HardwareConnection;
@@ -547,11 +549,17 @@ fn zero_fn_base_layer_modal_gates_apply_and_end_to_end_apply_writes_20_packets_a
     assert_eq!(app.sync_state(), SyncState::Synced);
 
     let reports = observer.recorded_reports();
-    let layer_pkts = &reports[reports.len() - LAYER_TOTAL_PACKETS..];
+    let tail_start = reports.len() - (LAYER_TOTAL_PACKETS + MACRO_TOTAL_PACKETS);
+    let layer_pkts = &reports[tail_start..tail_start + LAYER_TOTAL_PACKETS];
     assert!(
         layer_pkts
             .iter()
             .all(|p| p[1] == Opcode::LayerBindings.wire_byte())
+    );
+    assert!(
+        reports[tail_start + LAYER_TOTAL_PACKETS..]
+            .iter()
+            .all(|p| p[1] == Opcode::Macro.wire_byte())
     );
 
     // Physical Fn is disabled on Base Layer ([0,0,0,0]) and ABNT2 defaults stay intact
@@ -607,7 +615,8 @@ fn zero_fn_base_layer_modal_gates_apply_and_end_to_end_apply_writes_20_packets_a
     assert_eq!(app.sync_state(), SyncState::Synced);
 
     let reports2 = observer.recorded_reports();
-    let second_layer_pkts = &reports2[reports2.len() - LAYER_TOTAL_PACKETS..];
+    let tail2_start = reports2.len() - (LAYER_TOTAL_PACKETS + MACRO_TOTAL_PACKETS);
+    let second_layer_pkts = &reports2[tail2_start..tail2_start + LAYER_TOTAL_PACKETS];
     assert_eq!(
         extract_0x18_entry(second_layer_pkts, 0, PhysicalKey::CapsLock.pos()),
         [0x01, 0x00, 0x00, 0x00]
