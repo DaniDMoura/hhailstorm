@@ -1,13 +1,14 @@
-//! Screen 2 (`RGB per-key` / `Per-Key RGB`) inspector, Quick Zones, and telemetry view.
+//! Screen 2 (`RGB per-key` / `Per-Key RGB`) state, inspector, Quick Zones, and telemetry view.
 //!
 //! Matches `docs/design/ui-spec.md` §5 Screen 2.
 
-use hhailstorm_core::domain::{Lighting, MAX_BRIGHTNESS, RgbColor};
+use hhailstorm_core::domain::{Lighting, MAX_BRIGHTNESS, PRESET_COLORS, RgbColor};
 use hhailstorm_core::matrix::{PHYSICAL_KEY_COUNT, PhysicalKey};
 use iced::widget::{button, column, container, row, scrollable, slider, space, text};
 use iced::{Alignment, Element, Fill, Length, Padding};
 
-use crate::color_picker::{self, ColorPickerEvent, ColorPickerLabels, ColorPickerState};
+use crate::app::{Message, telemetry_card};
+use crate::color_picker::{self, ColorPickerLabels, ColorPickerState};
 use crate::i18n::Strings;
 use crate::stage::{StageSelection, zone_arrows, zone_modifiers, zone_numbers, zone_wasd};
 use crate::theme::{
@@ -48,80 +49,80 @@ impl QuickZone {
     }
 }
 
-/// Formats the current selection label for the Selection Card (`Nenhuma` when empty).
-pub fn selection_card_label(
-    selection: &StageSelection,
-    active_zone: Option<QuickZone>,
-    s: Strings,
-) -> String {
-    if selection.is_empty() {
-        return s.selection_none.to_string();
-    }
-    if let Some(zone) = active_zone {
-        return format!(
-            "{} · {} {}",
-            s.quick_zone_name(zone),
-            selection.len(),
-            s.keys_unit
-        );
-    }
-    if selection.len() == 1
-        && let Some(key) = selection.primary()
-    {
-        return key.meta().label.to_string();
-    }
-    format!("{} {}", selection.len(), s.keys_unit)
-}
-
-/// Formats the current selection label for the compact telemetry card (`—` when empty).
-pub fn selection_telemetry_label(
-    selection: &StageSelection,
-    active_zone: Option<QuickZone>,
-    s: Strings,
-) -> String {
-    if selection.is_empty() {
-        return "—".to_string();
-    }
-    if let Some(zone) = active_zone {
-        return s.quick_zone_name(zone).to_string();
-    }
-    if selection.len() == 1
-        && let Some(key) = selection.primary()
-    {
-        return key.meta().label.to_string();
-    }
-    format!("{} {}", selection.len(), s.keys_unit)
-}
-
-/// Parameters for rendering the Screen 2 (`RGB per-key`) inspector rail.
-pub struct PerKeyInspectorProps<'a, M> {
-    pub lighting: &'a Lighting,
+/// Cohesive Screen 2 (`RGB per-key`) UI state owned by `App`.
+#[derive(Debug, Clone)]
+pub struct PerKeyState {
+    pub color_picker: ColorPickerState,
     pub tool: PerKeyTool,
     pub active_zone: Option<QuickZone>,
-    pub selection: &'a StageSelection,
-    pub color_picker: &'a ColorPickerState,
-    pub locked: bool,
-    pub strings: Strings,
-    pub footer: Element<'a, M>,
-    pub on_clear_all: M,
-    pub on_fill_all: M,
-    pub on_select_tool: fn(PerKeyTool) -> M,
-    pub on_select_zone: fn(QuickZone) -> M,
-    pub on_color_picker: fn(ColorPickerEvent) -> M,
-    pub on_set_brightness: fn(u8) -> M,
 }
 
-pub fn view_inspector<'a, M: Clone + 'a>(props: PerKeyInspectorProps<'a, M>) -> Element<'a, M> {
-    let s = props.strings;
-    let locked = props.locked;
-    let lighting = props.lighting;
+impl Default for PerKeyState {
+    fn default() -> Self {
+        Self {
+            color_picker: ColorPickerState::new(PRESET_COLORS[1], true),
+            tool: PerKeyTool::Paint,
+            active_zone: None,
+        }
+    }
+}
 
+impl PerKeyState {
+    pub fn brush_color(&self) -> RgbColor {
+        self.color_picker.color()
+    }
+
+    /// Samples `color` into the brush picker and auto-returns to `Paint`.
+    pub fn sample_color(&mut self, color: RgbColor) {
+        self.color_picker.sync_external(color);
+        self.tool = PerKeyTool::Paint;
+    }
+}
+
+fn format_selection(
+    selection: &StageSelection,
+    active_zone: Option<QuickZone>,
+    s: Strings,
+    empty_label: &str,
+    include_zone_count: bool,
+) -> String {
+    if selection.is_empty() {
+        return empty_label.to_string();
+    }
+    if let Some(zone) = active_zone {
+        return if include_zone_count {
+            format!(
+                "{} · {} {}",
+                s.quick_zone_name(zone),
+                selection.len(),
+                s.keys_unit
+            )
+        } else {
+            s.quick_zone_name(zone).to_string()
+        };
+    }
+    if selection.len() == 1
+        && let Some(key) = selection.primary()
+    {
+        return key.meta().label.to_string();
+    }
+    format!("{} {}", selection.len(), s.keys_unit)
+}
+
+pub fn view_inspector<'a>(
+    lighting: &'a Lighting,
+    state: &'a PerKeyState,
+    selection: &'a StageSelection,
+    locked: bool,
+    s: Strings,
+    footer: Element<'a, Message>,
+) -> Element<'a, Message> {
     // 1. Header + Clear All ("Limpar")
     let mut clear_btn = button(text(s.per_key_clear_all).size(11).font(FONT_UI_MEDIUM))
         .padding(Padding::from([5, 10]))
         .style(theme::secondary_button(!locked));
     if !locked {
-        clear_btn = clear_btn.on_press(props.on_clear_all);
+        clear_btn = clear_btn.on_press(Message::ClearAllPerKey);
     }
 
     let header = row![
@@ -138,7 +139,7 @@ pub fn view_inspector<'a, M: Clone + 'a>(props: PerKeyInspectorProps<'a, M>) -> 
     // 2. 3-way Tool selector (Pintar / Borracha / Conta-gotas)
     let mut tool_row = row![].spacing(6).width(Fill);
     for tool in PerKeyTool::ALL {
-        let selected = props.tool == tool;
+        let selected = state.tool == tool;
         let mut btn = button(text(s.tool_name(tool)).size(12).font(if selected {
             FONT_UI_MEDIUM
         } else {
@@ -148,7 +149,7 @@ pub fn view_inspector<'a, M: Clone + 'a>(props: PerKeyInspectorProps<'a, M>) -> 
         .padding(Padding::from([8, 8]))
         .style(theme::segmented_button(selected, locked));
         if !locked {
-            btn = btn.on_press((props.on_select_tool)(tool));
+            btn = btn.on_press(Message::SelectPerKeyTool(tool));
         }
         tool_row = tool_row.push(btn);
     }
@@ -168,7 +169,7 @@ pub fn view_inspector<'a, M: Clone + 'a>(props: PerKeyInspectorProps<'a, M>) -> 
     for pair in QuickZone::ALL.chunks(2) {
         let mut zone_row = row![].spacing(6).width(Fill);
         for &zone in pair {
-            let selected = props.active_zone == Some(zone) && !props.selection.is_empty();
+            let selected = state.active_zone == Some(zone) && !selection.is_empty();
             let mut btn = button(text(s.quick_zone_name(zone)).size(12).font(if selected {
                 FONT_UI_MEDIUM
             } else {
@@ -178,7 +179,7 @@ pub fn view_inspector<'a, M: Clone + 'a>(props: PerKeyInspectorProps<'a, M>) -> 
             .padding(Padding::from([8, 10]))
             .style(theme::effect_tile_button(selected, locked));
             if !locked {
-                btn = btn.on_press((props.on_select_zone)(zone));
+                btn = btn.on_press(Message::SelectQuickZone(zone));
             }
             zone_row = zone_row.push(btn);
         }
@@ -200,10 +201,10 @@ pub fn view_inspector<'a, M: Clone + 'a>(props: PerKeyInspectorProps<'a, M>) -> 
         .padding(Padding::from([6, 10]))
         .style(theme::secondary_button(!locked));
     if !locked {
-        fill_all_btn = fill_all_btn.on_press(props.on_fill_all);
+        fill_all_btn = fill_all_btn.on_press(Message::FillAllPerKey);
     }
 
-    let sel_summary = selection_card_label(props.selection, props.active_zone, s);
+    let sel_summary = format_selection(selection, state.active_zone, s, s.selection_none, true);
     let selection_card = container(
         row![
             column![
@@ -226,10 +227,9 @@ pub fn view_inspector<'a, M: Clone + 'a>(props: PerKeyInspectorProps<'a, M>) -> 
     .style(theme::inspector_card_container);
 
     // 5. Key Color (expanded-by-default HSV/Hex picker + 6 curated presets)
-    let brush_color: RgbColor = props.color_picker.color();
     let picker = color_picker::view(
-        props.color_picker,
-        brush_color,
+        &state.color_picker,
+        state.brush_color(),
         ColorPickerLabels {
             edit: s.color_picker_edit,
             hide: s.color_picker_hide,
@@ -237,7 +237,7 @@ pub fn view_inspector<'a, M: Clone + 'a>(props: PerKeyInspectorProps<'a, M>) -> 
         },
         locked,
     )
-    .map(props.on_color_picker);
+    .map(Message::PerKeyColorPicker);
 
     let color_section = column![
         text(s.key_color_label)
@@ -251,7 +251,6 @@ pub fn view_inspector<'a, M: Clone + 'a>(props: PerKeyInspectorProps<'a, M>) -> 
 
     // 6. Shared discrete Brightness (0..=4) slider
     let current_bright = lighting.brightness;
-    let on_set_bright = props.on_set_brightness;
     let bright_row = row![
         text(s.brightness_label)
             .size(12)
@@ -267,9 +266,9 @@ pub fn view_inspector<'a, M: Clone + 'a>(props: PerKeyInspectorProps<'a, M>) -> 
 
     let bright_slider = slider(0..=MAX_BRIGHTNESS, current_bright, move |v| {
         if locked {
-            on_set_bright(current_bright)
+            Message::SetBrightness(current_bright)
         } else {
-            on_set_bright(v)
+            Message::SetBrightness(v)
         }
     })
     .step(1u8)
@@ -295,7 +294,7 @@ pub fn view_inspector<'a, M: Clone + 'a>(props: PerKeyInspectorProps<'a, M>) -> 
             .width(Fill)
             .height(1)
             .style(theme::divider_rule),
-        props.footer,
+        footer,
     ]
     .spacing(14)
     .height(Fill);
@@ -309,18 +308,16 @@ pub fn view_inspector<'a, M: Clone + 'a>(props: PerKeyInspectorProps<'a, M>) -> 
 }
 
 /// Renders the 4 Screen 2 telemetry cards (`Seleção`, `Teclas Acesas`, `Cor Ativa`, `Ferramenta`).
-pub fn view_telemetry<'a, M: 'a>(
+pub fn view_telemetry<'a>(
     lighting: &Lighting,
+    state: &PerKeyState,
     selection: &StageSelection,
-    active_zone: Option<QuickZone>,
-    brush_color: RgbColor,
-    tool: PerKeyTool,
     s: Strings,
-) -> Element<'a, M> {
-    let sel_val = selection_telemetry_label(selection, active_zone, s);
+) -> Element<'a, Message> {
+    let sel_val = format_selection(selection, state.active_zone, s, "—", false);
     let lit_val = format!("{} / {}", lighting.per_key.lit_count(), PHYSICAL_KEY_COUNT);
-    let color_val = brush_color.to_hex();
-    let tool_val = s.tool_name(tool).to_string();
+    let color_val = state.brush_color().to_hex();
+    let tool_val = s.tool_name(state.tool).to_string();
 
     row![
         telemetry_card(s.card_selection, sel_val),
@@ -330,19 +327,5 @@ pub fn view_telemetry<'a, M: 'a>(
     ]
     .spacing(10)
     .width(Fill)
-    .into()
-}
-
-fn telemetry_card<'a, M: 'a>(label: &'static str, value: String) -> Element<'a, M> {
-    container(
-        column![
-            text(label).size(11).font(FONT_UI).color(AG_TEXT_MUTED),
-            text(value).size(13).font(FONT_MONO).color(AG_TEXT),
-        ]
-        .spacing(4),
-    )
-    .width(Fill)
-    .padding(Padding::from([10, 12]))
-    .style(theme::card_container)
     .into()
 }

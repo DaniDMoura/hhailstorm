@@ -206,7 +206,8 @@ impl PerKeyMap {
 
     /// Clears all keys to `#000000`. Returns `true` if any key was lit.
     pub fn clear(&mut self) -> bool {
-        if self.0.is_empty() {
+        if self.is_empty() {
+            self.0.clear();
             false
         } else {
             self.0.clear();

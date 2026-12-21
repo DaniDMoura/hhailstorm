@@ -148,20 +148,6 @@ pub fn encode_per_key_rgb(map: &PerKeyMap) -> [VerifiedReport; PER_KEY_PACKET_CO
     })
 }
 
-/// Encodes the complete Lighting packet sequence:
-/// - `Custom (10)`: 8× `0x09` Per-Key RGB packets followed by `0x07` (`type = 10, ms = 0`)
-/// - All other 14 effects: single `0x07` packet
-pub fn encode_lighting_sequence(lighting: &Lighting, epoch_ms_low16: u16) -> Vec<VerifiedReport> {
-    if lighting.effect == LightingEffect::Custom {
-        let mut reports = Vec::with_capacity(PER_KEY_PACKET_COUNT + 1);
-        reports.extend_from_slice(&encode_per_key_rgb(&lighting.per_key));
-        reports.push(encode_lighting(lighting, 0));
-        reports
-    } else {
-        vec![encode_lighting(lighting, epoch_ms_low16)]
-    }
-}
-
 /// Parsed response to a `0x0D` firmware info query.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FirmwareInfo {

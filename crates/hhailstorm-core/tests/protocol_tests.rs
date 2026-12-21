@@ -4,8 +4,7 @@ use hhailstorm_core::domain::{
 use hhailstorm_core::matrix::{PHYSICAL_KEYS, PhysicalKey, UNUSED_SLOTS};
 use hhailstorm_core::protocol::{
     Opcode, PER_KEY_PACKET_COUNT, REPORT_LEN, encode_effects_query, encode_firmware_query,
-    encode_lighting, encode_lighting_sequence, encode_per_key_rgb, parse_effects_reply,
-    parse_firmware_reply,
+    encode_lighting, encode_per_key_rgb, parse_effects_reply, parse_firmware_reply,
 };
 
 #[test]
@@ -315,32 +314,4 @@ fn per_key_0x09_encodes_eight_packets_with_iso_enter_and_63_zeroed_unused_slots(
             meta.pos
         );
     }
-}
-
-#[test]
-fn lighting_sequence_emits_eight_0x09_then_0x07_for_custom_and_single_0x07_otherwise() {
-    let mut custom = Lighting::factory_default();
-    custom.effect = LightingEffect::Custom;
-    custom.brightness = 4;
-    custom
-        .per_key
-        .set(PhysicalKey::Enter, RgbColor::new(0x38, 0xBD, 0xF8));
-
-    let seq = encode_lighting_sequence(&custom, 0xABCD);
-    assert_eq!(seq.len(), 9);
-    for (n, report) in seq[..8].iter().enumerate() {
-        assert_eq!(report.opcode(), Opcode::PerKeyRgb);
-        assert_eq!(report.as_bytes()[4], n as u8);
-    }
-    assert_eq!(seq[8].opcode(), Opcode::Lighting);
-    assert_eq!(seq[8].as_bytes()[6], 10); // Custom
-    assert_eq!(seq[8].as_bytes()[7], 4); // brightness
-    assert_eq!(seq[8].as_bytes()[16], 0); // colourful forced 0
-    assert_eq!(&seq[8].as_bytes()[62..64], &[0x00, 0x00]); // ms forced 0
-
-    let wave = Lighting::factory_default();
-    let wave_seq = encode_lighting_sequence(&wave, 0x1234);
-    assert_eq!(wave_seq.len(), 1);
-    assert_eq!(wave_seq[0].opcode(), Opcode::Lighting);
-    assert_eq!(&wave_seq[0].as_bytes()[62..64], &[0x12, 0x34]);
 }

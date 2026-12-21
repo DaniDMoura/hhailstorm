@@ -1,8 +1,6 @@
-use std::time::Duration;
-
-use hhailstorm::app::{App, Message, Screen};
+use hhailstorm::app::{App, Message, STAGE_CANVAS_ID, Screen, Shortcut};
 use hhailstorm::per_key::{PerKeyTool, QuickZone};
-use hhailstorm::stage::{StageEvent, per_key_preview_colors};
+use hhailstorm::stage::{StageEvent, StageTransform, key_shape, per_key_preview_colors};
 use hhailstorm_core::domain::{LightingEffect, Locale, PRESET_COLORS, RgbColor, SyncState};
 use hhailstorm_core::matrix::{PhysicalKey, UNUSED_SLOTS};
 use hhailstorm_core::protocol::Opcode;
@@ -10,53 +8,13 @@ use hhailstorm_core::storage::ProfileStore;
 use hhailstorm_hid::mock::{MockHidTransport, MockHotplug, NoopClock};
 use hhailstorm_hid::transport::HardwareConnection;
 use hhailstorm_hid::worker::{HardwareEvent, HardwareWorker, LIVE_PREVIEW_DEBOUNCE};
-use iced::Size;
-use iced_test::Simulator;
+use iced::{Point, Rectangle, mouse};
 use iced_test::selector::id as widget_id;
 use tempfile::TempDir;
 
-use super::common::test_settings;
-
-fn simulator_for(app: &App) -> Simulator<'_, Message> {
-    Simulator::with_size(test_settings(), Size::new(1360.0, 820.0), app.view())
-}
-
-fn click_and_apply(app: &mut App, label: &str) {
-    let mut ui = simulator_for(app);
-    ui.click(label)
-        .unwrap_or_else(|e| panic!("failed to click {label:?}: {e:?}"));
-    let msgs: Vec<Message> = ui.into_messages().collect();
-    for msg in msgs {
-        let _ = app.update(msg);
-    }
-}
-
-fn click_id_and_apply(app: &mut App, id_str: &'static str) {
-    let mut ui = simulator_for(app);
-    ui.click(widget_id(id_str))
-        .unwrap_or_else(|e| panic!("failed to click id {id_str:?}: {e:?}"));
-    let msgs: Vec<Message> = ui.into_messages().collect();
-    for msg in msgs {
-        let _ = app.update(msg);
-    }
-}
-
-fn pump_until<F>(app: &mut App, mut predicate: F)
-where
-    F: FnMut(&HardwareEvent) -> bool,
-{
-    let deadline = std::time::Instant::now() + Duration::from_secs(2);
-    while std::time::Instant::now() < deadline {
-        if let Some(ev) = app.hardware().recv_event_timeout(Duration::from_millis(50)) {
-            let matched = predicate(&ev);
-            let _ = app.update(Message::HardwareEvent(ev));
-            if matched {
-                return;
-            }
-        }
-    }
-    panic!("timed out waiting for expected HardwareEvent");
-}
+use super::common::{
+    click_and_apply, click_at, click_id_and_apply, drag_across, pump_until, simulator_for,
+};
 
 fn setup_connected_app() -> (
     TempDir,
@@ -83,6 +41,13 @@ fn setup_connected_app() -> (
         )
     });
     (dir, app, observer, clock, hp_ctrl)
+}
+
+fn stage_key_point(bounds: Rectangle, key: PhysicalKey) -> Point {
+    let tf = StageTransform::fit(Rectangle::new(Point::ORIGIN, bounds.size()));
+    let (nx, ny) = key_shape(key).badge_rect().center();
+    let local = tf.to_local(nx, ny);
+    Point::new(bounds.x + local.x, bounds.y + local.y)
 }
 
 #[test]
@@ -155,6 +120,38 @@ fn passive_inspection_does_not_mutate_draft_and_activate_button_switches_to_cust
     assert_eq!(last[1], Opcode::Lighting.wire_byte());
     assert_eq!(last[6], LightingEffect::Wave.wire_id());
 
+    // First clear ("Limpar"), fill-all ("Aplicar em Tudo"), and erase each auto-activate Custom
+    click_and_apply(&mut app, "Limpar");
+    assert_eq!(
+        app.draft().working().lighting.effect,
+        LightingEffect::Custom
+    );
+    pump_until(&mut app, |ev| matches!(ev, HardwareEvent::LivePreviewSent));
+    click_and_apply(&mut app, "Descartar");
+    pump_until(&mut app, |ev| matches!(ev, HardwareEvent::LivePreviewSent));
+    assert_eq!(app.draft().working().lighting.effect, LightingEffect::Wave);
+
+    click_and_apply(&mut app, "Aplicar em Tudo");
+    assert_eq!(
+        app.draft().working().lighting.effect,
+        LightingEffect::Custom
+    );
+    assert_eq!(app.draft().working().lighting.per_key.lit_count(), 69);
+    pump_until(&mut app, |ev| matches!(ev, HardwareEvent::LivePreviewSent));
+    click_and_apply(&mut app, "Descartar");
+    pump_until(&mut app, |ev| matches!(ev, HardwareEvent::LivePreviewSent));
+    assert_eq!(app.draft().working().lighting.effect, LightingEffect::Wave);
+
+    let _ = app.update(Message::StageEvent(StageEvent::KeyClicked {
+        key: PhysicalKey::Esc,
+        shift: false,
+        right_button: true,
+    }));
+    assert_eq!(
+        app.draft().working().lighting.effect,
+        LightingEffect::Custom
+    );
+
     app.hardware().shutdown();
 }
 
@@ -206,41 +203,64 @@ fn quick_zones_select_without_mutating_then_color_selection_and_activate_custom(
         assert!(ui.find("#F43F5E").is_ok());
     }
 
+    // Background click clears Quick Zone selection cleanly
+    let _ = app.update(Message::StageEvent(StageEvent::BackgroundClicked));
+    assert!(app.stage_selection().is_empty());
+
+    // Esc collapses picker first, then second Esc clears selection if any
+    click_and_apply(&mut app, "Setas");
+    assert_eq!(app.stage_selection().len(), 4);
+    let _ = app.update(Message::Shortcut(Shortcut::Escape));
+    assert!(!app.is_per_key_color_picker_expanded());
+    assert_eq!(app.stage_selection().len(), 4);
+    let _ = app.update(Message::Shortcut(Shortcut::Escape));
+    assert!(app.stage_selection().is_empty());
+
     app.hardware().shutdown();
 }
 
 #[test]
-fn drag_paint_right_erase_eyedropper_shift_select_fill_clear_and_bright_zero_dim_preview() {
+fn multi_color_painting_erase_eyedropper_shift_select_and_simulator_stage_drags_at_bright_zero() {
     let (_dir, mut app, observer, clock, _hp) = setup_connected_app();
     click_and_apply(&mut app, "RGB per-key");
 
-    // Changing brush color with empty selection does NOT mutate Draft
-    click_id_and_apply(&mut app, "swatch-1"); // Ice Cyan #38BDF8
+    // Pick Ice Cyan (#38BDF8) with empty selection -> updates brush without mutating Draft
+    click_id_and_apply(&mut app, "swatch-1");
     assert_eq!(app.per_key_brush_color(), PRESET_COLORS[1]);
     assert!(!app.draft().is_dirty());
-    assert_eq!(app.draft().working().lighting.effect, LightingEffect::Wave);
 
-    // Drag-paint W -> E -> R activates Custom and coalesces debounced Live Preview
-    let _ = app.update(Message::StageEvent(StageEvent::KeyClicked {
-        key: PhysicalKey::W,
-        shift: false,
-        right_button: false,
-    }));
-    let _ = app.update(Message::StageEvent(StageEvent::DragKey {
-        key: PhysicalKey::E,
-        erase: false,
-    }));
-    let _ = app.update(Message::StageEvent(StageEvent::DragKey {
-        key: PhysicalKey::R,
-        erase: false,
-    }));
-    let _ = app.update(Message::StageEvent(StageEvent::DragEnded));
+    // Real Simulator pointer drag directly over App::view()'s stage stack paints W -> E -> R
+    {
+        let mut ui = simulator_for(&app);
+        let stage_bounds = ui
+            .find(widget_id(STAGE_CANVAS_ID))
+            .expect("stage canvas container found")
+            .visible_bounds()
+            .expect("stage bounds visible");
+        let pts = [
+            stage_key_point(stage_bounds, PhysicalKey::W),
+            stage_key_point(stage_bounds, PhysicalKey::E),
+            stage_key_point(stage_bounds, PhysicalKey::R),
+        ];
+        drag_across(&mut ui, mouse::Button::Left, &pts);
+        let msgs: Vec<Message> = ui.into_messages().collect();
+        for msg in msgs {
+            let _ = app.update(msg);
+        }
+    }
 
     assert_eq!(
         app.draft().working().lighting.effect,
         LightingEffect::Custom
     );
     assert_eq!(app.draft().working().lighting.per_key.lit_count(), 3);
+    assert!(
+        app.stage_selection().is_empty(),
+        "direct brush painting must not leave a sticky selection"
+    );
+
+    // Pick Coral Red (#F43F5E) for next key -> previously painted W/E/R MUST stay Ice Cyan!
+    click_id_and_apply(&mut app, "swatch-4");
     for key in [PhysicalKey::W, PhysicalKey::E, PhysicalKey::R] {
         assert_eq!(
             app.draft().working().lighting.per_key.get(key),
@@ -248,11 +268,22 @@ fn drag_paint_right_erase_eyedropper_shift_select_fill_clear_and_bright_zero_dim
         );
     }
 
+    // Paint A Coral Red
+    let _ = app.update(Message::StageEvent(StageEvent::KeyClicked {
+        key: PhysicalKey::A,
+        shift: false,
+        right_button: false,
+    }));
+    assert_eq!(
+        app.draft().working().lighting.per_key.get(PhysicalKey::A),
+        Some(PRESET_COLORS[4])
+    );
+
     clock.advance(LIVE_PREVIEW_DEBOUNCE);
     pump_until(&mut app, |ev| matches!(ev, HardwareEvent::LivePreviewSent));
     assert_eq!(observer.recorded_reports().len(), 2 + 9);
 
-    // Right-click & right-drag always erase regardless of active Paint tool
+    // Right-click erase E & R, then pick Amber swatch -> erased keys MUST stay unlit!
     let _ = app.update(Message::StageEvent(StageEvent::KeyClicked {
         key: PhysicalKey::E,
         shift: false,
@@ -263,7 +294,6 @@ fn drag_paint_right_erase_eyedropper_shift_select_fill_clear_and_bright_zero_dim
         erase: true,
     }));
     let _ = app.update(Message::StageEvent(StageEvent::DragEnded));
-    assert_eq!(app.draft().working().lighting.per_key.lit_count(), 1);
     assert_eq!(
         app.draft().working().lighting.per_key.get(PhysicalKey::E),
         None
@@ -273,32 +303,40 @@ fn drag_paint_right_erase_eyedropper_shift_select_fill_clear_and_bright_zero_dim
         None
     );
 
-    // Change brush to Amber (#F59E0B), then use Eyedropper on W -> samples Ice Cyan & returns to Paint
-    // Clear selection first via Shift-clicking the only selected key (R)
-    let _ = app.update(Message::StageEvent(StageEvent::KeyClicked {
-        key: PhysicalKey::R,
-        shift: true,
-        right_button: false,
-    }));
-    assert!(app.stage_selection().is_empty());
     click_id_and_apply(&mut app, "swatch-5"); // Amber
     assert_eq!(app.per_key_brush_color(), PRESET_COLORS[5]);
+    assert_eq!(
+        app.draft().working().lighting.per_key.get(PhysicalKey::E),
+        None
+    );
+    assert_eq!(
+        app.draft().working().lighting.per_key.get(PhysicalKey::R),
+        None
+    );
 
+    // Eyedropper samples W (Ice Cyan) and auto-returns to Paint without painting neighbor Q
     click_and_apply(&mut app, "Conta-gotas");
     assert_eq!(app.per_key_tool(), PerKeyTool::Eyedropper);
-
-    let _ = app.update(Message::StageEvent(StageEvent::KeyClicked {
-        key: PhysicalKey::W,
-        shift: false,
-        right_button: false,
-    }));
-    // Accidental drag before release must not paint neighbor Q
-    let _ = app.update(Message::StageEvent(StageEvent::DragKey {
-        key: PhysicalKey::Q,
-        erase: false,
-    }));
-    let _ = app.update(Message::StageEvent(StageEvent::DragEnded));
-
+    {
+        let mut ui = simulator_for(&app);
+        let stage_bounds = ui
+            .find(widget_id(STAGE_CANVAS_ID))
+            .unwrap()
+            .visible_bounds()
+            .unwrap();
+        drag_across(
+            &mut ui,
+            mouse::Button::Left,
+            &[
+                stage_key_point(stage_bounds, PhysicalKey::W),
+                stage_key_point(stage_bounds, PhysicalKey::Q),
+            ],
+        );
+        let msgs: Vec<Message> = ui.into_messages().collect();
+        for msg in msgs {
+            let _ = app.update(msg);
+        }
+    }
     assert_eq!(app.per_key_brush_color(), PRESET_COLORS[1]);
     assert_eq!(app.per_key_tool(), PerKeyTool::Paint);
     assert_eq!(
@@ -351,34 +389,33 @@ fn drag_paint_right_erase_eyedropper_shift_select_fill_clear_and_bright_zero_dim
 
     click_and_apply(&mut app, "Limpar");
     assert_eq!(app.draft().working().lighting.per_key.lit_count(), 0);
+
+    // Brightness == 0 renders 35% dimmed preview + "LEDs desligados" chip AND canvas stays clickable
+    let _ = app.update(Message::SetBrightness(0));
     {
         let mut ui = simulator_for(&app);
-        assert!(ui.find("0 / 69").is_ok());
+        assert!(ui.find("LEDs desligados").is_ok());
+        let stage_bounds = ui
+            .find(widget_id(STAGE_CANVAS_ID))
+            .unwrap()
+            .visible_bounds()
+            .unwrap();
+        click_at(
+            &mut ui,
+            mouse::Button::Left,
+            stage_key_point(stage_bounds, PhysicalKey::W),
+        );
+        let msgs: Vec<Message> = ui.into_messages().collect();
+        for msg in msgs {
+            let _ = app.update(msg);
+        }
     }
-
-    // Brightness == 0 renders 35% dimmed preview + "LEDs desligados" indicator on Screen 2
-    // while keeping unlit (#000000) keys as None and lit keys as Some(color)
-    let _ = app.update(Message::StageEvent(StageEvent::KeyClicked {
-        key: PhysicalKey::W,
-        shift: false,
-        right_button: false,
-    }));
-    let _ = app.update(Message::SetBrightness(0));
     let (colors, preview_bright) = per_key_preview_colors(&app.draft().working().lighting);
     assert!((preview_bright - 0.35).abs() < 1e-6);
     assert!(colors[PhysicalKey::W.index()].is_some());
     assert!(colors[PhysicalKey::Esc.index()].is_none());
-    {
-        let mut ui = simulator_for(&app);
-        assert!(ui.find("LEDs desligados").is_ok());
-    }
 
-    // Borracha (Erase) tool left-click & left-drag erases painted keys
-    let _ = app.update(Message::StageEvent(StageEvent::KeyClicked {
-        key: PhysicalKey::A,
-        shift: false,
-        right_button: false,
-    }));
+    // Borracha (Erase) tool left-click erases painted key W
     click_and_apply(&mut app, "Borracha");
     assert_eq!(app.per_key_tool(), PerKeyTool::Erase);
     let _ = app.update(Message::StageEvent(StageEvent::KeyClicked {
@@ -386,18 +423,13 @@ fn drag_paint_right_erase_eyedropper_shift_select_fill_clear_and_bright_zero_dim
         shift: false,
         right_button: false,
     }));
-    let _ = app.update(Message::StageEvent(StageEvent::DragKey {
-        key: PhysicalKey::A,
-        erase: false,
-    }));
-    let _ = app.update(Message::StageEvent(StageEvent::DragEnded));
     assert_eq!(app.draft().working().lighting.per_key.lit_count(), 0);
 
     app.hardware().shutdown();
 }
 
 #[test]
-fn end_to_end_per_key_apply_persists_sparse_json_and_writes_0x09_plus_0x07() {
+fn end_to_end_per_key_apply_persists_sparse_json_and_custom_discard_reverts_0x09() {
     let (dir, mut app, observer, clock, _hp) = setup_connected_app();
     click_and_apply(&mut app, "RGB per-key");
 
@@ -463,6 +495,31 @@ fn end_to_end_per_key_apply_persists_sparse_json_and_writes_0x09_plus_0x07() {
     assert_eq!(p07[6], 10);
     assert_eq!(p07[16], 0);
     assert_eq!(&p07[62..64], &[0x00, 0x00]);
+
+    // Custom -> Custom discard reverts modified keys back to last-saved Custom map via 0x09 + 0x07
+    let _ = app.update(Message::StageEvent(StageEvent::KeyClicked {
+        key: PhysicalKey::W,
+        shift: false,
+        right_button: false,
+    }));
+    clock.advance(LIVE_PREVIEW_DEBOUNCE);
+    pump_until(&mut app, |ev| matches!(ev, HardwareEvent::LivePreviewSent));
+    assert_eq!(app.sync_state(), SyncState::OutOfSync);
+
+    let before_discard = observer.recorded_reports().len();
+    click_and_apply(&mut app, "Descartar");
+    pump_until(&mut app, |ev| matches!(ev, HardwareEvent::LivePreviewSent));
+    assert_eq!(app.sync_state(), SyncState::Synced);
+    assert_eq!(
+        app.draft().working().lighting.per_key.get(PhysicalKey::W),
+        None
+    );
+
+    let after_discard = observer.recorded_reports();
+    assert_eq!(after_discard.len(), before_discard + 9);
+    let revert_seq = &after_discard[before_discard..];
+    assert_eq!(&revert_seq[4][30..33], &[0xA8, 0x55, 0xF7]); // Enter preserved
+    assert_eq!(&revert_seq[2][36..39], &[0x00, 0x00, 0x00]); // W (pos 46) reverted to off
 
     app.hardware().shutdown();
 }

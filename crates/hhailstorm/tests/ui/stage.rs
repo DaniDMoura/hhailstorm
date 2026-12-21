@@ -410,4 +410,43 @@ fn simulator_stage_canvas_supports_paint_drag_and_right_drag_erase_callbacks() {
             .count(),
         2
     );
+
+    // Eyedropper mode samples on left-click without starting a left-drag, still erases on right-drag,
+    // and emits BackgroundClicked when clicking empty backdrop
+    let mut ui_eye = Simulator::with_size(
+        test_settings(),
+        size,
+        Canvas::new(StageCanvas {
+            photo_handle: &photo,
+            colors,
+            brightness: 0.75,
+            mode: StageInteractionMode::Eyedropper,
+            hovered: None,
+            selected: selection.keys(),
+            overlays: &overlays,
+        })
+        .width(Fill)
+        .height(Fill),
+    );
+    drag_across(&mut ui_eye, mouse::Button::Left, &[q_pt, w_pt]);
+    drag_across(&mut ui_eye, mouse::Button::Right, &[w_pt, e_pt]);
+    click_at(&mut ui_eye, mouse::Button::Left, Point::new(5.0, 5.0));
+
+    let eye_events: Vec<StageEvent> = ui_eye.into_messages().collect();
+    assert!(eye_events.contains(&StageEvent::KeyClicked {
+        key: PhysicalKey::Q,
+        shift: false,
+        right_button: false,
+    }));
+    assert!(
+        !eye_events
+            .iter()
+            .any(|e| matches!(e, StageEvent::DragKey { erase: false, .. })),
+        "eyedropper left-drag must not emit paint DragKey events"
+    );
+    assert!(eye_events.contains(&StageEvent::DragKey {
+        key: PhysicalKey::E,
+        erase: true,
+    }));
+    assert!(eye_events.contains(&StageEvent::BackgroundClicked));
 }
