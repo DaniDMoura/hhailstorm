@@ -178,7 +178,12 @@ impl HidTransport for HidrawAdapter {
 
 /// Inspects `/sys/class/hidraw/hidraw*` to find `4A4C:E987` interface 2 (`/dev/hidrawN`).
 fn find_sysfs_control_hidraw() -> Option<String> {
-    let entries = fs::read_dir("/sys/class/hidraw").ok()?;
+    find_sysfs_control_hidraw_in(Path::new("/sys/class/hidraw"))
+}
+
+/// Inspects a sysfs `hidraw` class directory to find `4A4C:E987` interface 2 (`/dev/hidrawN`).
+pub fn find_sysfs_control_hidraw_in(sysfs_hidraw_dir: &Path) -> Option<String> {
+    let entries = fs::read_dir(sysfs_hidraw_dir).ok()?;
     for entry in entries.flatten() {
         let name = entry.file_name();
         let name_str = name.to_string_lossy();
@@ -191,7 +196,10 @@ fn find_sysfs_control_hidraw() -> Option<String> {
             continue;
         }
 
-        let iface_path = dev_dir.join("../bInterfaceNumber");
+        let iface_path = fs::canonicalize(&dev_dir)
+            .ok()
+            .and_then(|canon| canon.parent().map(|p| p.join("bInterfaceNumber")))
+            .unwrap_or_else(|| dev_dir.join("../bInterfaceNumber"));
         if is_control_interface(&iface_path) {
             let dev_path = format!("/dev/{name_str}");
             if CString::new(dev_path.as_str()).is_ok() {

@@ -6,11 +6,19 @@ use hhailstorm::platform::{LockError, SingleInstanceLock};
 use hhailstorm::theme::FONT_UI;
 use hhailstorm_core::storage::ProfileStore;
 use hhailstorm_hid::hidraw::HidrawAdapter;
-use hhailstorm_hid::transport::SystemClock;
+use hhailstorm_hid::hotplug::LinuxHotplugWatcher;
+use hhailstorm_hid::transport::{SystemClock, UDEV_RULE};
 use hhailstorm_hid::worker::HardwareWorker;
 use iced::{Size, window};
 
 fn main() -> ExitCode {
+    if std::env::args()
+        .skip(1)
+        .any(|arg| arg == "--print-udev-rule")
+    {
+        println!("{UDEV_RULE}");
+        return ExitCode::SUCCESS;
+    }
     let _instance_lock = match SingleInstanceLock::acquire_default() {
         Ok(lock) => lock,
         Err(LockError::AlreadyRunning(path)) => {
@@ -38,7 +46,11 @@ fn main() -> ExitCode {
         }
     };
 
-    let hardware = HardwareWorker::spawn(HidrawAdapter::new(), SystemClock);
+    let hardware = HardwareWorker::spawn(
+        HidrawAdapter::new(),
+        SystemClock,
+        LinuxHotplugWatcher::new(),
+    );
     let boot_store = std::cell::RefCell::new(Some(store));
     let boot_hw = std::cell::RefCell::new(Some(hardware));
 

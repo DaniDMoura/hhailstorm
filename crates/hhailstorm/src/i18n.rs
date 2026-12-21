@@ -49,6 +49,11 @@ pub struct Strings {
     // Banners / placeholders
     pub dismiss: &'static str,
     pub udev_banner_prefix: &'static str,
+    pub udev_copy_command: &'static str,
+    pub udev_copied: &'static str,
+    pub udev_recheck: &'static str,
+    pub apply_failed_prefix: &'static str,
+    pub action_retry: &'static str,
     pub placeholder_coming_soon: &'static str,
 }
 
@@ -159,6 +164,11 @@ const PT_BR: Strings = Strings {
     card_speed: "Cadência",
     dismiss: "Fechar",
     udev_banner_prefix: "Permissão HID negada em",
+    udev_copy_command: "Copiar comando",
+    udev_copied: "Comando copiado",
+    udev_recheck: "Verificar novamente",
+    apply_failed_prefix: "Falha ao aplicar no teclado:",
+    action_retry: "Tentar novamente",
     placeholder_coming_soon: "Esta tela será ativada nas próximas entregas.",
 };
 
@@ -198,5 +208,10 @@ const EN_US: Strings = Strings {
     card_speed: "Speed",
     dismiss: "Dismiss",
     udev_banner_prefix: "HID permission denied on",
+    udev_copy_command: "Copy Command",
+    udev_copied: "Copied",
+    udev_recheck: "Re-check",
+    apply_failed_prefix: "Failed to apply to keyboard:",
+    action_retry: "Retry",
     placeholder_coming_soon: "This screen will be enabled in upcoming milestones.",
 };

@@ -17,8 +17,10 @@ test-support = []
 [dependencies]
 hhailstorm-core = { path = "../hhailstorm-core" }
 hidapi.workspace = true
+libc.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 
 [dev-dependencies]
 hhailstorm-hid = { path = ".", features = ["test-support"] }
+tempfile.workspace = true

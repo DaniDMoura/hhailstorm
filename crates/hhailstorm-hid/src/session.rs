@@ -54,6 +54,21 @@ impl<T: HidTransport, C: Clock> KeyboardSession<T, C> {
         result
     }
 
+    /// Writes a standalone `0x07` global Lighting packet for Live Preview without full Apply.
+    pub fn preview_lighting(&mut self, lighting: &Lighting) -> Result<(), HidError> {
+        if !self.transport.is_open() {
+            return Err(HidError::Disconnected);
+        }
+
+        let report = encode_lighting(lighting, self.clock.epoch_ms_low16());
+        if let Err(err) = self.transport.write_report(&report) {
+            self.transport.close();
+            return Err(err);
+        }
+
+        Ok(())
+    }
+
     /// Writes a verified `0x07` global Lighting packet and waits 30 ms.
     pub fn apply_lighting(&mut self, lighting: &Lighting) -> Result<(), HidError> {
         if !self.transport.is_open() {

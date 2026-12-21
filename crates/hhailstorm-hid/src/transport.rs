@@ -1,6 +1,7 @@
 //! Single low-level hardware I/O seam (`HidTransport`) and deterministic `Clock` trait.
 
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::sync::{Arc, OnceLock};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use hhailstorm_core::protocol::{
     EffectsCapabilities, FirmwareInfo, Opcode, REPORT_LEN, VerifiedReport,
@@ -10,8 +11,18 @@ use thiserror::Error;
 /// Maximum permitted blocking read timeout on the vendor HID control interface.
 pub const MAX_READ_TIMEOUT: Duration = Duration::from_millis(300);
 
+/// Canonical Linux `udev` rule filename sorted before `73-seat-late.rules` (ADR-0004).
+pub const UDEV_RULE_FILENAME: &str = "69-husky-hailstorm.rules";
+
 /// Canonical Linux `udev` rule granting non-root seat-ACL access to Husky Hailstorm `hidraw`.
 pub const UDEV_RULE: &str = r#"SUBSYSTEM=="hidraw", ATTRS{idVendor}=="4a4c", ATTRS{idProduct}=="e987", MODE="0660", TAG+="uaccess""#;
+
+/// Self-contained shell command installing `UDEV_RULE` into `/etc/udev/rules.d/` and reloading.
+pub fn udev_setup_command() -> String {
+    format!(
+        "echo '{UDEV_RULE}' | sudo tee /etc/udev/rules.d/{UDEV_RULE_FILENAME} >/dev/null && sudo udevadm control --reload-rules && sudo udevadm trigger --subsystem-match=hidraw"
+    )
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UdevDiagnostic {
@@ -25,6 +36,10 @@ impl UdevDiagnostic {
             device_path: device_path.into(),
             udev_rule: UDEV_RULE,
         }
+    }
+
+    pub fn setup_command(&self) -> String {
+        udev_setup_command()
     }
 }
 
@@ -94,15 +109,52 @@ pub trait HidTransport: Send + 'static {
     fn close(&mut self);
 }
 
-/// Time seam for deterministic `0x07` `ms` timestamps and inter-packet pacing in tests.
+/// Time seam for deterministic `0x07` `ms` timestamps, inter-packet pacing, and Live Preview debounce.
 pub trait Clock: Send + Sync + 'static {
     fn sleep(&self, duration: Duration);
     fn epoch_ms_low16(&self) -> u16;
+    /// Monotonic clock reading used for Live Preview debounce deadlines.
+    fn now(&self) -> Duration;
+
+    /// Real wall-clock wait cap for a remaining debounce interval.
+    ///
+    /// Production clocks return `Some(remaining)` so the worker blocks until the deadline.
+    /// Virtual test clocks return `None` and wake the worker explicitly via `set_waker`.
+    fn real_wait_for(&self, remaining: Duration) -> Option<Duration> {
+        Some(remaining)
+    }
+
+    /// Registers a wakeup callback invoked when a virtual test clock advances.
+    fn set_waker(&self, _waker: Arc<dyn Fn() + Send + Sync>) {}
+}
+
+impl<C: Clock> Clock for Arc<C> {
+    fn sleep(&self, duration: Duration) {
+        (**self).sleep(duration);
+    }
+
+    fn epoch_ms_low16(&self) -> u16 {
+        (**self).epoch_ms_low16()
+    }
+
+    fn now(&self) -> Duration {
+        (**self).now()
+    }
+
+    fn real_wait_for(&self, remaining: Duration) -> Option<Duration> {
+        (**self).real_wait_for(remaining)
+    }
+
+    fn set_waker(&self, waker: Arc<dyn Fn() + Send + Sync>) {
+        (**self).set_waker(waker);
+    }
 }
 
 /// Production wall-clock implementation.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct SystemClock;
+
+static MONOTONIC_ORIGIN: OnceLock<Instant> = OnceLock::new();
 
 impl Clock for SystemClock {
     fn sleep(&self, duration: Duration) {
@@ -115,5 +167,9 @@ impl Clock for SystemClock {
             .map(|d| d.as_millis())
             .unwrap_or(0);
         (millis & 0xFFFF) as u16
+    }
+
+    fn now(&self) -> Duration {
+        MONOTONIC_ORIGIN.get_or_init(Instant::now).elapsed()
     }
 }

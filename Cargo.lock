@@ -1474,6 +1474,8 @@ dependencies = [
  "hhailstorm-core",
  "hhailstorm-hid",
  "hidapi",
+ "libc",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
 ]
