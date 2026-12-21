@@ -252,6 +252,11 @@ impl ProfileStore {
         self.save_state()
     }
 
+    pub fn set_live_preview_enabled(&mut self, enabled: bool) -> Result<(), StorageError> {
+        self.state.live_preview_enabled = enabled;
+        self.save_state()
+    }
+
     pub fn record_applied(
         &mut self,
         profile_id: Uuid,

@@ -2,6 +2,7 @@
 //! `HardwareWorker` for the Husky Hailstorm 65% ABNT2 keyboard.
 
 pub mod hidraw;
+pub mod hotplug;
 #[cfg(any(test, feature = "test-support"))]
 pub mod mock;
 pub mod session;

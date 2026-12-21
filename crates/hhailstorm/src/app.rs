@@ -5,7 +5,8 @@ use hhailstorm_core::domain::{
 };
 use hhailstorm_core::storage::ProfileStore;
 use hhailstorm_hid::transport::HardwareConnection;
-use hhailstorm_hid::worker::{HardwareEvent, HardwareHandle};
+use hhailstorm_hid::worker::{HardwareEvent, HardwareHandle, PreviewMode};
+use iced::clipboard;
 use iced::keyboard::{self, Key, Modifiers, key::Named};
 use iced::widget::{
     Canvas, button, column, container, image, row, scrollable, shader as shader_widget, slider,
@@ -69,6 +70,12 @@ pub const fn status_pill(connection: &HardwareConnection, sync_state: SyncState)
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ApplyStrategy {
+    Direct,
+    Retry,
+}
+
 #[derive(Debug, Clone)]
 pub enum Message {
     SelectScreen(Screen),
@@ -81,6 +88,9 @@ pub enum Message {
     DiscardDraft,
     SaveDraft,
     ApplyToKeyboard,
+    RetryApply,
+    CopyUdevCommand,
+    RecheckHardware,
     Shortcut(Shortcut),
     HardwareEvent(HardwareEvent),
     StageEvent(StageEvent),
@@ -98,7 +108,9 @@ pub struct App {
     applying: bool,
     pending_apply_lighting: Option<Lighting>,
     last_applied_lighting: Option<Lighting>,
-    error_banner: Option<String>,
+    apply_error: Option<String>,
+    storage_error: Option<String>,
+    udev_command_copied: bool,
     photo_handle: image::Handle,
     lighting_color_picker: ColorPickerState,
     stage_selection: StageSelection,
@@ -123,7 +135,9 @@ impl App {
             applying: false,
             pending_apply_lighting: None,
             last_applied_lighting: None,
-            error_banner: None,
+            apply_error: None,
+            storage_error: None,
+            udev_command_copied: false,
             photo_handle: image::Handle::from_bytes(STAGE_PHOTO_PNG),
             lighting_color_picker: ColorPickerState::new(initial_color, false),
             stage_selection: StageSelection::new(),
@@ -143,6 +157,10 @@ impl App {
         &self.hardware
     }
 
+    pub fn connection(&self) -> &HardwareConnection {
+        &self.connection
+    }
+
     pub fn draft(&self) -> &Draft {
         &self.draft
     }
@@ -156,7 +174,9 @@ impl App {
     }
 
     pub fn error_banner(&self) -> Option<&str> {
-        self.error_banner.as_deref()
+        self.apply_error
+            .as_deref()
+            .or(self.storage_error.as_deref())
     }
 
     pub fn screen(&self) -> Screen {
@@ -169,6 +189,19 @@ impl App {
 
     fn can_apply(&self) -> bool {
         matches!(self.connection, HardwareConnection::Connected(_)) && !self.applying
+    }
+
+    fn can_live_preview(&self) -> bool {
+        self.store.state().live_preview_enabled
+            && matches!(self.connection, HardwareConnection::Connected(_))
+            && !self.applying
+    }
+
+    fn send_live_preview(&self, mode: PreviewMode) {
+        if self.can_live_preview() {
+            self.hardware
+                .preview_lighting(self.draft.working().lighting.clone(), mode);
+        }
     }
 
     fn refresh_sync_after_lighting_edit(&mut self) {
@@ -188,12 +221,26 @@ impl App {
         match self.store.save_profile(self.draft.working()) {
             Ok(()) => {
                 self.draft.mark_saved();
-                self.error_banner = None;
+                self.storage_error = None;
                 true
             }
             Err(err) => {
-                self.error_banner = Some(err.to_string());
+                self.storage_error = Some(err.to_string());
                 false
+            }
+        }
+    }
+
+    fn start_apply(&mut self, strategy: ApplyStrategy) {
+        // Disk-save-before-write invariant: persist Draft before sending 0x07.
+        if self.persist_draft() {
+            self.applying = true;
+            self.apply_error = None;
+            let lighting = self.draft.working().lighting.clone();
+            self.pending_apply_lighting = Some(lighting.clone());
+            match strategy {
+                ApplyStrategy::Direct => self.hardware.apply_lighting(lighting),
+                ApplyStrategy::Retry => self.hardware.retry_apply_lighting(lighting),
             }
         }
     }
@@ -214,6 +261,7 @@ impl App {
                         let _ = self.lighting_color_picker.collapse();
                     }
                     self.refresh_sync_after_lighting_edit();
+                    self.send_live_preview(PreviewMode::Immediate);
                 }
             }
             Message::SelectColorMode(mode) => {
@@ -226,6 +274,7 @@ impl App {
                         let _ = self.lighting_color_picker.collapse();
                     }
                     self.refresh_sync_after_lighting_edit();
+                    self.send_live_preview(PreviewMode::Immediate);
                 }
             }
             Message::ColorPicker(ev) => {
@@ -235,12 +284,14 @@ impl App {
                 {
                     self.draft.working_mut().lighting.color = color;
                     self.refresh_sync_after_lighting_edit();
+                    self.send_live_preview(PreviewMode::Immediate);
                 }
             }
             Message::ToggleLedPower(on) => {
                 if !self.applying && self.draft.working().lighting.is_led_on() != on {
                     self.draft.set_led_power(on);
                     self.refresh_sync_after_lighting_edit();
+                    self.send_live_preview(PreviewMode::Immediate);
                 }
             }
             Message::SetBrightness(bright) => {
@@ -248,6 +299,7 @@ impl App {
                 if !self.applying && self.draft.working().lighting.brightness != clamped {
                     self.draft.set_brightness(clamped);
                     self.refresh_sync_after_lighting_edit();
+                    self.send_live_preview(PreviewMode::Debounced);
                 }
             }
             Message::SetSpeed(speed) => {
@@ -258,15 +310,26 @@ impl App {
                 {
                     self.draft.working_mut().lighting.speed = clamped;
                     self.refresh_sync_after_lighting_edit();
+                    self.send_live_preview(PreviewMode::Debounced);
                 }
             }
             Message::DiscardDraft => {
                 if !self.applying && self.draft.is_dirty() {
+                    let lighting_changed =
+                        self.draft.working().lighting != self.draft.saved().lighting;
                     self.draft.discard();
                     self.lighting_color_picker
                         .sync_external(self.draft.working().lighting.color);
                     let _ = self.lighting_color_picker.collapse();
                     self.refresh_sync_after_lighting_edit();
+                    if lighting_changed && self.can_live_preview() {
+                        self.hardware.preview_lighting(
+                            self.draft.saved().lighting.clone(),
+                            PreviewMode::Immediate,
+                        );
+                    } else {
+                        self.hardware.cancel_preview();
+                    }
                 }
             }
             Message::SaveDraft => {
@@ -276,13 +339,24 @@ impl App {
             }
             Message::ApplyToKeyboard => {
                 if self.can_apply() {
-                    // Disk-save-before-write invariant: persist Draft before sending 0x07.
-                    if self.persist_draft() {
-                        self.applying = true;
-                        let lighting = self.draft.working().lighting.clone();
-                        self.pending_apply_lighting = Some(lighting.clone());
-                        self.hardware.apply_lighting(lighting);
-                    }
+                    self.start_apply(ApplyStrategy::Direct);
+                }
+            }
+            Message::RetryApply => {
+                if !self.applying {
+                    self.start_apply(ApplyStrategy::Retry);
+                }
+            }
+            Message::CopyUdevCommand => {
+                if let HardwareConnection::PermissionDenied(diag) = &self.connection {
+                    self.udev_command_copied = true;
+                    return clipboard::write(diag.setup_command());
+                }
+            }
+            Message::RecheckHardware => {
+                if !self.applying {
+                    self.udev_command_copied = false;
+                    self.hardware.probe();
                 }
             }
             Message::Shortcut(Shortcut::Save) => {
@@ -296,6 +370,9 @@ impl App {
             }
             Message::HardwareEvent(event) => match event {
                 HardwareEvent::ConnectionChanged(conn) => {
+                    if !matches!(conn, HardwareConnection::PermissionDenied(_)) {
+                        self.udev_command_copied = false;
+                    }
                     match &conn {
                         HardwareConnection::Connected(_) => {
                             self.sync_state = SyncState::Unknown;
@@ -311,6 +388,7 @@ impl App {
                     }
                     self.connection = conn;
                 }
+                HardwareEvent::LivePreviewSent => {}
                 HardwareEvent::ApplyStarted => {
                     self.applying = true;
                 }
@@ -321,10 +399,10 @@ impl App {
                         .take()
                         .or_else(|| Some(self.draft.working().lighting.clone()));
                     self.sync_state = SyncState::Synced;
-                    self.error_banner = None;
+                    self.apply_error = None;
                     let profile_id = self.draft.working().id;
                     if let Err(err) = self.store.record_applied(profile_id, utc_iso8601_now()) {
-                        self.error_banner = Some(err.to_string());
+                        self.storage_error = Some(err.to_string());
                     }
                 }
                 HardwareEvent::ApplyFailed {
@@ -339,7 +417,14 @@ impl App {
                         HardwareConnection::Connected(_) => SyncState::Unknown,
                         _ => SyncState::Disconnected,
                     };
-                    self.error_banner = Some(message);
+                    // When EACCES is active, the dedicated udev banner takes precedence over a
+                    // duplicate Apply failure banner in the shared inline slot.
+                    self.apply_error =
+                        if matches!(self.connection, HardwareConnection::PermissionDenied(_)) {
+                            None
+                        } else {
+                            Some(message)
+                        };
                 }
             },
             Message::StageEvent(StageEvent::StageClicked) => {
@@ -349,7 +434,8 @@ impl App {
             }
             Message::StageEvent(_) => {}
             Message::DismissBanner => {
-                self.error_banner = None;
+                self.apply_error = None;
+                self.storage_error = None;
             }
         }
         Task::none()
@@ -554,16 +640,74 @@ impl App {
 
         let mut stage_col = column![top_bar].spacing(12).width(Fill).height(Fill);
 
-        // Inline banner slot (collapsed when empty)
+        // Shared inline stage banner slot (collapsed when empty; non-blocking)
         if let HardwareConnection::PermissionDenied(diag) = &self.connection {
+            let copy_label = if self.udev_command_copied {
+                s.udev_copied
+            } else {
+                s.udev_copy_command
+            };
+            let mut copy_btn = button(text(copy_label).size(11).font(FONT_UI_MEDIUM))
+                .padding(Padding::from([5, 10]))
+                .style(theme::secondary_button(true));
+            copy_btn = copy_btn.on_press(Message::CopyUdevCommand);
+
+            let mut recheck_btn = button(text(s.udev_recheck).size(11).font(FONT_UI_MEDIUM))
+                .padding(Padding::from([5, 10]))
+                .style(theme::secondary_button(!self.applying));
+            if !self.applying {
+                recheck_btn = recheck_btn.on_press(Message::RecheckHardware);
+            }
+
+            let banner = container(
+                column![
+                    row![
+                        text(format!("{} {}", s.udev_banner_prefix, diag.device_path))
+                            .size(12)
+                            .font(FONT_UI_MEDIUM)
+                            .color(STATUS_ERROR),
+                        space::horizontal(),
+                        copy_btn,
+                        recheck_btn,
+                    ]
+                    .spacing(8)
+                    .align_y(Alignment::Center)
+                    .width(Fill),
+                    text(diag.setup_command())
+                        .size(11)
+                        .font(FONT_MONO)
+                        .color(AG_TEXT_MUTED),
+                ]
+                .spacing(6)
+                .width(Fill),
+            )
+            .width(Fill)
+            .padding(Padding::from([10, 12]))
+            .style(theme::error_banner_container);
+            stage_col = stage_col.push(banner);
+        }
+
+        if let Some(err) = &self.apply_error {
+            let mut retry_btn = button(text(s.action_retry).size(11).font(FONT_UI_MEDIUM))
+                .padding(Padding::from([5, 10]))
+                .style(theme::secondary_button(!self.applying));
+            if !self.applying {
+                retry_btn = retry_btn.on_press(Message::RetryApply);
+            }
+
             let banner = container(
                 row![
-                    text(format!("{} {}", s.udev_banner_prefix, diag.device_path))
+                    text(format!("{} {err}", s.apply_failed_prefix))
                         .size(12)
-                        .font(FONT_MONO)
                         .color(STATUS_ERROR),
                     space::horizontal(),
+                    retry_btn,
+                    button(text(s.dismiss).size(11))
+                        .padding(Padding::from([5, 10]))
+                        .style(theme::secondary_button(true))
+                        .on_press(Message::DismissBanner),
                 ]
+                .spacing(8)
                 .align_y(Alignment::Center),
             )
             .width(Fill)
@@ -572,13 +716,13 @@ impl App {
             stage_col = stage_col.push(banner);
         }
 
-        if let Some(err) = &self.error_banner {
+        if let Some(err) = &self.storage_error {
             let banner = container(
                 row![
                     text(err).size(12).color(STATUS_ERROR),
                     space::horizontal(),
                     button(text(s.dismiss).size(11))
-                        .padding(Padding::from([4, 8]))
+                        .padding(Padding::from([5, 10]))
                         .style(theme::secondary_button(true))
                         .on_press(Message::DismissBanner),
                 ]

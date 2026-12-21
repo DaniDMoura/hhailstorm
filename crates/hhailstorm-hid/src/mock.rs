@@ -1,12 +1,17 @@
-//! Test-only `MockHidTransport` and `NoopClock` (never compiled into release builds).
+//! Test-only `MockHidTransport`, `NoopClock`, and `MockHotplug`
+//! (never compiled into release builds).
 
 use std::collections::VecDeque;
-use std::sync::{Arc, Mutex};
+use std::fmt;
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
 use hhailstorm_core::protocol::{Opcode, REPORT_LEN, VerifiedReport};
 
+use crate::hotplug::{HotplugClosed, HotplugEvent, HotplugWatcher};
 use crate::transport::{Clock, HidError, HidTransport, UdevDiagnostic, validate_read_timeout};
+
+const DEFAULT_FIRMWARE_CSV: &str = "WM32W5152,01,KB,EZ,MK69_JLRGB,1.04";
 
 #[derive(Debug, Clone)]
 enum OpenOutcome {
@@ -27,6 +32,7 @@ struct MockState {
     recorded_reports: Vec<[u8; REPORT_LEN]>,
     next_write_error: Option<String>,
     auto_reply_hailstorm: bool,
+    firmware_csv: String,
 }
 
 /// Shareable read/control handle for inspecting recorded 64-byte packets and injecting faults.
@@ -59,6 +65,26 @@ impl MockObserver {
     pub fn fail_next_write(&self, message: impl Into<String>) {
         self.state.lock().unwrap().next_write_error = Some(message.into());
     }
+
+    pub fn set_connected(&self, path: impl Into<String>) {
+        let mut st = self.state.lock().unwrap();
+        st.open_outcome = OpenOutcome::Connected(path.into());
+        st.auto_reply_hailstorm = true;
+    }
+
+    pub fn set_disconnected(&self) {
+        let mut st = self.state.lock().unwrap();
+        st.open_outcome = OpenOutcome::Disconnected;
+    }
+
+    pub fn set_permission_denied(&self, path: impl Into<String>) {
+        let mut st = self.state.lock().unwrap();
+        st.open_outcome = OpenOutcome::PermissionDenied(path.into());
+    }
+
+    pub fn set_firmware_csv(&self, csv: impl Into<String>) {
+        self.state.lock().unwrap().firmware_csv = csv.into();
+    }
 }
 
 #[derive(Debug)]
@@ -80,6 +106,7 @@ impl MockHidTransport {
                 recorded_reports: Vec::new(),
                 next_write_error: None,
                 auto_reply_hailstorm,
+                firmware_csv: DEFAULT_FIRMWARE_CSV.to_string(),
             })),
         }
     }
@@ -146,8 +173,9 @@ impl HidTransport for MockHidTransport {
                     let mut reply = [0u8; REPORT_LEN];
                     reply[0] = 0x01;
                     reply[1] = 0x0D;
-                    let csv = b"WM32W5152,01,KB,EZ,MK69_JLRGB,1.04";
-                    reply[6..6 + csv.len()].copy_from_slice(csv);
+                    let csv = st.firmware_csv.as_bytes();
+                    let copy_len = csv.len().min(REPORT_LEN - 6);
+                    reply[6..6 + copy_len].copy_from_slice(&csv[..copy_len]);
                     st.pending_reads.push_back(Ok(Some(reply)));
                 }
                 Opcode::EffectsQuery => {
@@ -203,32 +231,115 @@ impl HidTransport for MockHidTransport {
     }
 }
 
-/// Deterministic zero-sleep test clock.
-#[derive(Debug, Clone)]
+struct NoopClockState {
+    now: Duration,
+    sleeps: Vec<Duration>,
+    waker: Option<Arc<dyn Fn() + Send + Sync>>,
+}
+
+/// Deterministic zero-sleep virtual test clock.
+#[derive(Clone)]
 pub struct NoopClock {
     epoch_ms: u16,
-    sleeps: Arc<Mutex<Vec<Duration>>>,
+    state: Arc<Mutex<NoopClockState>>,
+}
+
+impl fmt::Debug for NoopClock {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let st = self.state.lock().unwrap();
+        f.debug_struct("NoopClock")
+            .field("epoch_ms", &self.epoch_ms)
+            .field("now", &st.now)
+            .field("sleeps", &st.sleeps)
+            .finish()
+    }
 }
 
 impl NoopClock {
     pub fn new(epoch_ms: u16) -> Self {
         Self {
             epoch_ms,
-            sleeps: Arc::new(Mutex::new(Vec::new())),
+            state: Arc::new(Mutex::new(NoopClockState {
+                now: Duration::ZERO,
+                sleeps: Vec::new(),
+                waker: None,
+            })),
         }
     }
 
     pub fn recorded_sleeps(&self) -> Vec<Duration> {
-        self.sleeps.lock().unwrap().clone()
+        self.state.lock().unwrap().sleeps.clone()
+    }
+
+    /// Advances virtual monotonic time and wakes any waiting `HardwareWorker`.
+    pub fn advance(&self, delta: Duration) {
+        let waker = {
+            let mut st = self.state.lock().unwrap();
+            st.now += delta;
+            st.waker.clone()
+        };
+        if let Some(wake) = waker {
+            wake();
+        }
     }
 }
 
 impl Clock for NoopClock {
     fn sleep(&self, duration: Duration) {
-        self.sleeps.lock().unwrap().push(duration);
+        self.state.lock().unwrap().sleeps.push(duration);
     }
 
     fn epoch_ms_low16(&self) -> u16 {
         self.epoch_ms
+    }
+
+    fn now(&self) -> Duration {
+        self.state.lock().unwrap().now
+    }
+
+    fn real_wait_for(&self, _remaining: Duration) -> Option<Duration> {
+        None
+    }
+
+    fn set_waker(&self, waker: Arc<dyn Fn() + Send + Sync>) {
+        self.state.lock().unwrap().waker = Some(waker);
+    }
+}
+
+/// Test-only synthetic USB hotplug source.
+pub struct MockHotplug {
+    rx: mpsc::Receiver<HotplugEvent>,
+}
+
+/// Controller paired with `MockHotplug` to inject synthetic `add`/`remove` events.
+#[derive(Debug, Clone)]
+pub struct MockHotplugController {
+    tx: mpsc::Sender<HotplugEvent>,
+}
+
+impl MockHotplug {
+    pub fn new() -> (Self, MockHotplugController) {
+        let (tx, rx) = mpsc::channel();
+        (Self { rx }, MockHotplugController { tx })
+    }
+}
+
+impl MockHotplugController {
+    pub fn emit_added(&self, devnode: Option<String>) {
+        let _ = self.tx.send(HotplugEvent::Added { devnode });
+    }
+
+    pub fn emit_removed(&self, devnode: Option<String>) {
+        let _ = self.tx.send(HotplugEvent::Removed { devnode });
+    }
+}
+
+impl HotplugWatcher for MockHotplug {
+    fn next_event(&mut self, timeout: Duration) -> Result<Option<HotplugEvent>, HotplugClosed> {
+        match self.rx.recv_timeout(timeout) {
+            Ok(ev) => Ok(Some(ev)),
+            Err(mpsc::RecvTimeoutError::Timeout) => Ok(None),
+            Err(mpsc::RecvTimeoutError::Disconnected) => Err(HotplugClosed),
+        }
     }
 }

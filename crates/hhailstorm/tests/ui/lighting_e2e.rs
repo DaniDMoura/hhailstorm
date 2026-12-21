@@ -8,9 +8,9 @@ use hhailstorm_core::domain::{
 };
 use hhailstorm_core::protocol::Opcode;
 use hhailstorm_core::storage::ProfileStore;
-use hhailstorm_hid::mock::{MockHidTransport, NoopClock};
+use hhailstorm_hid::mock::{MockHidTransport, MockHotplug, NoopClock};
 use hhailstorm_hid::transport::{HardwareConnection, UdevDiagnostic};
-use hhailstorm_hid::worker::HardwareWorker;
+use hhailstorm_hid::worker::{HardwareEvent, HardwareWorker};
 use iced::Size;
 use iced_test::Simulator;
 use iced_test::selector::id as widget_id;
@@ -42,22 +42,21 @@ fn click_id_and_apply(app: &mut App, id_str: &'static str) {
     }
 }
 
-fn pump_events(app: &mut App, expected_min: usize) {
-    let mut received = 0;
+fn pump_until<F>(app: &mut App, mut predicate: F)
+where
+    F: FnMut(&HardwareEvent) -> bool,
+{
     let deadline = std::time::Instant::now() + Duration::from_secs(2);
-    while received < expected_min && std::time::Instant::now() < deadline {
+    while std::time::Instant::now() < deadline {
         if let Some(ev) = app.hardware().recv_event_timeout(Duration::from_millis(50)) {
+            let matched = predicate(&ev);
             let _ = app.update(Message::HardwareEvent(ev));
-            received += 1;
+            if matched {
+                return;
+            }
         }
     }
-    while let Some(ev) = app.hardware().try_recv_event() {
-        let _ = app.update(Message::HardwareEvent(ev));
-    }
-    assert!(
-        received >= expected_min,
-        "expected at least {expected_min} hardware events, got {received}"
-    );
+    panic!("timed out waiting for expected HardwareEvent");
 }
 
 #[test]
@@ -100,11 +99,17 @@ fn headless_e2e_launch_edit_discard_save_and_apply_lighting() {
 
     let mock = MockHidTransport::connected_hailstorm("/dev/hidraw6");
     let observer = mock.observer();
-    let handle = HardwareWorker::spawn(mock, NoopClock::new(0x4242));
+    let (hotplug, _hp_ctrl) = MockHotplug::new();
+    let handle = HardwareWorker::spawn(mock, NoopClock::new(0x4242), hotplug);
 
     let mut app = App::new(store, handle);
     // Initial probe completes without writing to the keyboard
-    pump_events(&mut app, 1);
+    pump_until(&mut app, |ev| {
+        matches!(
+            ev,
+            HardwareEvent::ConnectionChanged(HardwareConnection::Connected(_))
+        )
+    });
 
     assert_eq!(app.sync_state(), SyncState::Unknown);
     assert_eq!(
@@ -176,8 +181,8 @@ fn headless_e2e_launch_edit_discard_save_and_apply_lighting() {
     assert_eq!(reloaded.active_profile().lighting.brightness, 4);
     assert_eq!(reloaded.active_profile().lighting.speed, 1);
 
-    // Wait for ApplyStarted + ApplySucceeded from HardwareWorker
-    pump_events(&mut app, 2);
+    // Wait for ApplySucceeded from HardwareWorker
+    pump_until(&mut app, |ev| matches!(ev, HardwareEvent::ApplySucceeded));
     assert!(!app.is_applying());
     assert_eq!(app.sync_state(), SyncState::Synced);
 
@@ -186,10 +191,9 @@ fn headless_e2e_launch_edit_discard_save_and_apply_lighting() {
         assert!(ui.find("Sincronizado").is_ok());
     }
 
-    // Verify exact recorded 64-byte 0x07 packet
+    // Verify exact recorded 64-byte 0x07 Apply packet
     let reports = observer.recorded_reports();
-    assert_eq!(reports.len(), 3);
-    let p07 = reports[2];
+    let p07 = *reports.last().expect("apply packet recorded");
     assert_eq!(p07[0], 0x01);
     assert_eq!(p07[1], Opcode::Lighting.wire_byte());
     assert_eq!(p07[5], 0x0E);
@@ -209,13 +213,16 @@ fn headless_e2e_launch_edit_discard_save_and_apply_lighting() {
 
     // Subsequent edit transitions Synced -> OutOfSync, and Discard restores Synced
     click_and_apply(&mut app, "Radar");
+    pump_until(&mut app, |ev| matches!(ev, HardwareEvent::LivePreviewSent));
     assert_eq!(app.sync_state(), SyncState::OutOfSync);
     click_and_apply(&mut app, "Descartar");
+    pump_until(&mut app, |ev| matches!(ev, HardwareEvent::LivePreviewSent));
     assert_eq!(app.sync_state(), SyncState::Synced);
     assert!(!app.draft().is_dirty());
 
     // Subsequent edit transitions Synced -> OutOfSync
     click_and_apply(&mut app, "Estático");
+    pump_until(&mut app, |ev| matches!(ev, HardwareEvent::LivePreviewSent));
     assert_eq!(app.sync_state(), SyncState::OutOfSync);
 
     // Static hides Color Mode ("Arco-íris") and shows "—" for speed
@@ -228,6 +235,7 @@ fn headless_e2e_launch_edit_discard_save_and_apply_lighting() {
 
     // Custom (Personalizado) hides Color Mode and swatches, shows "Por tecla" and "—"
     click_and_apply(&mut app, "Personalizado");
+    pump_until(&mut app, |ev| matches!(ev, HardwareEvent::LivePreviewSent));
     {
         let mut ui = simulator_for(&app);
         assert!(ui.find("Por tecla").is_ok());
@@ -238,11 +246,13 @@ fn headless_e2e_launch_edit_discard_save_and_apply_lighting() {
 
     // Switch back to Static before Ctrl+S / Ctrl+Enter test
     click_and_apply(&mut app, "Estático");
+    pump_until(&mut app, |ev| matches!(ev, HardwareEvent::LivePreviewSent));
+    let reports_before_save = observer.recorded_reports().len();
 
     // Ctrl+S saves Draft to disk without sending any USB write
     let _ = app.update(Message::Shortcut(Shortcut::Save));
     assert!(!app.draft().is_dirty());
-    assert_eq!(observer.recorded_reports().len(), 3);
+    assert_eq!(observer.recorded_reports().len(), reports_before_save);
     let reloaded2 = ProfileStore::open(dir.path()).unwrap();
     assert_eq!(
         reloaded2.active_profile().lighting.effect,
@@ -251,12 +261,13 @@ fn headless_e2e_launch_edit_discard_save_and_apply_lighting() {
 
     // Ctrl+Enter applies Static (0x07) to the keyboard
     let _ = app.update(Message::Shortcut(Shortcut::Apply));
-    pump_events(&mut app, 2);
+    pump_until(&mut app, |ev| matches!(ev, HardwareEvent::ApplySucceeded));
     assert_eq!(app.sync_state(), SyncState::Synced);
     let reports2 = observer.recorded_reports();
-    assert_eq!(reports2.len(), 4);
-    assert_eq!(reports2[3][6], 0); // Static
-    assert_eq!(reports2[3][16], 0); // colourful = 0
+    assert_eq!(reports2.len(), reports_before_save + 1);
+    let last = reports2.last().unwrap();
+    assert_eq!(last[6], 0); // Static
+    assert_eq!(last[16], 0); // colourful = 0
 
     app.hardware().shutdown();
 }
@@ -269,15 +280,25 @@ fn apply_write_error_keeps_saved_profile_closes_handle_and_shows_banner() {
 
     let mock = MockHidTransport::connected_hailstorm("/dev/hidraw6");
     let observer = mock.observer();
-    let handle = HardwareWorker::spawn(mock, NoopClock::new(0x0101));
+    let (hotplug, _hp_ctrl) = MockHotplug::new();
+    let handle = HardwareWorker::spawn(mock, NoopClock::new(0x0101), hotplug);
 
     let mut app = App::new(store, handle);
-    pump_events(&mut app, 1);
+    pump_until(&mut app, |ev| {
+        matches!(
+            ev,
+            HardwareEvent::ConnectionChanged(HardwareConnection::Connected(_))
+        )
+    });
 
     click_and_apply(&mut app, "Radar");
+    pump_until(&mut app, |ev| matches!(ev, HardwareEvent::LivePreviewSent));
+
     observer.fail_next_write("EIO: cable unplugged");
     click_and_apply(&mut app, "Apply to Keyboard");
-    pump_events(&mut app, 2);
+    pump_until(&mut app, |ev| {
+        matches!(ev, HardwareEvent::ApplyFailed { .. })
+    });
 
     assert!(!app.is_applying());
     assert_eq!(app.sync_state(), SyncState::Disconnected);
@@ -301,10 +322,16 @@ fn iluminacao_inline_color_picker_updates_draft_telemetry_esc_collapse_and_custo
     store.set_locale(Some(Locale::PtBr)).unwrap();
 
     let mock = MockHidTransport::connected_hailstorm("/dev/hidraw6");
-    let handle = HardwareWorker::spawn(mock, NoopClock::new(0x0202));
+    let (hotplug, _hp_ctrl) = MockHotplug::new();
+    let handle = HardwareWorker::spawn(mock, NoopClock::new(0x0202), hotplug);
 
     let mut app = App::new(store, handle);
-    pump_events(&mut app, 1);
+    pump_until(&mut app, |ev| {
+        matches!(
+            ev,
+            HardwareEvent::ConnectionChanged(HardwareConnection::Connected(_))
+        )
+    });
 
     // Default Wave + Arco-íris hides the base color picker
     assert!(!app.is_color_picker_expanded());

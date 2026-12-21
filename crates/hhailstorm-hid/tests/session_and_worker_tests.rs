@@ -2,10 +2,10 @@ use std::time::Duration;
 
 use hhailstorm_core::domain::{ColorMode, Lighting, LightingEffect, RgbColor};
 use hhailstorm_core::protocol::Opcode;
-use hhailstorm_hid::mock::{MockHidTransport, NoopClock};
+use hhailstorm_hid::mock::{MockHidTransport, MockHotplug, NoopClock};
 use hhailstorm_hid::session::KeyboardSession;
 use hhailstorm_hid::transport::{HardwareConnection, HidError, HidTransport, UdevDiagnostic};
-use hhailstorm_hid::worker::{HardwareEvent, HardwareWorker};
+use hhailstorm_hid::worker::{HardwareEvent, HardwareWorker, LIVE_PREVIEW_DEBOUNCE, PreviewMode};
 
 #[test]
 fn probe_drains_input_and_parses_firmware_and_effects_replies() {
@@ -75,7 +75,8 @@ fn permission_denied_is_distinct_from_disconnected() {
 fn hardware_worker_probes_and_applies_0x07_lighting_deterministically() {
     let mock = MockHidTransport::connected_hailstorm("/dev/hidraw6");
     let observer = mock.observer();
-    let handle = HardwareWorker::spawn(mock, NoopClock::new(0x2233));
+    let (hotplug, _hp_ctrl) = MockHotplug::new();
+    let handle = HardwareWorker::spawn(mock, NoopClock::new(0x2233), hotplug);
 
     handle.probe();
     let ev1 = handle
@@ -120,6 +121,266 @@ fn hardware_worker_probes_and_applies_0x07_lighting_deterministically() {
     assert_eq!(p07[14], 0x01); // on = 1
     assert_eq!(p07[16], 0x00); // colourful = 0 (Fixed)
     assert_eq!(&p07[62..64], &[0x22, 0x33]); // deterministic clock
+
+    handle.shutdown();
+}
+
+#[test]
+fn live_preview_sends_immediately_on_discrete_clicks_and_debounces_drags() {
+    let mock = MockHidTransport::connected_hailstorm("/dev/hidraw6");
+    let observer = mock.observer();
+    let clock = NoopClock::new(0x1122);
+    let (hotplug, _hp_ctrl) = MockHotplug::new();
+    let handle = HardwareWorker::spawn(mock, clock.clone(), hotplug);
+
+    handle.probe();
+    assert!(matches!(
+        handle.recv_event_timeout(Duration::from_secs(2)),
+        Some(HardwareEvent::ConnectionChanged(
+            HardwareConnection::Connected(_)
+        ))
+    ));
+
+    // Discrete click sends standalone 0x07 immediately
+    let mut discrete = Lighting::factory_default();
+    discrete.effect = LightingEffect::Radar;
+    handle.preview_lighting(discrete.clone(), PreviewMode::Immediate);
+    assert_eq!(
+        handle.recv_event_timeout(Duration::from_secs(2)),
+        Some(HardwareEvent::LivePreviewSent)
+    );
+    let packets = observer.recorded_reports();
+    assert_eq!(packets.len(), 3); // 0x0D, 0x0A, immediate 0x07
+    assert_eq!(packets[2][1], Opcode::Lighting.wire_byte());
+    assert_eq!(packets[2][6], LightingEffect::Radar.wire_id());
+
+    // Rapid drag updates coalesce and wait for 90 ms debounce
+    for bright in [1u8, 2, 4] {
+        let mut drag = discrete.clone();
+        drag.brightness = bright;
+        handle.preview_lighting(drag, PreviewMode::Debounced);
+    }
+
+    // Advance 89 ms -> debounce has NOT fired yet
+    clock.advance(LIVE_PREVIEW_DEBOUNCE - Duration::from_millis(1));
+    assert_eq!(handle.recv_event_timeout(Duration::from_millis(30)), None);
+    assert_eq!(observer.recorded_reports().len(), 3);
+
+    // Advance final 1 ms -> fires exactly once with final brightness = 4
+    clock.advance(Duration::from_millis(1));
+    assert_eq!(
+        handle.recv_event_timeout(Duration::from_secs(2)),
+        Some(HardwareEvent::LivePreviewSent)
+    );
+    let packets = observer.recorded_reports();
+    assert_eq!(packets.len(), 4);
+    assert_eq!(packets[3][1], Opcode::Lighting.wire_byte());
+    assert_eq!(packets[3][7], 4);
+
+    handle.shutdown();
+}
+
+#[test]
+fn apply_and_disconnect_immediately_cancel_pending_debounced_preview() {
+    let mock = MockHidTransport::connected_hailstorm("/dev/hidraw6");
+    let observer = mock.observer();
+    let clock = NoopClock::new(0x3344);
+    let (hotplug, hp_ctrl) = MockHotplug::new();
+    let handle = HardwareWorker::spawn(mock, clock.clone(), hotplug);
+
+    handle.probe();
+    assert!(matches!(
+        handle.recv_event_timeout(Duration::from_secs(2)),
+        Some(HardwareEvent::ConnectionChanged(
+            HardwareConnection::Connected(_)
+        ))
+    ));
+
+    // Queue debounced preview (brightness 1), then immediately Apply (brightness 4)
+    let mut queued = Lighting::factory_default();
+    queued.brightness = 1;
+    handle.preview_lighting(queued, PreviewMode::Debounced);
+
+    let mut applied = Lighting::factory_default();
+    applied.brightness = 4;
+    handle.apply_lighting(applied);
+
+    assert_eq!(
+        handle.recv_event_timeout(Duration::from_secs(2)),
+        Some(HardwareEvent::ApplyStarted)
+    );
+    assert_eq!(
+        handle.recv_event_timeout(Duration::from_secs(2)),
+        Some(HardwareEvent::ApplySucceeded)
+    );
+
+    // Advancing clock past debounce must NOT send the cancelled preview
+    clock.advance(Duration::from_millis(200));
+    assert_eq!(handle.recv_event_timeout(Duration::from_millis(30)), None);
+    let packets = observer.recorded_reports();
+    assert_eq!(packets.len(), 3); // 0x0D, 0x0A, Apply 0x07 only
+    assert_eq!(packets[2][7], 4);
+
+    // Now queue another debounced preview, then unplug via hotplug
+    let mut queued2 = Lighting::factory_default();
+    queued2.brightness = 2;
+    handle.preview_lighting(queued2, PreviewMode::Debounced);
+
+    observer.set_disconnected();
+    hp_ctrl.emit_removed(Some("/dev/hidraw6".to_string()));
+    assert_eq!(
+        handle.recv_event_timeout(Duration::from_secs(2)),
+        Some(HardwareEvent::ConnectionChanged(
+            HardwareConnection::Disconnected
+        ))
+    );
+    assert!(!observer.is_open(), "disconnect MUST close HID handle");
+
+    clock.advance(Duration::from_millis(200));
+    assert_eq!(handle.recv_event_timeout(Duration::from_millis(30)), None);
+    assert_eq!(
+        observer.recorded_reports().len(),
+        3,
+        "cancelled preview must never write after disconnect"
+    );
+
+    handle.shutdown();
+}
+
+#[test]
+fn hotplug_ignores_unrelated_remove_and_probes_on_reconnect_without_auto_applying() {
+    let mock = MockHidTransport::connected_hailstorm("/dev/hidraw6");
+    let observer = mock.observer();
+    let (hotplug, hp_ctrl) = MockHotplug::new();
+    let handle = HardwareWorker::spawn(mock, NoopClock::new(0x0001), hotplug);
+
+    handle.probe();
+    assert!(matches!(
+        handle.recv_event_timeout(Duration::from_secs(2)),
+        Some(HardwareEvent::ConnectionChanged(
+            HardwareConnection::Connected(ref info)
+        )) if info.firmware.version.as_deref() == Some("1.04")
+    ));
+
+    // Unrelated hidraw device removal must NOT disconnect our keyboard
+    hp_ctrl.emit_removed(Some("/dev/hidraw2".to_string()));
+    assert_eq!(handle.recv_event_timeout(Duration::from_millis(40)), None);
+    assert!(observer.is_open());
+
+    // Actual keyboard removal closes handle and emits Disconnected
+    observer.set_disconnected();
+    hp_ctrl.emit_removed(Some("/dev/hidraw6".to_string()));
+    assert_eq!(
+        handle.recv_event_timeout(Duration::from_secs(2)),
+        Some(HardwareEvent::ConnectionChanged(
+            HardwareConnection::Disconnected
+        ))
+    );
+    assert!(!observer.is_open());
+
+    // Replugging with updated firmware automatically probes 0x0D/0x0A only (no 0x07 write)
+    observer.set_firmware_csv("WM32W5152,01,KB,EZ,MK69_JLRGB,1.05");
+    observer.set_connected("/dev/hidraw7");
+    hp_ctrl.emit_added(Some("/dev/hidraw7".to_string()));
+
+    let reconnected = handle
+        .recv_event_timeout(Duration::from_secs(2))
+        .expect("reconnect event");
+    assert!(matches!(
+        reconnected,
+        HardwareEvent::ConnectionChanged(HardwareConnection::Connected(ref info))
+            if info.path == "/dev/hidraw7" && info.firmware.version.as_deref() == Some("1.05")
+    ));
+
+    let packets = observer.recorded_reports();
+    assert_eq!(packets.len(), 4); // 2x (0x0D, 0x0A), zero auto-apply writes
+    assert!(packets.iter().all(|p| p[1] != Opcode::Lighting.wire_byte()));
+
+    handle.shutdown();
+}
+
+#[test]
+fn dropping_last_hardware_handle_shuts_down_worker_and_closes_hid_handle() {
+    let mock = MockHidTransport::connected_hailstorm("/dev/hidraw6");
+    let observer = mock.observer();
+    let (hotplug, _hp_ctrl) = MockHotplug::new();
+    let handle = HardwareWorker::spawn(mock, NoopClock::new(0x0001), hotplug);
+
+    handle.probe();
+    assert!(matches!(
+        handle.recv_event_timeout(Duration::from_secs(2)),
+        Some(HardwareEvent::ConnectionChanged(
+            HardwareConnection::Connected(_)
+        ))
+    ));
+    assert!(observer.is_open());
+
+    // Dropping without calling .shutdown() must still close the HID handle cleanly
+    drop(handle);
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    while observer.is_open() && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(
+        !observer.is_open(),
+        "dropping last HardwareHandle must shut down worker and close HID handle"
+    );
+}
+
+#[test]
+fn retry_apply_reopens_after_mid_apply_failure() {
+    let mock = MockHidTransport::connected_hailstorm("/dev/hidraw6");
+    let observer = mock.observer();
+    let (hotplug, _hp_ctrl) = MockHotplug::new();
+    let handle = HardwareWorker::spawn(mock, NoopClock::new(0x0007), hotplug);
+
+    handle.probe();
+    assert!(matches!(
+        handle.recv_event_timeout(Duration::from_secs(2)),
+        Some(HardwareEvent::ConnectionChanged(
+            HardwareConnection::Connected(_)
+        ))
+    ));
+
+    let mut lighting = Lighting::factory_default();
+    lighting.effect = LightingEffect::Static;
+    observer.fail_next_write("EIO: transient USB reset");
+    handle.apply_lighting(lighting.clone());
+
+    assert_eq!(
+        handle.recv_event_timeout(Duration::from_secs(2)),
+        Some(HardwareEvent::ApplyStarted)
+    );
+    assert!(matches!(
+        handle.recv_event_timeout(Duration::from_secs(2)),
+        Some(HardwareEvent::ApplyFailed {
+            connection: HardwareConnection::Disconnected,
+            ..
+        })
+    ));
+    assert!(
+        !observer.is_open(),
+        "handle must be closed after ApplyFailed"
+    );
+
+    // RetryApply re-probes and completes Apply cleanly
+    handle.retry_apply_lighting(lighting);
+    assert_eq!(
+        handle.recv_event_timeout(Duration::from_secs(2)),
+        Some(HardwareEvent::ApplyStarted)
+    );
+    assert!(matches!(
+        handle.recv_event_timeout(Duration::from_secs(2)),
+        Some(HardwareEvent::ConnectionChanged(
+            HardwareConnection::Connected(_)
+        ))
+    ));
+    assert_eq!(
+        handle.recv_event_timeout(Duration::from_secs(2)),
+        Some(HardwareEvent::ApplySucceeded)
+    );
+    assert!(observer.is_open());
 
     handle.shutdown();
 }
