@@ -46,9 +46,9 @@ pub enum ModifierSlot {
 }
 
 impl ModifierSlot {
-    pub const ALL: [ModifierSlot; 4] = [Self::Ctrl, Self::Shift, Self::Alt, Self::Win];
+    pub(crate) const ALL: [ModifierSlot; 4] = [Self::Ctrl, Self::Shift, Self::Alt, Self::Win];
 
-    pub const fn hid_modifier(self, side: ModifierSide) -> HidModifier {
+    pub(crate) const fn hid_modifier(self, side: ModifierSide) -> HidModifier {
         match (self, side) {
             (Self::Ctrl, ModifierSide::Left) => HidModifier::LeftCtrl,
             (Self::Shift, ModifierSide::Left) => HidModifier::LeftShift,
@@ -61,7 +61,7 @@ impl ModifierSlot {
         }
     }
 
-    pub const fn matches(self, m: HidModifier) -> bool {
+    pub(crate) const fn matches(self, m: HidModifier) -> bool {
         matches!(
             (self, m),
             (Self::Ctrl, HidModifier::LeftCtrl | HidModifier::RightCtrl)
@@ -74,7 +74,7 @@ impl ModifierSlot {
         )
     }
 
-    pub const fn base_label(self) -> &'static str {
+    pub(crate) const fn base_label(self) -> &'static str {
         match self {
             Self::Ctrl => "Ctrl",
             Self::Shift => "Shift",
@@ -148,7 +148,7 @@ impl KeyBindingsState {
         self.selected_key
     }
 
-    pub const fn hovered_key(&self) -> Option<PhysicalKey> {
+    pub(crate) const fn hovered_key(&self) -> Option<PhysicalKey> {
         self.hovered_key
     }
 
@@ -156,7 +156,7 @@ impl KeyBindingsState {
         self.capturing_key
     }
 
-    pub const fn active_category(&self) -> BindingCategoryTab {
+    pub(crate) const fn active_category(&self) -> BindingCategoryTab {
         self.active_category
     }
 
@@ -172,11 +172,11 @@ impl KeyBindingsState {
         matches!(self.active_layer, Layer::Fn) && self.selected_key.is_factory_fn_reserved()
     }
 
-    pub fn set_hovered(&mut self, key: Option<PhysicalKey>) {
+    pub(crate) fn set_hovered(&mut self, key: Option<PhysicalKey>) {
         self.hovered_key = key;
     }
 
-    pub fn cancel_capture(&mut self) -> bool {
+    pub(crate) fn cancel_capture(&mut self) -> bool {
         if self.capturing_key {
             self.capturing_key = false;
             true
@@ -185,18 +185,18 @@ impl KeyBindingsState {
         }
     }
 
-    pub fn collapse_popups(&mut self) {
+    pub(crate) fn collapse_popups(&mut self) {
         self.capturing_key = false;
         self.dropdown_open = false;
     }
 
-    pub fn select_key(&mut self, key: PhysicalKey, layers: &ProfileLayers) {
+    pub(crate) fn select_key(&mut self, key: PhysicalKey, layers: &ProfileLayers) {
         self.selected_key = key;
         self.collapse_popups();
         self.sync_from_layers(layers);
     }
 
-    pub fn sync_from_layers(&mut self, layers: &ProfileLayers) {
+    pub(crate) fn sync_from_layers(&mut self, layers: &ProfileLayers) {
         let binding = layers.binding(self.active_layer, self.selected_key);
         match binding {
             KeyBinding::Default => {
@@ -249,7 +249,7 @@ impl KeyBindingsState {
     }
 
     /// Applies an inspector event; returns `true` if `layers` changed.
-    pub fn update(&mut self, event: KeyBindingsEvent, layers: &mut ProfileLayers) -> bool {
+    pub(crate) fn update(&mut self, event: KeyBindingsEvent, layers: &mut ProfileLayers) -> bool {
         match event {
             KeyBindingsEvent::SelectLayer(layer) => {
                 if self.active_layer != layer {
@@ -442,7 +442,7 @@ impl KeyBindingsState {
 }
 
 /// Builds the 69-key Variant A stage overlay array for Screen 3 (`Remapeamento`).
-pub fn build_stage_overlays(
+pub(crate) fn build_stage_overlays(
     layers: &ProfileLayers,
     active_layer: Layer,
     macros: &MacroLibrary,
@@ -532,7 +532,7 @@ fn macro_badge_label(macro_id: Uuid, macros: &MacroLibrary) -> String {
     "Mac".to_string()
 }
 
-pub fn binding_summary(
+pub(crate) fn binding_summary(
     key: PhysicalKey,
     layer: Layer,
     binding: &KeyBinding,
@@ -567,7 +567,7 @@ pub fn binding_summary(
 }
 
 /// Renders the header + scrollable body for Screen 3 (`Remapeamento`).
-pub fn view_inspector<'a>(
+pub(crate) fn view_inspector<'a>(
     state: &'a KeyBindingsState,
     layers: &'a ProfileLayers,
     macros: &'a MacroLibrary,

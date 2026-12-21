@@ -22,7 +22,15 @@ Packet format: `[0x01, 0x07, 0x00, 0x00, 0x00, 0x0E, type, bright, speed, R, G, 
 
 ## 2. `0x18` Key Remapping (`Base Layer` & `FN Layer`)
 
-10 packets per layer (`LAYER = 0` Base, `LAYER = 2` FN; `9 × 14` entries at `LEN = 0x38` + `1 × 6` entries at `LEN = 0x18`; 10 ms inter-packet sleep).
+10 packets per layer (`LAYER = 0x00` Base, `LAYER = 0x02` FN; `9 × 14` entries at `LEN = 0x38` + `1 × 6` entries at `LEN = 0x18`; 10 ms inter-packet sleep):
+
+- **Packet header (6 bytes):** `[0x01, 0x18, LAYER, 0x00, N, LEN, entries..., 0x00...]`
+  - `N = 0..=8`: `LEN = 0x38` (56 bytes = 14 × 4-byte entries covering `pos = 14*N .. 14*N + 14`; bytes `62..64` = `0x00`)
+  - `N = 9`: `LEN = 0x18` (24 bytes = 6 × 4-byte entries covering `pos = 126..132`; bytes `30..64` = `0x00`)
+- **Macro trigger entry:** `[0x10, key_dec, slot, 0x00]` where `slot ∈ 0..=9` (assigned sequentially scanning `LAYER = 0` then `LAYER = 2`) and `key_dec` is the key's factory HID usage (`0xF6` for physical `Fn`).
+- **Mouse button masks (`[0x12, 0x00, mask, 0x00]`):** `0x01` Left, `0x02` Right, `0x04` Middle, `0x08` Back, `0x10` Forward. Mouse wheel (`[0x12, 0x01, dir, 0x00]`): `0x01` Wheel Up, `0xFF` Wheel Down.
+- **15 verified WitMod Media codes (`[0x07, code, 0x00, 0x00]`):**
+  `0x10` Vol+, `0x11` Vol−, `0x12` Mute, `0x13` Play/Pause, `0x14` Next Track, `0x15` Prev Track, `0x16` Stop, `0x17` Media Player, `0x20` Search, `0x23` Browser/Home, `0x30` Calculator, `0x32` My Computer, `0x34` Email, `0x38` Display Brightness+, `0x39` Display Brightness−.
 
 ### 2.1 Verified ABNT2 Factory HID Usages (`iface=0` raw capture)
 
@@ -68,7 +76,16 @@ Sending 20× `0x18` packets (both layers) queues **20 unread input reports** on 
 
 ## 3. `0x19` Macros & ACK Behavior
 
-5 packets per slot (`SLOT = 0..=9`, 256-byte block: 8-byte header + up to 62 × 4-byte events).
+5 packets per slot (`SLOT = 0..=9`, 256-byte block: 8-byte header + up to 62 × 4-byte events):
+
+- **Packet header (6 bytes):** `[0x01, 0x19, SLOT, 0x00, N, LEN, payload..., 0x00...]`
+  - `N = 0..=3`: `LEN = 0x3A` (58 bytes; block offsets `0..58`, `58..116`, `116..174`, `174..232`)
+  - `N = 4`: `LEN = 0x18` (24 bytes; block offsets `232..256`; trailing bytes `30..64` = `0x00`)
+- **8-byte block header (`block[0..8]`):** `[0x00, mode_0_based, 0x00, (events.len() * 4) as u8, 0x00, repeat, 0x00, 0x00]`
+  - `mode_0_based`: `0x00` Play Once (`repeat = 1`), `0x01` Repeat N× (`repeat = 2..=255`), `0x02` Toggle (`repeat = 1`), `0x03` While Held (`repeat = 1`).
+- **4-byte event record (`block[8 + 4*i .. 12 + 4*i]`):** `[code, (is_down << 4) | is_mouse, wait_hi, wait_lo]`
+  - Keyboard (`is_mouse = 0`): `0x10` Down / `0x00` Up, `code` = USB HID Page `0x07` usage.
+  - Mouse (`is_mouse = 1`): `0x11` Down / `0x01` Up, `code` ∈ `{0x01 Left, 0x02 Right, 0x04 Middle}`.
 
 ### 3.1 Critical Correction vs. `dragonize`: Plain 16-Bit Big-Endian Binary Delays (NOT Packed BCD)
 
