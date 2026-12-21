@@ -270,8 +270,6 @@ pub enum KeyBindingError {
     TooManyModifiers { count: usize },
     #[error("duplicate modifier {0:?} in combo")]
     DuplicateModifier(HidModifier),
-    #[error("HID usage 0x{0:02X} is not a valid modifier (expected 0xE0..=0xE7)")]
-    InvalidModifierUsage(u8),
     #[error("invalid HID usage 0x{0:02X}")]
     InvalidHidUsage(u8),
     #[error("Fn binding is disallowed on the FN Layer")]
@@ -298,17 +296,6 @@ pub enum HidModifier {
 }
 
 impl HidModifier {
-    pub const ALL: [HidModifier; 8] = [
-        Self::LeftCtrl,
-        Self::LeftShift,
-        Self::LeftAlt,
-        Self::LeftWin,
-        Self::RightCtrl,
-        Self::RightShift,
-        Self::RightAlt,
-        Self::RightWin,
-    ];
-
     pub const fn usage(self) -> u8 {
         self as u8
     }
@@ -325,10 +312,6 @@ impl HidModifier {
             0xE7 => Some(Self::RightWin),
             _ => None,
         }
-    }
-
-    pub const fn is_right(self) -> bool {
-        (self as u8) >= 0xE4
     }
 
     pub const fn short_label(self) -> &'static str {
@@ -390,41 +373,12 @@ impl ComboModifiers {
         }
     }
 
-    pub fn from_usages(usages: &[u8]) -> Result<Self, KeyBindingError> {
-        if usages.is_empty() {
-            return Err(KeyBindingError::EmptyComboModifiers);
-        }
-        if usages.len() > MAX_COMBO_MODIFIERS {
-            return Err(KeyBindingError::TooManyModifiers {
-                count: usages.len(),
-            });
-        }
-        let mut parsed = Vec::with_capacity(usages.len());
-        for &u in usages {
-            let m = HidModifier::from_usage(u).ok_or(KeyBindingError::InvalidModifierUsage(u))?;
-            parsed.push(m);
-        }
-        Self::from_modifiers(&parsed)
-    }
-
     pub const fn first(self) -> HidModifier {
         self.mod1
     }
 
     pub const fn second(self) -> Option<HidModifier> {
         self.mod2
-    }
-
-    pub const fn len(self) -> usize {
-        if self.mod2.is_some() { 2 } else { 1 }
-    }
-
-    pub const fn is_empty(self) -> bool {
-        false
-    }
-
-    pub const fn contains(self, m: HidModifier) -> bool {
-        self.mod1 as u8 == m as u8 || matches!(self.mod2, Some(m2) if m2 as u8 == m as u8)
     }
 
     pub fn as_vec(self) -> Vec<HidModifier> {
@@ -510,27 +464,6 @@ impl MediaAction {
             Self::Email => 0x34,
             Self::DisplayBrightnessUp => 0x38,
             Self::DisplayBrightnessDown => 0x39,
-        }
-    }
-
-    pub const fn from_witmod_code(code: u8) -> Option<Self> {
-        match code {
-            0x10 => Some(Self::VolumeUp),
-            0x11 => Some(Self::VolumeDown),
-            0x12 => Some(Self::Mute),
-            0x13 => Some(Self::PlayPause),
-            0x14 => Some(Self::NextTrack),
-            0x15 => Some(Self::PrevTrack),
-            0x16 => Some(Self::Stop),
-            0x17 => Some(Self::MediaPlayer),
-            0x20 => Some(Self::Search),
-            0x23 => Some(Self::BrowserHome),
-            0x30 => Some(Self::Calculator),
-            0x32 => Some(Self::MyComputer),
-            0x34 => Some(Self::Email),
-            0x38 => Some(Self::DisplayBrightnessUp),
-            0x39 => Some(Self::DisplayBrightnessDown),
-            _ => None,
         }
     }
 
@@ -644,7 +577,7 @@ impl KeyBinding {
     }
 }
 
-/// Sparse overrides of non-default Key Bindings keyed by semantic Physical Key slug.
+/// Sparse non-default Key Bindings keyed by semantic Physical Key slug.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct LayerMap(pub BTreeMap<PhysicalKey, KeyBinding>);
@@ -664,13 +597,35 @@ impl LayerMap {
 }
 
 /// Sparse Base Layer (`layers.base`) and FN Layer (`layers.fn`) Key Binding storage.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct ProfileLayers {
     #[serde(default)]
     pub base: LayerMap,
     #[serde(default, rename = "fn")]
     pub fn_layer: LayerMap,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawProfileLayers {
+    #[serde(default)]
+    base: LayerMap,
+    #[serde(default, rename = "fn")]
+    fn_layer: LayerMap,
+}
+
+impl<'de> Deserialize<'de> for ProfileLayers {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let mut raw = RawProfileLayers::deserialize(deserializer)?;
+        raw.base.0.retain(|_, b| *b != KeyBinding::Default);
+        raw.fn_layer.0.retain(|_, b| *b != KeyBinding::Default);
+        let layers = Self {
+            base: raw.base,
+            fn_layer: raw.fn_layer,
+        };
+        layers.validate().map_err(de::Error::custom)?;
+        Ok(layers)
+    }
 }
 
 impl ProfileLayers {
@@ -695,11 +650,10 @@ impl ProfileLayers {
             .unwrap_or(KeyBinding::Default)
     }
 
-    pub fn set_binding(
-        &mut self,
+    fn validate_entry(
         layer: Layer,
         key: PhysicalKey,
-        binding: KeyBinding,
+        binding: &KeyBinding,
     ) -> Result<(), KeyBindingError> {
         if layer == Layer::Fn && key.is_factory_fn_reserved() {
             return Err(KeyBindingError::ReservedFnKey(key));
@@ -707,21 +661,28 @@ impl ProfileLayers {
         if layer == Layer::Fn && matches!(binding, KeyBinding::Fn) {
             return Err(KeyBindingError::FnDisallowedOnFnLayer);
         }
-        match &binding {
-            KeyBinding::Standard { usage: 0 } => {
-                return Err(KeyBindingError::InvalidHidUsage(0));
-            }
+        match binding {
+            KeyBinding::Standard { usage: 0 } => Err(KeyBindingError::InvalidHidUsage(0)),
             KeyBinding::Combo { usage, .. }
                 if *usage == 0 || HidModifier::from_usage(*usage).is_some() =>
             {
-                return Err(KeyBindingError::InvalidHidUsage(*usage));
+                Err(KeyBindingError::InvalidHidUsage(*usage))
             }
-            KeyBinding::Macro { .. } if !self.can_bind_macro(layer, key) => {
-                return Err(KeyBindingError::MacroSlotLimitReached {
-                    limit: MAX_MACRO_SLOTS,
-                });
-            }
-            _ => {}
+            _ => Ok(()),
+        }
+    }
+
+    pub fn set_binding(
+        &mut self,
+        layer: Layer,
+        key: PhysicalKey,
+        binding: KeyBinding,
+    ) -> Result<(), KeyBindingError> {
+        Self::validate_entry(layer, key, &binding)?;
+        if matches!(binding, KeyBinding::Macro { .. }) && !self.can_bind_macro(layer, key) {
+            return Err(KeyBindingError::MacroSlotLimitReached {
+                limit: MAX_MACRO_SLOTS,
+            });
         }
 
         if binding == KeyBinding::Default {
@@ -775,30 +736,14 @@ impl ProfileLayers {
             || self.used_macro_slot_count() < MAX_MACRO_SLOTS
     }
 
-    pub fn override_count(&self) -> usize {
+    pub fn custom_binding_count(&self) -> usize {
         self.base.len() + self.fn_layer.len()
     }
 
     pub fn validate(&self) -> Result<(), KeyBindingError> {
         for (layer, map) in [(Layer::Base, &self.base), (Layer::Fn, &self.fn_layer)] {
             for (&key, binding) in &map.0 {
-                if layer == Layer::Fn && key.is_factory_fn_reserved() {
-                    return Err(KeyBindingError::ReservedFnKey(key));
-                }
-                if layer == Layer::Fn && matches!(binding, KeyBinding::Fn) {
-                    return Err(KeyBindingError::FnDisallowedOnFnLayer);
-                }
-                match binding {
-                    KeyBinding::Standard { usage: 0 } => {
-                        return Err(KeyBindingError::InvalidHidUsage(0));
-                    }
-                    KeyBinding::Combo { usage, .. }
-                        if *usage == 0 || HidModifier::from_usage(*usage).is_some() =>
-                    {
-                        return Err(KeyBindingError::InvalidHidUsage(*usage));
-                    }
-                    _ => {}
-                }
+                Self::validate_entry(layer, key, binding)?;
             }
         }
         if self.used_macro_slot_count() > MAX_MACRO_SLOTS {

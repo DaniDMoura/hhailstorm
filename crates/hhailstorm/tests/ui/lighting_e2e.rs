@@ -1,63 +1,18 @@
-use std::time::Duration;
-
 use hhailstorm::app::{App, Message, Screen, Shortcut, StatusPillKind, status_pill};
 use hhailstorm::color_picker::{ColorPickerEvent, HEX_INPUT_ID};
 use hhailstorm::stage::StageEvent;
 use hhailstorm_core::domain::{
     ColorMode, LightingEffect, Locale, PRESET_COLORS, RgbColor, SyncState,
 };
-use hhailstorm_core::protocol::{KEYMAP_TOTAL_PACKETS, Opcode};
+use hhailstorm_core::protocol::{LAYER_TOTAL_PACKETS, Opcode};
 use hhailstorm_core::storage::ProfileStore;
 use hhailstorm_hid::mock::{MockHidTransport, MockHotplug, NoopClock};
 use hhailstorm_hid::transport::{HardwareConnection, UdevDiagnostic};
 use hhailstorm_hid::worker::{HardwareEvent, HardwareWorker};
-use iced::Size;
-use iced_test::Simulator;
 use iced_test::selector::id as widget_id;
 use tempfile::TempDir;
 
-use super::common::test_settings;
-
-fn simulator_for(app: &App) -> Simulator<'_, Message> {
-    Simulator::with_size(test_settings(), Size::new(1360.0, 820.0), app.view())
-}
-
-fn click_and_apply(app: &mut App, label: &str) {
-    let mut ui = simulator_for(app);
-    ui.click(label)
-        .unwrap_or_else(|e| panic!("failed to click {label:?}: {e:?}"));
-    let msgs: Vec<Message> = ui.into_messages().collect();
-    for msg in msgs {
-        let _ = app.update(msg);
-    }
-}
-
-fn click_id_and_apply(app: &mut App, id_str: &'static str) {
-    let mut ui = simulator_for(app);
-    ui.click(widget_id(id_str))
-        .unwrap_or_else(|e| panic!("failed to click id {id_str:?}: {e:?}"));
-    let msgs: Vec<Message> = ui.into_messages().collect();
-    for msg in msgs {
-        let _ = app.update(msg);
-    }
-}
-
-fn pump_until<F>(app: &mut App, mut predicate: F)
-where
-    F: FnMut(&HardwareEvent) -> bool,
-{
-    let deadline = std::time::Instant::now() + Duration::from_secs(2);
-    while std::time::Instant::now() < deadline {
-        if let Some(ev) = app.hardware().recv_event_timeout(Duration::from_millis(50)) {
-            let matched = predicate(&ev);
-            let _ = app.update(Message::HardwareEvent(ev));
-            if matched {
-                return;
-            }
-        }
-    }
-    panic!("timed out waiting for expected HardwareEvent");
-}
+use super::common::{click_and_apply, click_id_and_apply, pump_until, simulator_for};
 
 #[test]
 fn status_pill_enforces_strict_five_state_precedence() {
@@ -193,7 +148,7 @@ fn headless_e2e_launch_edit_discard_save_and_apply_lighting() {
 
     // Verify exact recorded 64-byte 0x07 + 20x 0x18 Apply packets
     let reports = observer.recorded_reports();
-    let apply_slice = &reports[reports.len() - (1 + KEYMAP_TOTAL_PACKETS)..];
+    let apply_slice = &reports[reports.len() - (1 + LAYER_TOTAL_PACKETS)..];
     let p07 = apply_slice[0];
     assert_eq!(p07[0], 0x01);
     assert_eq!(p07[1], Opcode::Lighting.wire_byte());
@@ -272,7 +227,7 @@ fn headless_e2e_launch_edit_discard_save_and_apply_lighting() {
     let reports2 = observer.recorded_reports();
     assert_eq!(
         reports2.len(),
-        reports_before_save + 1 + KEYMAP_TOTAL_PACKETS
+        reports_before_save + 1 + LAYER_TOTAL_PACKETS
     );
     let p07_second = reports2[reports_before_save];
     assert_eq!(p07_second[1], Opcode::Lighting.wire_byte());

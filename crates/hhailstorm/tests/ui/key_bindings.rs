@@ -9,51 +9,18 @@ use hhailstorm_core::domain::{
     ComboModifiers, HidModifier, KeyBinding, Layer, Locale, MediaAction, MouseAction, SyncState,
 };
 use hhailstorm_core::matrix::{PHYSICAL_KEYS, PhysicalKey, RESERVED_FN_KEY_COUNT};
-use hhailstorm_core::protocol::{KEYMAP_PACKETS_PER_LAYER, KEYMAP_TOTAL_PACKETS, Opcode};
+use hhailstorm_core::protocol::{LAYER_PACKETS_PER_LAYER, LAYER_TOTAL_PACKETS, Opcode};
 use hhailstorm_core::storage::ProfileStore;
 use hhailstorm_hid::mock::{MockHidTransport, MockHotplug, NoopClock};
 use hhailstorm_hid::transport::HardwareConnection;
 use hhailstorm_hid::worker::{HardwareEvent, HardwareWorker};
-use iced::Size;
 use iced::keyboard::key::{Code, Physical};
 use iced::keyboard::{Key, Location};
-use iced_test::Simulator;
 use iced_test::selector::id as widget_id;
 use tempfile::TempDir;
 use uuid::Uuid;
 
-use super::common::test_settings;
-
-fn simulator_for(app: &App) -> Simulator<'_, Message> {
-    Simulator::with_size(test_settings(), Size::new(1360.0, 820.0), app.view())
-}
-
-fn click_and_apply(app: &mut App, label: &str) {
-    let mut ui = simulator_for(app);
-    ui.click(label)
-        .unwrap_or_else(|e| panic!("failed to click {label:?}: {e:?}"));
-    let msgs: Vec<Message> = ui.into_messages().collect();
-    for msg in msgs {
-        let _ = app.update(msg);
-    }
-}
-
-fn pump_until<F>(app: &mut App, mut predicate: F)
-where
-    F: FnMut(&HardwareEvent) -> bool,
-{
-    let deadline = std::time::Instant::now() + Duration::from_secs(2);
-    while std::time::Instant::now() < deadline {
-        if let Some(ev) = app.hardware().recv_event_timeout(Duration::from_millis(50)) {
-            let matched = predicate(&ev);
-            let _ = app.update(Message::HardwareEvent(ev));
-            if matched {
-                return;
-            }
-        }
-    }
-    panic!("timed out waiting for expected HardwareEvent");
-}
+use super::common::{click_and_apply, pump_until, simulator_for};
 
 fn extract_0x18_entry(packets: &[[u8; 64]], layer_offset: usize, pos: u8) -> [u8; 4] {
     let pos = usize::from(pos);
@@ -215,6 +182,22 @@ fn live_key_capture_searchable_dropdown_and_two_modifier_lockout_with_left_right
         ),
         Some(0x68)
     );
+    assert_eq!(
+        iced_key_to_hid_usage(
+            Physical::Unidentified(iced::keyboard::key::NativeCode::Unidentified),
+            &Key::Character(";".into()),
+            Location::Standard
+        ),
+        Some(0x38)
+    );
+    assert_eq!(
+        iced_key_to_hid_usage(
+            Physical::Unidentified(iced::keyboard::key::NativeCode::Unidentified),
+            &Key::Character("'".into()),
+            Location::Standard
+        ),
+        Some(0x35)
+    );
 
     click_and_apply(&mut app, "Remapeamento");
     let _ = app.update(Message::StageEvent(StageEvent::KeyClicked {
@@ -315,6 +298,29 @@ fn live_key_capture_searchable_dropdown_and_two_modifier_lockout_with_left_right
             modifiers: ComboModifiers::one(HidModifier::RightShift),
             usage: 0x33,
         }
+    );
+
+    // Toggling a combo modifier when a bare modifier is bound holds pending modifiers without
+    // silently overwriting with the Physical Key's factory usage
+    let _ = app.update(Message::KeyBindings(KeyBindingsEvent::PickStandardUsage(
+        0xE0,
+    )));
+    assert_eq!(
+        app.draft()
+            .working()
+            .layers
+            .binding(Layer::Base, PhysicalKey::W),
+        KeyBinding::Standard { usage: 0xE0 }
+    );
+    let _ = app.update(Message::KeyBindings(KeyBindingsEvent::ToggleModifier(
+        ModifierSlot::Shift,
+    )));
+    assert_eq!(
+        app.draft()
+            .working()
+            .layers
+            .binding(Layer::Base, PhysicalKey::W),
+        KeyBinding::Standard { usage: 0xE0 }
     );
 
     // Quick actions: Disable Key -> Reset Key -> Reset Layer
@@ -433,7 +439,7 @@ fn media_mouse_and_macro_budget_ui_controls_work_end_to_end() {
         KeyBinding::Default
     );
 
-    // Restaurar Camada clears all Base Layer overrides cleanly
+    // Restaurar Camada clears all Base Layer custom bindings cleanly
     click_and_apply(&mut app, "Restaurar Camada");
     assert!(app.draft().working().layers.base.is_empty());
 
@@ -455,11 +461,20 @@ fn zero_fn_base_layer_modal_gates_apply_and_end_to_end_apply_writes_20_packets_a
     click_and_apply(&mut app, "Desativar Tecla");
     assert!(!app.draft().working().layers.has_base_fn_binding());
 
-    // Clicking "Aplicar no Teclado" opens confirmation modal without sending any USB writes
+    // Arm live capture then click Apply -> capture auto-cancels and modal suppresses Ctrl+S
+    click_and_apply(&mut app, "Capturar tecla");
+    assert!(app.key_bindings().is_capturing());
     click_and_apply(&mut app, "Aplicar no Teclado");
+    assert!(!app.key_bindings().is_capturing());
     assert!(app.is_zero_fn_modal_open());
     assert!(!app.is_applying());
     assert_eq!(observer.recorded_reports().len(), 2); // 0x0D + 0x0A only
+
+    let _ = app.update(Message::Shortcut(Shortcut::Save));
+    assert!(
+        app.draft().is_dirty(),
+        "Ctrl+S must be suppressed while modal is open"
+    );
 
     {
         let mut ui = simulator_for(&app);
@@ -479,8 +494,17 @@ fn zero_fn_base_layer_modal_gates_apply_and_end_to_end_apply_writes_20_packets_a
     let _ = app.update(Message::Shortcut(Shortcut::Escape));
     assert!(!app.is_zero_fn_modal_open());
 
-    // Confirming "Aplicar mesmo assim" persists and writes 0x07 + 20x 0x18 + drains 20 reports
+    // Mid-Apply failure on a zero-Fn profile -> RetryApply re-opens modal and succeeds on confirm
+    observer.fail_next_write("EIO: transient disconnect on zero-Fn apply");
     click_and_apply(&mut app, "Aplicar no Teclado");
+    click_and_apply(&mut app, "Aplicar mesmo assim");
+    pump_until(&mut app, |ev| {
+        matches!(ev, HardwareEvent::ApplyFailed { .. })
+    });
+    assert!(!observer.is_open());
+
+    click_and_apply(&mut app, "Tentar novamente");
+    assert!(app.is_zero_fn_modal_open());
     click_and_apply(&mut app, "Aplicar mesmo assim");
     assert!(!app.is_zero_fn_modal_open());
     assert!(app.is_applying());
@@ -490,37 +514,36 @@ fn zero_fn_base_layer_modal_gates_apply_and_end_to_end_apply_writes_20_packets_a
     assert_eq!(app.sync_state(), SyncState::Synced);
 
     let reports = observer.recorded_reports();
-    assert_eq!(reports.len(), 2 + 1 + KEYMAP_TOTAL_PACKETS);
-    let keymap_pkts = &reports[3..];
+    let layer_pkts = &reports[reports.len() - LAYER_TOTAL_PACKETS..];
     assert!(
-        keymap_pkts
+        layer_pkts
             .iter()
             .all(|p| p[1] == Opcode::LayerBindings.wire_byte())
     );
 
     // Physical Fn is disabled on Base Layer ([0,0,0,0]) and ABNT2 defaults stay intact
     assert_eq!(
-        extract_0x18_entry(keymap_pkts, 0, PhysicalKey::Fn.pos()),
+        extract_0x18_entry(layer_pkts, 0, PhysicalKey::Fn.pos()),
         [0x00, 0x00, 0x00, 0x00]
     );
     assert_eq!(
-        extract_0x18_entry(keymap_pkts, 0, PhysicalKey::RightBracket.pos()),
+        extract_0x18_entry(layer_pkts, 0, PhysicalKey::RightBracket.pos()),
         [0x00, 0x32, 0x00, 0x00]
     );
     assert_eq!(
-        extract_0x18_entry(keymap_pkts, 0, PhysicalKey::Slash.pos()),
+        extract_0x18_entry(layer_pkts, 0, PhysicalKey::Slash.pos()),
         [0x00, 0x87, 0x00, 0x00]
     );
 
     // 20 simulated unread 0x18 input reports were drained + 20 x 10ms sleeps recorded
     assert_eq!(observer.pending_stale_inputs_len(), 0);
-    assert_eq!(observer.total_drained_reports(), KEYMAP_TOTAL_PACKETS);
+    assert_eq!(observer.total_drained_reports(), LAYER_TOTAL_PACKETS);
     let ten_ms_sleeps = clock
         .recorded_sleeps()
         .iter()
         .filter(|&&d| d == Duration::from_millis(10))
         .count();
-    assert_eq!(ten_ms_sleeps, KEYMAP_TOTAL_PACKETS);
+    assert_eq!(ten_ms_sleeps, LAYER_TOTAL_PACKETS);
 
     // Now bind CapsLock -> Fn on Base Layer and FN+L -> WheelUp: Apply proceeds WITHOUT modal
     let _ = app.update(Message::StageEvent(StageEvent::KeyClicked {
@@ -551,21 +574,21 @@ fn zero_fn_base_layer_modal_gates_apply_and_end_to_end_apply_writes_20_packets_a
     assert_eq!(app.sync_state(), SyncState::Synced);
 
     let reports2 = observer.recorded_reports();
-    let second_keymap = &reports2[reports2.len() - KEYMAP_TOTAL_PACKETS..];
+    let second_layer_pkts = &reports2[reports2.len() - LAYER_TOTAL_PACKETS..];
     assert_eq!(
-        extract_0x18_entry(second_keymap, 0, PhysicalKey::CapsLock.pos()),
+        extract_0x18_entry(second_layer_pkts, 0, PhysicalKey::CapsLock.pos()),
         [0x01, 0x00, 0x00, 0x00]
     );
     assert_eq!(
         extract_0x18_entry(
-            second_keymap,
-            KEYMAP_PACKETS_PER_LAYER,
+            second_layer_pkts,
+            LAYER_PACKETS_PER_LAYER,
             PhysicalKey::L.pos()
         ),
         [0x12, 0x01, 0x01, 0x00]
     );
     assert_eq!(observer.pending_stale_inputs_len(), 0);
-    assert_eq!(observer.total_drained_reports(), KEYMAP_TOTAL_PACKETS * 2);
+    assert_eq!(observer.total_drained_reports(), LAYER_TOTAL_PACKETS * 2);
 
     // Verify sparse JSON persisted on disk
     let reopened = ProfileStore::open(dir.path()).unwrap();

@@ -1,5 +1,5 @@
-//! Screen 3 (`Remapeamento` / `Key Bindings`) state, live HID key capture,
-//! Variant A stage overlay builder, and inspector view.
+//! Screen 3 (`Remapeamento` / `Key Bindings`) state, Variant A stage overlay builder,
+//! and inspector view.
 
 use hhailstorm_core::domain::{
     ComboModifiers, HidModifier, KeyBinding, Layer, MAX_COMBO_MODIFIERS, MAX_MACRO_SLOTS,
@@ -9,12 +9,11 @@ use hhailstorm_core::hid_keys::{
     HidKeyCategory, hid_usage_label, hid_usage_short_label, search_hid_keys,
 };
 use hhailstorm_core::matrix::{PHYSICAL_KEY_COUNT, PHYSICAL_KEYS, PhysicalKey};
-use iced::keyboard::key::{Code, Named, Physical};
-use iced::keyboard::{Key, Location};
 use iced::widget::{button, column, container, row, scrollable, space, text, text_input};
 use iced::{Alignment, Element, Fill, Length, Padding};
 use uuid::Uuid;
 
+pub use crate::hid_capture::iced_key_to_hid_usage;
 use crate::i18n::Strings;
 use crate::stage::{BadgeCategory, KeyBadge, KeyOverlay};
 use crate::theme::{
@@ -92,7 +91,6 @@ pub enum KeyBindingsEvent {
     SelectCategory(BindingCategoryTab),
     ToggleCaptureKey,
     CapturedUsage(u8),
-    CancelCapture,
     ToggleKeyDropdown,
     SearchQueryChanged(String),
     PickStandardUsage(u8),
@@ -194,8 +192,7 @@ impl KeyBindingsState {
 
     pub fn select_key(&mut self, key: PhysicalKey, layers: &ProfileLayers) {
         self.selected_key = key;
-        self.capturing_key = false;
-        self.dropdown_open = false;
+        self.collapse_popups();
         self.sync_from_layers(layers);
     }
 
@@ -257,8 +254,7 @@ impl KeyBindingsState {
             KeyBindingsEvent::SelectLayer(layer) => {
                 if self.active_layer != layer {
                     self.active_layer = layer;
-                    self.capturing_key = false;
-                    self.dropdown_open = false;
+                    self.collapse_popups();
                     if layer == Layer::Fn && self.active_category == BindingCategoryTab::Fn {
                         self.active_category = BindingCategoryTab::KeyCombo;
                     }
@@ -267,8 +263,7 @@ impl KeyBindingsState {
                 false
             }
             KeyBindingsEvent::ResetLayer => {
-                self.capturing_key = false;
-                self.dropdown_open = false;
+                self.collapse_popups();
                 if layers.layer(self.active_layer).is_empty() {
                     return false;
                 }
@@ -277,15 +272,13 @@ impl KeyBindingsState {
                 true
             }
             KeyBindingsEvent::SelectCategory(cat) => {
-                if self.is_selected_key_locked() {
-                    return false;
-                }
-                if cat == BindingCategoryTab::Fn && self.active_layer == Layer::Fn {
+                if self.is_selected_key_locked()
+                    || (cat == BindingCategoryTab::Fn && self.active_layer == Layer::Fn)
+                {
                     return false;
                 }
                 self.active_category = cat;
-                self.capturing_key = false;
-                self.dropdown_open = false;
+                self.collapse_popups();
                 false
             }
             KeyBindingsEvent::ToggleCaptureKey => {
@@ -296,10 +289,6 @@ impl KeyBindingsState {
                 if self.capturing_key {
                     self.dropdown_open = false;
                 }
-                false
-            }
-            KeyBindingsEvent::CancelCapture => {
-                self.capturing_key = false;
                 false
             }
             KeyBindingsEvent::CapturedUsage(usage) => {
@@ -325,8 +314,7 @@ impl KeyBindingsState {
                 false
             }
             KeyBindingsEvent::PickStandardUsage(usage) => {
-                self.dropdown_open = false;
-                self.capturing_key = false;
+                self.collapse_popups();
                 if self.is_selected_key_locked() || usage == 0 {
                     return false;
                 }
@@ -352,12 +340,17 @@ impl KeyBindingsState {
                     self.pending_modifiers.dedup();
                 }
 
+                // Only fall back to the key's factory usage when the key is currently Default;
+                // if a bare modifier or non-key action is bound, wait for a target key pick.
+                let current_is_default =
+                    layers.binding(self.active_layer, self.selected_key) == KeyBinding::Default;
                 let target_usage = self
                     .pending_usage
                     .filter(|&u| u != 0 && HidModifier::from_usage(u).is_none())
                     .or_else(|| {
-                        self.selected_key
-                            .factory_hid_usage()
+                        current_is_default
+                            .then(|| self.selected_key.factory_hid_usage())
+                            .flatten()
                             .filter(|&u| HidModifier::from_usage(u).is_none())
                     });
 
@@ -368,63 +361,31 @@ impl KeyBindingsState {
                 self.apply_pending_key_or_combo(usage, layers)
             }
             KeyBindingsEvent::AssignFn => {
-                if self.is_selected_key_locked() || self.active_layer == Layer::Fn {
+                if self.active_layer == Layer::Fn {
                     return false;
                 }
-                self.capturing_key = false;
-                self.dropdown_open = false;
-                self.pending_modifiers.clear();
-                self.pending_usage = None;
-                self.set_binding_if_changed(layers, KeyBinding::Fn)
+                self.commit_non_key_binding(layers, KeyBinding::Fn)
             }
             KeyBindingsEvent::PickMedia(action) => {
-                if self.is_selected_key_locked() {
-                    return false;
-                }
-                self.capturing_key = false;
-                self.dropdown_open = false;
-                self.pending_modifiers.clear();
-                self.pending_usage = None;
-                self.set_binding_if_changed(layers, KeyBinding::Media { action })
+                self.commit_non_key_binding(layers, KeyBinding::Media { action })
             }
             KeyBindingsEvent::PickMouse(action) => {
-                if self.is_selected_key_locked() {
-                    return false;
-                }
-                self.capturing_key = false;
-                self.dropdown_open = false;
-                self.pending_modifiers.clear();
-                self.pending_usage = None;
-                self.set_binding_if_changed(layers, KeyBinding::Mouse { action })
+                self.commit_non_key_binding(layers, KeyBinding::Mouse { action })
             }
             KeyBindingsEvent::PickMacro(macro_id) => {
-                if self.is_selected_key_locked()
-                    || !layers.can_bind_macro(self.active_layer, self.selected_key)
-                {
+                if !layers.can_bind_macro(self.active_layer, self.selected_key) {
                     return false;
                 }
-                self.capturing_key = false;
-                self.dropdown_open = false;
-                self.pending_modifiers.clear();
-                self.pending_usage = None;
-                self.set_binding_if_changed(layers, KeyBinding::Macro { macro_id })
+                self.commit_non_key_binding(layers, KeyBinding::Macro { macro_id })
             }
             KeyBindingsEvent::DisableKey => {
-                if self.is_selected_key_locked() {
-                    return false;
-                }
-                self.capturing_key = false;
-                self.dropdown_open = false;
-                self.pending_modifiers.clear();
-                self.pending_usage = None;
-                self.set_binding_if_changed(layers, KeyBinding::Disabled)
+                self.commit_non_key_binding(layers, KeyBinding::Disabled)
             }
             KeyBindingsEvent::ResetKey => {
                 if self.is_selected_key_locked() {
                     return false;
                 }
-                self.capturing_key = false;
-                self.dropdown_open = false;
+                self.collapse_popups();
                 let changed = self.set_binding_if_changed(layers, KeyBinding::Default);
                 self.sync_from_layers(layers);
                 changed
@@ -432,9 +393,18 @@ impl KeyBindingsState {
         }
     }
 
+    fn commit_non_key_binding(&mut self, layers: &mut ProfileLayers, binding: KeyBinding) -> bool {
+        if self.is_selected_key_locked() {
+            return false;
+        }
+        self.collapse_popups();
+        self.pending_modifiers.clear();
+        self.pending_usage = None;
+        self.set_binding_if_changed(layers, binding)
+    }
+
     fn assign_key_or_combo(&mut self, usage: u8, layers: &mut ProfileLayers) -> bool {
         if HidModifier::from_usage(usage).is_some() {
-            // Bare modifier target cannot carry combo modifiers
             self.pending_modifiers.clear();
             self.pending_usage = Some(usage);
             return self.set_binding_if_changed(layers, KeyBinding::Standard { usage });
@@ -556,8 +526,7 @@ fn macro_badge_label(macro_id: Uuid, macros: &MacroLibrary) -> String {
     if let Some(m) = macros.0.iter().find(|m| m.id == macro_id) {
         let trimmed = m.name.trim();
         if !trimmed.is_empty() {
-            let short: String = trimmed.chars().take(5).collect();
-            return short;
+            return trimmed.chars().take(5).collect();
         }
     }
     "Mac".to_string()
@@ -597,248 +566,6 @@ pub fn binding_summary(
     }
 }
 
-/// Maps an `iced::keyboard` press event to a USB HID Keyboard/Keypad Page (`0x07`) usage byte.
-pub fn iced_key_to_hid_usage(physical: Physical, logical: &Key, location: Location) -> Option<u8> {
-    if let Physical::Code(code) = physical
-        && let Some(usage) = code_to_hid_usage(code)
-    {
-        return Some(usage);
-    }
-    logical_key_to_hid_usage(logical, location)
-}
-
-const fn code_to_hid_usage(code: Code) -> Option<u8> {
-    match code {
-        Code::KeyA => Some(0x04),
-        Code::KeyB => Some(0x05),
-        Code::KeyC => Some(0x06),
-        Code::KeyD => Some(0x07),
-        Code::KeyE => Some(0x08),
-        Code::KeyF => Some(0x09),
-        Code::KeyG => Some(0x0A),
-        Code::KeyH => Some(0x0B),
-        Code::KeyI => Some(0x0C),
-        Code::KeyJ => Some(0x0D),
-        Code::KeyK => Some(0x0E),
-        Code::KeyL => Some(0x0F),
-        Code::KeyM => Some(0x10),
-        Code::KeyN => Some(0x11),
-        Code::KeyO => Some(0x12),
-        Code::KeyP => Some(0x13),
-        Code::KeyQ => Some(0x14),
-        Code::KeyR => Some(0x15),
-        Code::KeyS => Some(0x16),
-        Code::KeyT => Some(0x17),
-        Code::KeyU => Some(0x18),
-        Code::KeyV => Some(0x19),
-        Code::KeyW => Some(0x1A),
-        Code::KeyX => Some(0x1B),
-        Code::KeyY => Some(0x1C),
-        Code::KeyZ => Some(0x1D),
-        Code::Digit1 => Some(0x1E),
-        Code::Digit2 => Some(0x1F),
-        Code::Digit3 => Some(0x20),
-        Code::Digit4 => Some(0x21),
-        Code::Digit5 => Some(0x22),
-        Code::Digit6 => Some(0x23),
-        Code::Digit7 => Some(0x24),
-        Code::Digit8 => Some(0x25),
-        Code::Digit9 => Some(0x26),
-        Code::Digit0 => Some(0x27),
-        Code::Enter => Some(0x28),
-        Code::Escape => Some(0x29),
-        Code::Backspace => Some(0x2A),
-        Code::Tab => Some(0x2B),
-        Code::Space => Some(0x2C),
-        Code::Minus => Some(0x2D),
-        Code::Equal => Some(0x2E),
-        Code::BracketLeft => Some(0x2F),
-        Code::BracketRight => Some(0x30),
-        Code::Backslash => Some(0x32), // ABNT2 `]` live-verified usage
-        Code::Semicolon => Some(0x33), // ABNT2 `Ç`
-        Code::Quote => Some(0x34),     // ABNT2 `~`
-        Code::Backquote => Some(0x35),
-        Code::Comma => Some(0x36),
-        Code::Period => Some(0x37),
-        Code::Slash => Some(0x38),
-        Code::CapsLock => Some(0x39),
-        Code::F1 => Some(0x3A),
-        Code::F2 => Some(0x3B),
-        Code::F3 => Some(0x3C),
-        Code::F4 => Some(0x3D),
-        Code::F5 => Some(0x3E),
-        Code::F6 => Some(0x3F),
-        Code::F7 => Some(0x40),
-        Code::F8 => Some(0x41),
-        Code::F9 => Some(0x42),
-        Code::F10 => Some(0x43),
-        Code::F11 => Some(0x44),
-        Code::F12 => Some(0x45),
-        Code::PrintScreen => Some(0x46),
-        Code::ScrollLock => Some(0x47),
-        Code::Pause => Some(0x48),
-        Code::Insert => Some(0x49),
-        Code::Home => Some(0x4A),
-        Code::PageUp => Some(0x4B),
-        Code::Delete => Some(0x4C),
-        Code::End => Some(0x4D),
-        Code::PageDown => Some(0x4E),
-        Code::ArrowRight => Some(0x4F),
-        Code::ArrowLeft => Some(0x50),
-        Code::ArrowDown => Some(0x51),
-        Code::ArrowUp => Some(0x52),
-        Code::NumLock => Some(0x53),
-        Code::NumpadDivide => Some(0x54),
-        Code::NumpadMultiply => Some(0x55),
-        Code::NumpadSubtract => Some(0x56),
-        Code::NumpadAdd => Some(0x57),
-        Code::NumpadEnter => Some(0x58),
-        Code::Numpad1 => Some(0x59),
-        Code::Numpad2 => Some(0x5A),
-        Code::Numpad3 => Some(0x5B),
-        Code::Numpad4 => Some(0x5C),
-        Code::Numpad5 => Some(0x5D),
-        Code::Numpad6 => Some(0x5E),
-        Code::Numpad7 => Some(0x5F),
-        Code::Numpad8 => Some(0x60),
-        Code::Numpad9 => Some(0x61),
-        Code::Numpad0 => Some(0x62),
-        Code::NumpadDecimal => Some(0x63),
-        Code::IntlBackslash => Some(0x64),
-        Code::ContextMenu => Some(0x65),
-        Code::F13 => Some(0x68),
-        Code::F14 => Some(0x69),
-        Code::F15 => Some(0x6A),
-        Code::F16 => Some(0x6B),
-        Code::F17 => Some(0x6C),
-        Code::F18 => Some(0x6D),
-        Code::F19 => Some(0x6E),
-        Code::F20 => Some(0x6F),
-        Code::F21 => Some(0x70),
-        Code::F22 => Some(0x71),
-        Code::F23 => Some(0x72),
-        Code::F24 => Some(0x73),
-        Code::IntlRo => Some(0x87), // ABNT2 `/` live-verified usage
-        Code::ControlLeft => Some(0xE0),
-        Code::ShiftLeft => Some(0xE1),
-        Code::AltLeft => Some(0xE2),
-        Code::SuperLeft => Some(0xE3),
-        Code::ControlRight => Some(0xE4),
-        Code::ShiftRight => Some(0xE5),
-        Code::AltRight => Some(0xE6),
-        Code::SuperRight => Some(0xE7),
-        _ => None,
-    }
-}
-
-fn logical_key_to_hid_usage(logical: &Key, location: Location) -> Option<u8> {
-    match logical {
-        Key::Character(c) => {
-            let s = c.as_str();
-            if s.len() == 1 {
-                let b = s.as_bytes()[0].to_ascii_lowercase();
-                if b.is_ascii_lowercase() {
-                    return Some(0x04 + (b - b'a'));
-                }
-                return match b {
-                    b'1' => Some(0x1E),
-                    b'2' => Some(0x1F),
-                    b'3' => Some(0x20),
-                    b'4' => Some(0x21),
-                    b'5' => Some(0x22),
-                    b'6' => Some(0x23),
-                    b'7' => Some(0x24),
-                    b'8' => Some(0x25),
-                    b'9' => Some(0x26),
-                    b'0' => Some(0x27),
-                    b'-' => Some(0x2D),
-                    b'=' => Some(0x2E),
-                    b'[' => Some(0x30),
-                    b']' => Some(0x32),
-                    b',' => Some(0x36),
-                    b'.' => Some(0x37),
-                    b'/' => Some(0x87),
-                    b'\\' => Some(0x64),
-                    _ => None,
-                };
-            }
-            match s {
-                "ç" | "Ç" => Some(0x33),
-                "´" | "`" => Some(0x2F),
-                "~" | "^" => Some(0x34),
-                _ => None,
-            }
-        }
-        Key::Named(named) => match named {
-            Named::Enter => Some(0x28),
-            Named::Escape => Some(0x29),
-            Named::Backspace => Some(0x2A),
-            Named::Tab => Some(0x2B),
-            Named::Space => Some(0x2C),
-            Named::CapsLock => Some(0x39),
-            Named::F1 => Some(0x3A),
-            Named::F2 => Some(0x3B),
-            Named::F3 => Some(0x3C),
-            Named::F4 => Some(0x3D),
-            Named::F5 => Some(0x3E),
-            Named::F6 => Some(0x3F),
-            Named::F7 => Some(0x40),
-            Named::F8 => Some(0x41),
-            Named::F9 => Some(0x42),
-            Named::F10 => Some(0x43),
-            Named::F11 => Some(0x44),
-            Named::F12 => Some(0x45),
-            Named::F13 => Some(0x68),
-            Named::F14 => Some(0x69),
-            Named::F15 => Some(0x6A),
-            Named::F16 => Some(0x6B),
-            Named::F17 => Some(0x6C),
-            Named::F18 => Some(0x6D),
-            Named::F19 => Some(0x6E),
-            Named::F20 => Some(0x6F),
-            Named::F21 => Some(0x70),
-            Named::F22 => Some(0x71),
-            Named::F23 => Some(0x72),
-            Named::F24 => Some(0x73),
-            Named::PrintScreen => Some(0x46),
-            Named::ScrollLock => Some(0x47),
-            Named::Pause => Some(0x48),
-            Named::Insert => Some(0x49),
-            Named::Home => Some(0x4A),
-            Named::PageUp => Some(0x4B),
-            Named::Delete => Some(0x4C),
-            Named::End => Some(0x4D),
-            Named::PageDown => Some(0x4E),
-            Named::ArrowRight => Some(0x4F),
-            Named::ArrowLeft => Some(0x50),
-            Named::ArrowDown => Some(0x51),
-            Named::ArrowUp => Some(0x52),
-            Named::Control => Some(if location == Location::Right {
-                0xE4
-            } else {
-                0xE0
-            }),
-            Named::Shift => Some(if location == Location::Right {
-                0xE5
-            } else {
-                0xE1
-            }),
-            Named::Alt => Some(if location == Location::Right {
-                0xE6
-            } else {
-                0xE2
-            }),
-            Named::Super => Some(if location == Location::Right {
-                0xE7
-            } else {
-                0xE3
-            }),
-            _ => None,
-        },
-        Key::Unidentified => None,
-    }
-}
-
 /// Renders the header + scrollable body for Screen 3 (`Remapeamento`).
 pub fn view_inspector<'a>(
     state: &'a KeyBindingsState,
@@ -848,10 +575,10 @@ pub fn view_inspector<'a>(
     locked_by_apply: bool,
 ) -> (Element<'a, KeyBindingsEvent>, Element<'a, KeyBindingsEvent>) {
     let active_layer = state.active_layer();
-    let has_layer_overrides = !layers.layer(active_layer).is_empty();
+    let has_custom_bindings = !layers.layer(active_layer).is_empty();
 
     // 1. Header: title + Restaurar Camada
-    let can_reset_layer = has_layer_overrides && !locked_by_apply;
+    let can_reset_layer = has_custom_bindings && !locked_by_apply;
     let mut reset_layer_btn = button(text(s.kb_reset_layer).size(11).font(FONT_UI_MEDIUM))
         .padding(Padding::from([5, 10]))
         .style(theme::secondary_button(can_reset_layer));
@@ -1041,17 +768,23 @@ pub fn view_inspector<'a>(
     let category_body = match state.active_category() {
         BindingCategoryTab::KeyCombo => view_key_combo_section(state, &binding, s, locked_by_apply),
         BindingCategoryTab::Fn => view_fn_section(&binding, active_layer, s, locked_by_apply),
-        BindingCategoryTab::Media => view_media_section(&binding, s, locked_by_apply),
-        BindingCategoryTab::Mouse => view_mouse_section(&binding, s, locked_by_apply),
-        BindingCategoryTab::Macro => view_macro_section(
-            &binding,
-            layers,
-            active_layer,
-            key,
-            macros,
-            s,
+        BindingCategoryTab::Media => view_action_grid(
+            &MediaAction::ALL,
+            |action| matches!(&binding, KeyBinding::Media { action: cur } if *cur == action),
+            |action| s.media_name(action),
+            KeyBindingsEvent::PickMedia,
             locked_by_apply,
         ),
+        BindingCategoryTab::Mouse => view_action_grid(
+            &MouseAction::ALL,
+            |action| matches!(&binding, KeyBinding::Mouse { action: cur } if *cur == action),
+            |action| s.mouse_name(action),
+            KeyBindingsEvent::PickMouse,
+            locked_by_apply,
+        ),
+        BindingCategoryTab::Macro => {
+            view_macro_section(state, &binding, layers, macros, s, locked_by_apply)
+        }
     };
     body = body.push(category_body);
 
@@ -1307,17 +1040,19 @@ fn view_fn_section<'a>(
     .into()
 }
 
-fn view_media_section<'a>(
-    binding: &KeyBinding,
-    s: Strings,
+fn view_action_grid<'a, T: Copy>(
+    items: &[T],
+    is_selected: impl Fn(T) -> bool,
+    label_of: impl Fn(T) -> &'static str,
+    on_pick: impl Fn(T) -> KeyBindingsEvent,
     locked: bool,
 ) -> Element<'a, KeyBindingsEvent> {
     let mut grid = column![].spacing(6).width(Fill);
-    for pair in MediaAction::ALL.chunks(2) {
+    for pair in items.chunks(2) {
         let mut r = row![].spacing(6).width(Fill);
-        for &action in pair {
-            let selected = matches!(binding, KeyBinding::Media { action: cur } if *cur == action);
-            let mut btn = button(text(s.media_name(action)).size(11).font(if selected {
+        for &item in pair {
+            let selected = is_selected(item);
+            let mut btn = button(text(label_of(item)).size(11).font(if selected {
                 FONT_UI_MEDIUM
             } else {
                 FONT_UI
@@ -1326,38 +1061,7 @@ fn view_media_section<'a>(
             .padding(Padding::from([7, 8]))
             .style(theme::effect_tile_button(selected, locked));
             if !locked {
-                btn = btn.on_press(KeyBindingsEvent::PickMedia(action));
-            }
-            r = r.push(btn);
-        }
-        if pair.len() == 1 {
-            r = r.push(space::horizontal().width(Fill));
-        }
-        grid = grid.push(r);
-    }
-    grid.into()
-}
-
-fn view_mouse_section<'a>(
-    binding: &KeyBinding,
-    s: Strings,
-    locked: bool,
-) -> Element<'a, KeyBindingsEvent> {
-    let mut grid = column![].spacing(6).width(Fill);
-    for pair in MouseAction::ALL.chunks(2) {
-        let mut r = row![].spacing(6).width(Fill);
-        for &action in pair {
-            let selected = matches!(binding, KeyBinding::Mouse { action: cur } if *cur == action);
-            let mut btn = button(text(s.mouse_name(action)).size(11).font(if selected {
-                FONT_UI_MEDIUM
-            } else {
-                FONT_UI
-            }))
-            .width(Fill)
-            .padding(Padding::from([7, 8]))
-            .style(theme::effect_tile_button(selected, locked));
-            if !locked {
-                btn = btn.on_press(KeyBindingsEvent::PickMouse(action));
+                btn = btn.on_press(on_pick(item));
             }
             r = r.push(btn);
         }
@@ -1370,16 +1074,15 @@ fn view_mouse_section<'a>(
 }
 
 fn view_macro_section<'a>(
+    state: &KeyBindingsState,
     binding: &KeyBinding,
     layers: &ProfileLayers,
-    active_layer: Layer,
-    selected_key: PhysicalKey,
     macros: &'a MacroLibrary,
     s: Strings,
     locked: bool,
 ) -> Element<'a, KeyBindingsEvent> {
     let used_slots = layers.used_macro_slot_count();
-    let can_bind = layers.can_bind_macro(active_layer, selected_key);
+    let can_bind = layers.can_bind_macro(state.active_layer(), state.selected_key());
 
     let budget_header = row![
         text(s.kb_cat_macro)

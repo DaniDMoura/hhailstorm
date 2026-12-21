@@ -14,7 +14,7 @@ use crate::transport::{Clock, DeviceInfo, HidError, HidTransport, MAX_READ_TIMEO
 
 const MAX_QUERY_READ_ATTEMPTS: usize = 4;
 const POST_LIGHTING_SLEEP: Duration = Duration::from_millis(30);
-pub const KEYMAP_PACKET_PACING: Duration = Duration::from_millis(10);
+pub const LAYER_PACKET_PACING: Duration = Duration::from_millis(10);
 
 pub struct KeyboardSession<T: HidTransport, C: Clock> {
     transport: T,
@@ -91,7 +91,7 @@ impl<T: HidTransport, C: Clock> KeyboardSession<T, C> {
         let result = (|| -> Result<(), HidError> {
             for report in &layer_reports {
                 self.transport.write_report(report)?;
-                self.clock.sleep(KEYMAP_PACKET_PACING);
+                self.clock.sleep(LAYER_PACKET_PACING);
             }
             let _drained = self.transport.drain_input()?;
             Ok(())

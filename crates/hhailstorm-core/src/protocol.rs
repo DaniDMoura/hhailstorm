@@ -11,10 +11,10 @@ use crate::matrix::{MATRIX_SLOTS, PHYSICAL_KEYS, PhysicalKey};
 
 pub const REPORT_LEN: usize = 64;
 pub const REPORT_ID: u8 = 0x01;
-pub const KEYMAP_PACKETS_PER_LAYER: usize = 10;
-pub const KEYMAP_TOTAL_PACKETS: usize = KEYMAP_PACKETS_PER_LAYER * 2;
-pub const KEYMAP_ENTRIES_PER_FULL_PACKET: usize = 14;
-pub const KEYMAP_ENTRIES_LAST_PACKET: usize = 6;
+pub const LAYER_PACKETS_PER_LAYER: usize = 10;
+pub const LAYER_TOTAL_PACKETS: usize = LAYER_PACKETS_PER_LAYER * 2;
+pub const LAYER_ENTRIES_PER_FULL_PACKET: usize = 14;
+pub const LAYER_ENTRIES_LAST_PACKET: usize = 6;
 
 pub const VENDOR_ID: u16 = 0x4A4C;
 pub const PRODUCT_ID: u16 = 0xE987;
@@ -130,7 +130,7 @@ pub fn encode_lighting(lighting: &Lighting, epoch_ms_low16: u16) -> VerifiedRepo
 /// - Disabled keys and all 63 unused matrix slots encode `[0x00, 0x00, 0x00, 0x00]`
 pub fn encode_layer_bindings(
     layers: &ProfileLayers,
-) -> Result<[VerifiedReport; KEYMAP_TOTAL_PACKETS], KeyBindingError> {
+) -> Result<[VerifiedReport; LAYER_TOTAL_PACKETS], KeyBindingError> {
     layers.validate()?;
 
     let mut macro_slots: HashMap<(Layer, PhysicalKey), u8> = HashMap::new();
@@ -138,7 +138,7 @@ pub fn encode_layer_bindings(
         macro_slots.insert((layer, key), slot as u8);
     }
 
-    let mut reports = Vec::with_capacity(KEYMAP_TOTAL_PACKETS);
+    let mut reports = Vec::with_capacity(LAYER_TOTAL_PACKETS);
     for layer in [Layer::Base, Layer::Fn] {
         let mut table = [[0u8; 4]; MATRIX_SLOTS];
         for meta in &PHYSICAL_KEYS {
@@ -152,13 +152,13 @@ pub fn encode_layer_bindings(
             table[usize::from(meta.pos)] = entry;
         }
 
-        for pkt_idx in 0..KEYMAP_PACKETS_PER_LAYER {
-            let entry_count = if pkt_idx < KEYMAP_PACKETS_PER_LAYER - 1 {
-                KEYMAP_ENTRIES_PER_FULL_PACKET
+        for pkt_idx in 0..LAYER_PACKETS_PER_LAYER {
+            let entry_count = if pkt_idx < LAYER_PACKETS_PER_LAYER - 1 {
+                LAYER_ENTRIES_PER_FULL_PACKET
             } else {
-                KEYMAP_ENTRIES_LAST_PACKET
+                LAYER_ENTRIES_LAST_PACKET
             };
-            let start_pos = pkt_idx * KEYMAP_ENTRIES_PER_FULL_PACKET;
+            let start_pos = pkt_idx * LAYER_ENTRIES_PER_FULL_PACKET;
             let payload_len = (entry_count * 4) as u8;
 
             let mut buf = [0u8; REPORT_LEN];
@@ -178,7 +178,7 @@ pub fn encode_layer_bindings(
 
     Ok(reports
         .try_into()
-        .expect("2 layers x 10 packets == KEYMAP_TOTAL_PACKETS"))
+        .expect("2 layers x 10 packets == LAYER_TOTAL_PACKETS"))
 }
 
 const fn factory_default_entry(key: PhysicalKey) -> [u8; 4] {

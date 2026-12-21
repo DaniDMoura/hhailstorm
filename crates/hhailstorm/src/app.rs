@@ -1,7 +1,8 @@
 //! Main Elm application state, 3-column dark studio shell, and Screen 1 (`Iluminação`).
 
 use hhailstorm_core::domain::{
-    ColorMode, Draft, Layer, LightingEffect, Locale, MAX_BRIGHTNESS, MAX_SPEED, Profile, SyncState,
+    ColorMode, Draft, Layer, LightingEffect, Locale, MAX_BRIGHTNESS, MAX_MACRO_SLOTS, MAX_SPEED,
+    Profile, SyncState,
 };
 use hhailstorm_core::matrix::PHYSICAL_KEY_COUNT;
 use hhailstorm_core::storage::ProfileStore;
@@ -10,8 +11,8 @@ use hhailstorm_hid::worker::{HardwareEvent, HardwareHandle, PreviewMode};
 use iced::clipboard;
 use iced::keyboard::{self, Key, Modifiers, key::Named};
 use iced::widget::{
-    Canvas, button, column, container, image, row, scrollable, shader as shader_widget, slider,
-    space, stack, text, toggler,
+    Canvas, button, column, container, image, opaque, row, scrollable, shader as shader_widget,
+    slider, space, stack, text, toggler,
 };
 use iced::{Alignment, Color, Element, Fill, Length, Padding, Subscription, Task, Theme};
 
@@ -116,7 +117,7 @@ pub struct App {
     applying: bool,
     pending_apply_profile: Option<Profile>,
     last_applied_profile: Option<Profile>,
-    confirm_zero_fn_modal: bool,
+    pending_zero_fn_apply: Option<ApplyStrategy>,
     apply_error: Option<String>,
     storage_error: Option<String>,
     udev_command_copied: bool,
@@ -147,7 +148,7 @@ impl App {
             applying: false,
             pending_apply_profile: None,
             last_applied_profile: None,
-            confirm_zero_fn_modal: false,
+            pending_zero_fn_apply: None,
             apply_error: None,
             storage_error: None,
             udev_command_copied: false,
@@ -210,7 +211,7 @@ impl App {
     }
 
     pub fn is_zero_fn_modal_open(&self) -> bool {
-        self.confirm_zero_fn_modal
+        self.pending_zero_fn_apply.is_some()
     }
 
     fn can_apply(&self) -> bool {
@@ -275,6 +276,8 @@ impl App {
     }
 
     fn start_apply(&mut self, strategy: ApplyStrategy) {
+        self.key_bindings.collapse_popups();
+        self.key_bindings.set_hovered(None);
         // Disk-save-before-write invariant: persist Draft before sending 0x07 + 20x 0x18.
         if self.persist_draft() {
             self.applying = true;
@@ -285,6 +288,16 @@ impl App {
                 ApplyStrategy::Direct => self.hardware.apply_profile(profile),
                 ApplyStrategy::Retry => self.hardware.retry_apply_profile(profile),
             }
+        }
+    }
+
+    fn request_apply(&mut self, strategy: ApplyStrategy) {
+        self.key_bindings.collapse_popups();
+        self.key_bindings.set_hovered(None);
+        if !self.draft.working().layers.has_base_fn_binding() {
+            self.pending_zero_fn_apply = Some(strategy);
+        } else {
+            self.start_apply(strategy);
         }
     }
 
@@ -402,29 +415,26 @@ impl App {
             }
             Message::ApplyToKeyboard => {
                 if self.can_apply() {
-                    if !self.draft.working().layers.has_base_fn_binding() {
-                        self.confirm_zero_fn_modal = true;
-                    } else {
-                        self.start_apply(ApplyStrategy::Direct);
-                    }
+                    self.request_apply(ApplyStrategy::Direct);
                 }
             }
             Message::ConfirmZeroFnApply => {
-                self.confirm_zero_fn_modal = false;
-                if self.can_apply() {
-                    self.start_apply(ApplyStrategy::Direct);
+                if let Some(strategy) = self.pending_zero_fn_apply.take() {
+                    let allowed = match strategy {
+                        ApplyStrategy::Direct => self.can_apply(),
+                        ApplyStrategy::Retry => !self.applying,
+                    };
+                    if allowed {
+                        self.start_apply(strategy);
+                    }
                 }
             }
             Message::CancelModal => {
-                self.confirm_zero_fn_modal = false;
+                self.pending_zero_fn_apply = None;
             }
             Message::RetryApply => {
                 if !self.applying {
-                    if !self.draft.working().layers.has_base_fn_binding() {
-                        self.confirm_zero_fn_modal = true;
-                    } else {
-                        self.start_apply(ApplyStrategy::Retry);
-                    }
+                    self.request_apply(ApplyStrategy::Retry);
                 }
             }
             Message::CopyUdevCommand => {
@@ -440,14 +450,18 @@ impl App {
                 }
             }
             Message::Shortcut(Shortcut::Save) => {
-                return self.update(Message::SaveDraft);
+                if !self.is_zero_fn_modal_open() {
+                    return self.update(Message::SaveDraft);
+                }
             }
             Message::Shortcut(Shortcut::Apply) => {
-                return self.update(Message::ApplyToKeyboard);
+                if !self.is_zero_fn_modal_open() {
+                    return self.update(Message::ApplyToKeyboard);
+                }
             }
             Message::Shortcut(Shortcut::Escape) => {
-                if self.confirm_zero_fn_modal {
-                    self.confirm_zero_fn_modal = false;
+                if self.pending_zero_fn_apply.take().is_some() {
+                    // Closed confirmation modal
                 } else if !self.key_bindings.cancel_capture() {
                     self.key_bindings.collapse_popups();
                     let _ = self.lighting_color_picker.collapse();
@@ -467,7 +481,9 @@ impl App {
                         | HardwareConnection::PermissionDenied(_) => {
                             self.sync_state = SyncState::Disconnected;
                             self.applying = false;
-                            self.confirm_zero_fn_modal = false;
+                            if self.pending_zero_fn_apply == Some(ApplyStrategy::Direct) {
+                                self.pending_zero_fn_apply = None;
+                            }
                             self.pending_apply_profile = None;
                             self.last_applied_profile = None;
                         }
@@ -477,6 +493,8 @@ impl App {
                 HardwareEvent::LivePreviewSent => {}
                 HardwareEvent::ApplyStarted => {
                     self.applying = true;
+                    self.key_bindings.collapse_popups();
+                    self.key_bindings.set_hovered(None);
                 }
                 HardwareEvent::ApplySucceeded => {
                     self.applying = false;
@@ -550,7 +568,10 @@ impl App {
             hardware_event_stream,
         );
 
-        let key_sub = if self.screen == Screen::KeyBindings && self.key_bindings.is_capturing() {
+        let key_sub = if self.screen == Screen::KeyBindings
+            && self.key_bindings.is_capturing()
+            && !self.is_zero_fn_modal_open()
+        {
             keyboard::listen().filter_map(capture_key_event)
         } else {
             keyboard::listen().filter_map(shortcut_key_event)
@@ -578,8 +599,8 @@ impl App {
             .style(theme::shell_container)
             .into();
 
-        if self.confirm_zero_fn_modal {
-            stack![base, self.view_zero_fn_modal(s)]
+        if self.is_zero_fn_modal_open() {
+            stack![base, opaque(self.view_zero_fn_modal(s))]
                 .width(Fill)
                 .height(Fill)
                 .into()
@@ -883,7 +904,7 @@ impl App {
         } else {
             preview_colors(&self.draft.working().lighting)
         };
-        let stage_mode = if self.applying {
+        let stage_mode = if self.applying || self.is_zero_fn_modal_open() {
             StageInteractionMode::Passive
         } else if self.screen == Screen::KeyBindings {
             StageInteractionMode::Select
@@ -894,7 +915,10 @@ impl App {
         } else {
             StageInteractionMode::Passive
         };
-        let hovered = if self.screen == Screen::KeyBindings {
+        let hovered = if self.screen == Screen::KeyBindings
+            && !self.applying
+            && !self.is_zero_fn_modal_open()
+        {
             self.key_bindings.hovered_key()
         } else {
             None
@@ -946,8 +970,8 @@ impl App {
             let binding = layers.binding(active_layer, key);
             let target_val = binding_summary(key, active_layer, &binding, self.store.macros(), s);
             let changes_val = format!(
-                "{} {} · {}/10 macros",
-                layers.override_count(),
+                "{} {} · {}/{MAX_MACRO_SLOTS} macros",
+                layers.custom_binding_count(),
                 s.keys_unit,
                 layers.used_macro_slot_count()
             );

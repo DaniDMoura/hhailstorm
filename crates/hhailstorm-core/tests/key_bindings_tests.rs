@@ -9,7 +9,7 @@ use hhailstorm_core::matrix::{
     MATRIX_SLOTS, PHYSICAL_KEYS, PhysicalKey, RESERVED_FN_KEY_COUNT, UNUSED_SLOTS,
 };
 use hhailstorm_core::protocol::{
-    KEYMAP_PACKETS_PER_LAYER, KEYMAP_TOTAL_PACKETS, Opcode, REPORT_LEN, VerifiedReport,
+    LAYER_PACKETS_PER_LAYER, LAYER_TOTAL_PACKETS, Opcode, REPORT_LEN, VerifiedReport,
     encode_layer_bindings,
 };
 use hhailstorm_core::storage::ProfileStore;
@@ -35,11 +35,11 @@ fn factory_default_layers_encode_20_exact_0x18_packets_with_abnt2_defaults_and_z
 {
     let layers = ProfileLayers::default();
     let packets = encode_layer_bindings(&layers).expect("default layers encode cleanly");
-    assert_eq!(packets.len(), KEYMAP_TOTAL_PACKETS);
+    assert_eq!(packets.len(), LAYER_TOTAL_PACKETS);
 
     // Check packet headers and trailing zero-padding for both Base (0x00) and FN (0x02)
-    for (layer_idx, expected_layer_byte) in [(0usize, 0x00u8), (KEYMAP_PACKETS_PER_LAYER, 0x02u8)] {
-        for n in 0..KEYMAP_PACKETS_PER_LAYER {
+    for (layer_idx, expected_layer_byte) in [(0usize, 0x00u8), (LAYER_PACKETS_PER_LAYER, 0x02u8)] {
+        for n in 0..LAYER_PACKETS_PER_LAYER {
             let report = &packets[layer_idx + n];
             assert_eq!(report.opcode(), Opcode::LayerBindings);
             let bytes = report.as_bytes();
@@ -243,16 +243,16 @@ fn all_eight_key_binding_categories_match_verified_0x18_wire_goldens() {
 
     // FN layer checks (packets 10..20)
     assert_eq!(
-        extract_entry(&packets, KEYMAP_PACKETS_PER_LAYER, PhysicalKey::W.pos()),
+        extract_entry(&packets, LAYER_PACKETS_PER_LAYER, PhysicalKey::W.pos()),
         [0x07, 0x13, 0x00, 0x00]
     );
     assert_eq!(
-        extract_entry(&packets, KEYMAP_PACKETS_PER_LAYER, PhysicalKey::L.pos()),
+        extract_entry(&packets, LAYER_PACKETS_PER_LAYER, PhysicalKey::L.pos()),
         [0x10, 0x0F, 0x01, 0x00] // L factory dec = 0x0F, slot 1
     );
     // Unbound key on FN layer retains its verified ABNT2 default
     assert_eq!(
-        extract_entry(&packets, KEYMAP_PACKETS_PER_LAYER, PhysicalKey::Slash.pos()),
+        extract_entry(&packets, LAYER_PACKETS_PER_LAYER, PhysicalKey::Slash.pos()),
         [0x00, 0x87, 0x00, 0x00]
     );
 }
@@ -265,9 +265,7 @@ fn all_15_witmod_media_actions_and_7_mouse_actions_encode_verified_wire_bytes() 
     ];
     for (&action, &code) in MediaAction::ALL.iter().zip(expected_codes.iter()) {
         assert_eq!(action.witmod_code(), code);
-        assert_eq!(MediaAction::from_witmod_code(code), Some(action));
     }
-    assert_eq!(MediaAction::from_witmod_code(0x21), None);
 
     assert_eq!(MouseAction::ALL.len(), 7);
     assert_eq!(
@@ -293,23 +291,45 @@ fn all_15_witmod_media_actions_and_7_mouse_actions_encode_verified_wire_bytes() 
 
 #[test]
 fn domain_enforces_combo_cap_fn_layer_rules_34_reserved_lockouts_and_macro_budget() {
-    // 0, 3+, duplicate, or non-modifier usages rejected
+    // 0, 3+, and duplicate modifiers rejected
     assert_eq!(
-        ComboModifiers::from_usages(&[]),
+        ComboModifiers::from_modifiers(&[]),
         Err(KeyBindingError::EmptyComboModifiers)
     );
     assert_eq!(
-        ComboModifiers::from_usages(&[0xE0, 0xE1, 0xE2]),
+        ComboModifiers::from_modifiers(&[
+            HidModifier::LeftCtrl,
+            HidModifier::LeftShift,
+            HidModifier::LeftAlt
+        ]),
         Err(KeyBindingError::TooManyModifiers { count: 3 })
     );
     assert_eq!(
-        ComboModifiers::from_usages(&[0xE0, 0xE0]),
+        ComboModifiers::two(HidModifier::LeftCtrl, HidModifier::LeftCtrl),
         Err(KeyBindingError::DuplicateModifier(HidModifier::LeftCtrl))
     );
-    assert_eq!(
-        ComboModifiers::from_usages(&[0x04]),
-        Err(KeyBindingError::InvalidModifierUsage(0x04))
+    // Deserializing unsorted combo modifiers or invalid layer bindings is rejected
+    assert!(serde_json::from_str::<ComboModifiers>(r#"["left_shift", "left_ctrl"]"#).is_err());
+    assert!(
+        serde_json::from_str::<ProfileLayers>(r#"{"base": {}, "fn": {"w": {"kind": "fn"}}}"#)
+            .is_err()
     );
+    assert!(
+        serde_json::from_str::<ProfileLayers>(
+            r#"{"base": {}, "fn": {"num_1": {"kind": "disabled"}}}"#
+        )
+        .is_err()
+    );
+    assert!(
+        serde_json::from_str::<ProfileLayers>(
+            r#"{"base": {"w": {"kind": "standard", "usage": 0}}, "fn": {}}"#
+        )
+        .is_err()
+    );
+    // Explicit default entries in JSON are stripped to keep sparse maps clean
+    let parsed: ProfileLayers =
+        serde_json::from_str(r#"{"base": {"tab": {"kind": "default"}}, "fn": {}}"#).unwrap();
+    assert!(parsed.base.is_empty());
 
     let mut layers = ProfileLayers::default();
 
@@ -474,4 +494,6 @@ fn hid_key_catalog_covers_abnt2_f24_numpad_navigation_and_search() {
     assert!(results.iter().any(|k| k.usage == 0x68));
     let cedilla = search_hid_keys("cedilha");
     assert!(cedilla.iter().any(|k| k.usage == 0x33));
+    let cedilla_lower = search_hid_keys("ç");
+    assert!(cedilla_lower.iter().any(|k| k.usage == 0x33));
 }

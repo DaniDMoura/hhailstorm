@@ -533,7 +533,7 @@ pub fn hid_usage_short_label(usage: u8) -> String {
 }
 
 pub fn search_hid_keys(query: &str) -> Vec<&'static HidKeyInfo> {
-    let needle = query.trim().to_ascii_lowercase();
+    let needle = query.trim().to_lowercase();
     if needle.is_empty() {
         return HID_KEY_CATALOG.iter().collect();
     }
@@ -541,8 +541,8 @@ pub fn search_hid_keys(query: &str) -> Vec<&'static HidKeyInfo> {
     HID_KEY_CATALOG
         .iter()
         .filter(|entry| {
-            entry.label.to_ascii_lowercase().contains(&needle)
-                || entry.short_label.to_ascii_lowercase().contains(&needle)
+            entry.label.to_lowercase().contains(&needle)
+                || entry.short_label.to_lowercase().contains(&needle)
                 || entry.search_aliases.contains(&needle)
                 || format!("0x{:02x}", entry.usage).contains(&needle)
         })

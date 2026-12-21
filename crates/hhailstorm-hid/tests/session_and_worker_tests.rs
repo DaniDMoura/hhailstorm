@@ -4,7 +4,7 @@ use hhailstorm_core::domain::{
     ColorMode, KeyBinding, Layer, Lighting, LightingEffect, MouseAction, Profile, RgbColor,
 };
 use hhailstorm_core::matrix::PhysicalKey;
-use hhailstorm_core::protocol::{KEYMAP_PACKETS_PER_LAYER, KEYMAP_TOTAL_PACKETS, Opcode};
+use hhailstorm_core::protocol::{LAYER_PACKETS_PER_LAYER, LAYER_TOTAL_PACKETS, Opcode};
 use hhailstorm_hid::mock::{MockHidTransport, MockHotplug, NoopClock};
 use hhailstorm_hid::session::KeyboardSession;
 use hhailstorm_hid::transport::{HardwareConnection, HidError, HidTransport, UdevDiagnostic};
@@ -403,7 +403,7 @@ fn mock_transport_respects_positive_timeout_invariant() {
 }
 
 #[test]
-fn apply_profile_writes_layer0_then_layer2_with_10ms_pacing_and_drains_20_queued_reports() {
+fn apply_profile_writes_base_then_fn_layer_with_10ms_pacing_and_drains_20_queued_reports() {
     let mock = MockHidTransport::connected_hailstorm("/dev/hidraw6");
     let observer = mock.observer();
     let clock = NoopClock::new(0x1234);
@@ -429,27 +429,27 @@ fn apply_profile_writes_layer0_then_layer2_with_10ms_pacing_and_drains_20_queued
     session.apply_profile(&profile).expect("apply_profile ok");
 
     let packets = observer.recorded_reports();
-    // 2 probe (0x0D, 0x0A) + 1 lighting (0x07) + 20 keymap (0x18)
-    assert_eq!(packets.len(), 2 + 1 + KEYMAP_TOTAL_PACKETS);
+    // 2 probe (0x0D, 0x0A) + 1 lighting (0x07) + 20 layer bindings (0x18)
+    assert_eq!(packets.len(), 2 + 1 + LAYER_TOTAL_PACKETS);
     assert_eq!(packets[2][1], Opcode::Lighting.wire_byte());
 
-    let keymap_pkts = &packets[3..];
-    assert_eq!(keymap_pkts.len(), KEYMAP_TOTAL_PACKETS);
-    for (i, pkt) in keymap_pkts.iter().enumerate() {
+    let layer_pkts = &packets[3..];
+    assert_eq!(layer_pkts.len(), LAYER_TOTAL_PACKETS);
+    for (i, pkt) in layer_pkts.iter().enumerate() {
         assert_eq!(pkt[0], 0x01);
         assert_eq!(pkt[1], Opcode::LayerBindings.wire_byte());
-        let expected_layer = if i < KEYMAP_PACKETS_PER_LAYER {
+        let expected_layer = if i < LAYER_PACKETS_PER_LAYER {
             0x00
         } else {
             0x02
         };
         assert_eq!(pkt[2], expected_layer);
-        assert_eq!(pkt[4], (i % KEYMAP_PACKETS_PER_LAYER) as u8);
+        assert_eq!(pkt[4], (i % LAYER_PACKETS_PER_LAYER) as u8);
     }
 
     // 30 ms after 0x07 + 20 x 10 ms pacing for 0x18
     let sleeps = clock.recorded_sleeps();
-    assert_eq!(sleeps.len(), 1 + KEYMAP_TOTAL_PACKETS);
+    assert_eq!(sleeps.len(), 1 + LAYER_TOTAL_PACKETS);
     assert_eq!(sleeps[0], Duration::from_millis(30));
     assert!(
         sleeps[1..].iter().all(|&d| d == Duration::from_millis(10)),
@@ -458,21 +458,21 @@ fn apply_profile_writes_layer0_then_layer2_with_10ms_pacing_and_drains_20_queued
 
     // Mandatory post-0x18 drain cleared all 20 simulated unread 0x18 input reports
     assert_eq!(observer.pending_stale_inputs_len(), 0);
-    assert_eq!(observer.total_drained_reports(), KEYMAP_TOTAL_PACKETS);
+    assert_eq!(observer.total_drained_reports(), LAYER_TOTAL_PACKETS);
 }
 
 #[test]
-fn apply_profile_closes_handle_on_mid_keymap_write_error() {
+fn apply_profile_closes_handle_on_mid_layer_write_error() {
     let mock = MockHidTransport::connected_hailstorm("/dev/hidraw6");
     let observer = mock.observer();
     let mut session = KeyboardSession::new(mock, NoopClock::new(0x0042));
     session.probe().expect("probe ok");
 
-    // Fail on the 5th write from now (0x07 + 4 keymap packets succeed, 5th fails)
+    // Fail on the 5th write from now (0x07 + 4 layer packets succeed, 5th fails)
     observer.fail_write_after(5, "EIO: disconnect mid-0x18");
     let err = session
         .apply_profile(&Profile::factory_default("Padrão"))
-        .expect_err("mid-keymap error must fail");
+        .expect_err("mid-layer error must fail");
     assert!(matches!(err, HidError::Io(_)));
     assert!(!observer.is_open(), "handle MUST close on mid-0x18 error");
 }
@@ -493,7 +493,7 @@ fn hardware_worker_applies_full_profile_and_drains_queued_0x18_reports() {
         ))
     ));
 
-    let mut profile = Profile::factory_default("Remap");
+    let mut profile = Profile::factory_default("KeyBindings");
     profile
         .layers
         .set_binding(Layer::Base, PhysicalKey::CapsLock, KeyBinding::Fn)
@@ -510,9 +510,9 @@ fn hardware_worker_applies_full_profile_and_drains_queued_0x18_reports() {
     );
 
     let packets = observer.recorded_reports();
-    assert_eq!(packets.len(), 2 + 1 + KEYMAP_TOTAL_PACKETS);
+    assert_eq!(packets.len(), 2 + 1 + LAYER_TOTAL_PACKETS);
     assert_eq!(observer.pending_stale_inputs_len(), 0);
-    assert_eq!(observer.total_drained_reports(), KEYMAP_TOTAL_PACKETS);
+    assert_eq!(observer.total_drained_reports(), LAYER_TOTAL_PACKETS);
 
     handle.shutdown();
 }
