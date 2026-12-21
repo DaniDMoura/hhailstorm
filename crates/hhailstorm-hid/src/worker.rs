@@ -34,6 +34,8 @@ pub enum HardwareCommand {
     CancelPreview,
     ApplyLighting(Lighting),
     RetryApplyLighting(Lighting),
+    FactoryReset,
+    RetryFactoryReset,
     Shutdown,
 }
 
@@ -44,6 +46,12 @@ pub enum HardwareEvent {
     ApplyStarted,
     ApplySucceeded,
     ApplyFailed {
+        message: String,
+        connection: HardwareConnection,
+    },
+    FactoryResetStarted,
+    FactoryResetSucceeded,
+    FactoryResetFailed {
         message: String,
         connection: HardwareConnection,
     },
@@ -123,6 +131,14 @@ impl HardwareHandle {
 
     pub fn retry_apply_lighting(&self, lighting: Lighting) {
         self.send(HardwareCommand::RetryApplyLighting(lighting));
+    }
+
+    pub fn factory_reset(&self) {
+        self.send(HardwareCommand::FactoryReset);
+    }
+
+    pub fn retry_factory_reset(&self) {
+        self.send(HardwareCommand::RetryFactoryReset);
     }
 
     pub fn shutdown(&self) {
@@ -334,6 +350,16 @@ impl<T: HidTransport, C: Clock> WorkerState<T, C> {
                     self.run_apply(&lighting, ApplyMode::ReprobeIfClosed);
                     true
                 }
+                HardwareCommand::FactoryReset => {
+                    self.pending_preview = None;
+                    self.run_factory_reset(ApplyMode::Direct);
+                    true
+                }
+                HardwareCommand::RetryFactoryReset => {
+                    self.pending_preview = None;
+                    self.run_factory_reset(ApplyMode::ReprobeIfClosed);
+                    true
+                }
                 HardwareCommand::Shutdown => {
                     self.pending_preview = None;
                     self.session.disconnect();
@@ -434,6 +460,43 @@ impl<T: HidTransport, C: Clock> WorkerState<T, C> {
                 let conn = connection_for_error(&err);
                 self.current_connection = conn.clone();
                 let _ = self.event_tx.send(HardwareEvent::ApplyFailed {
+                    message: err.to_string(),
+                    connection: conn,
+                });
+            }
+        }
+    }
+
+    fn run_factory_reset(&mut self, mode: ApplyMode) {
+        let _ = self.event_tx.send(HardwareEvent::FactoryResetStarted);
+
+        if mode == ApplyMode::ReprobeIfClosed && !self.session.is_open() {
+            match self.session.probe() {
+                Ok(info) => {
+                    let conn = HardwareConnection::Connected(info);
+                    self.current_connection = conn.clone();
+                    let _ = self.event_tx.send(HardwareEvent::ConnectionChanged(conn));
+                }
+                Err(err) => {
+                    let conn = connection_for_error(&err);
+                    self.current_connection = conn.clone();
+                    let _ = self.event_tx.send(HardwareEvent::FactoryResetFailed {
+                        message: err.to_string(),
+                        connection: conn,
+                    });
+                    return;
+                }
+            }
+        }
+
+        match self.session.factory_reset() {
+            Ok(()) => {
+                let _ = self.event_tx.send(HardwareEvent::FactoryResetSucceeded);
+            }
+            Err(err) => {
+                let conn = connection_for_error(&err);
+                self.current_connection = conn.clone();
+                let _ = self.event_tx.send(HardwareEvent::FactoryResetFailed {
                     message: err.to_string(),
                     connection: conn,
                 });

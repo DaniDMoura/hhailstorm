@@ -4,16 +4,26 @@
 //! with a closed `Opcode` variant (`0x07`, `0x09`, `0x0A`, `0x0D`, `0x18`, `0x19`), making
 //! unverified / MCU-hanging opcodes unrepresentable at compile time.
 
-use crate::domain::{Lighting, LightingEffect};
+use crate::domain::{Layer, Lighting, LightingEffect};
+use crate::matrix::{MATRIX_SLOTS, PHYSICAL_KEYS};
 
 pub const REPORT_LEN: usize = 64;
 pub const REPORT_ID: u8 = 0x01;
+pub const LAYER_PACKETS_PER_LAYER: usize = 10;
+pub const MACRO_SLOT_COUNT: u8 = 10;
+pub const MACRO_PACKETS_PER_SLOT: usize = 5;
 
 pub const VENDOR_ID: u16 = 0x4A4C;
 pub const PRODUCT_ID: u16 = 0xE987;
 pub const CONTROL_INTERFACE: i32 = 2;
 pub const CONTROL_USAGE_PAGE: u16 = 0xFF1B;
 pub const CONTROL_USAGE: u16 = 0x0091;
+
+const BASE_LAYER_WIRE_ID: u8 = 0x00;
+const FN_LAYER_WIRE_ID: u8 = 0x02;
+const LAYER_ENTRIES_PER_FULL_PACKET: usize = 14;
+const MACRO_FULL_PACKET_LEN: u8 = 0x3A;
+const MACRO_FINAL_PACKET_LEN: u8 = 0x18;
 
 /// Closed allowlist of live-verified wire opcodes on `MK69_JLRGB,1.04`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -110,6 +120,100 @@ pub fn encode_lighting(lighting: &Lighting, epoch_ms_low16: u16) -> VerifiedRepo
     buf[63] = ms_lo;
 
     VerifiedReport::new(Opcode::Lighting, buf)
+}
+
+/// Complete packet sequence for a software Factory Reset (`0x07` + 20× `0x18` + 50× `0x19`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FactoryResetPackets {
+    pub lighting: VerifiedReport,
+    pub layer_bindings: Vec<VerifiedReport>,
+    pub macro_clears: Vec<VerifiedReport>,
+}
+
+/// Encodes all 10 `0x18` packets for the factory default **Key Bindings** of a **Layer**.
+///
+/// Unbound **Physical Keys** carry their verified ABNT2 factory default HID usage
+/// (`[0x00, usage, 0x00, 0x00]`, or `[0x01, 0x00, 0x00, 0x00]` for `Fn`); all 63 unused
+/// matrix slots remain `[0x00, 0x00, 0x00, 0x00]`.
+pub fn encode_factory_layer(layer: Layer) -> [VerifiedReport; LAYER_PACKETS_PER_LAYER] {
+    let layer_byte = match layer {
+        Layer::Base => BASE_LAYER_WIRE_ID,
+        Layer::Fn => FN_LAYER_WIRE_ID,
+    };
+
+    let mut entries = [[0u8; 4]; MATRIX_SLOTS];
+    for meta in &PHYSICAL_KEYS {
+        entries[meta.pos as usize] = match meta.factory_hid_usage {
+            Some(usage) => [0x00, usage, 0x00, 0x00],
+            None => [0x01, 0x00, 0x00, 0x00],
+        };
+    }
+
+    std::array::from_fn(|pkt_idx| {
+        let start = pkt_idx * LAYER_ENTRIES_PER_FULL_PACKET;
+        let count = (MATRIX_SLOTS - start).min(LAYER_ENTRIES_PER_FULL_PACKET);
+        let len = (count * 4) as u8;
+
+        let mut buf = [0u8; REPORT_LEN];
+        buf[2] = layer_byte;
+        buf[3] = 0x00;
+        buf[4] = pkt_idx as u8;
+        buf[5] = len;
+
+        for (i, entry) in entries[start..start + count].iter().enumerate() {
+            let off = 6 + i * 4;
+            buf[off..off + 4].copy_from_slice(entry);
+        }
+
+        VerifiedReport::new(Opcode::LayerBindings, buf)
+    })
+}
+
+/// Encodes the 5 zero-payload `0x19` packets that clear a single onboard **Macro Slot** (`0..=9`).
+pub fn encode_macro_slot_clear(slot: u8) -> [VerifiedReport; MACRO_PACKETS_PER_SLOT] {
+    assert!(
+        slot < MACRO_SLOT_COUNT,
+        "macro slot {slot} out of range (0..{MACRO_SLOT_COUNT})"
+    );
+
+    std::array::from_fn(|pkt_idx| {
+        let mut buf = [0u8; REPORT_LEN];
+        buf[2] = slot;
+        buf[3] = 0x00;
+        buf[4] = pkt_idx as u8;
+        buf[5] = if pkt_idx + 1 < MACRO_PACKETS_PER_SLOT {
+            MACRO_FULL_PACKET_LEN
+        } else {
+            MACRO_FINAL_PACKET_LEN
+        };
+        VerifiedReport::new(Opcode::Macro, buf)
+    })
+}
+
+/// Encodes the complete verified software **Factory Reset** sequence:
+/// `0x07` (`Wave`) + 20× `0x18` (Base + FN factory layers) + 50× `0x19` (all 10 Macro Slots cleared).
+pub fn encode_factory_reset(epoch_ms_low16: u16) -> FactoryResetPackets {
+    let lighting = encode_lighting(&Lighting::factory_default(), epoch_ms_low16);
+
+    let mut layer_bindings = Vec::with_capacity(LAYER_PACKETS_PER_LAYER * 2);
+    layer_bindings.extend(encode_factory_layer(Layer::Base));
+    layer_bindings.extend(encode_factory_layer(Layer::Fn));
+
+    let mut macro_clears = Vec::with_capacity((MACRO_SLOT_COUNT as usize) * MACRO_PACKETS_PER_SLOT);
+    for slot in 0..MACRO_SLOT_COUNT {
+        macro_clears.extend(encode_macro_slot_clear(slot));
+    }
+
+    FactoryResetPackets {
+        lighting,
+        layer_bindings,
+        macro_clears,
+    }
+}
+
+/// Matches a verified `0x19` Macro ACK reply (`r.len() > 1 && r[1] == 0x19`).
+pub const fn is_macro_ack(report: &[u8]) -> bool {
+    report.len() > 1 && report[1] == Opcode::Macro.wire_byte()
 }
 
 /// Parsed response to a `0x0D` firmware info query.

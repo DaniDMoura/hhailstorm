@@ -398,3 +398,162 @@ fn mock_transport_respects_positive_timeout_invariant() {
         Err(HidError::InvalidTimeout(_))
     ));
 }
+
+#[test]
+fn factory_reset_writes_wave_20_layer_packets_drains_and_acks_50_macro_clears() {
+    let mock = MockHidTransport::connected_hailstorm("/dev/hidraw6");
+    let observer = mock.observer();
+    let clock = NoopClock::new(0xCAFE);
+
+    let mut session = KeyboardSession::new(mock, clock.clone());
+    session.probe().expect("probe succeeds");
+    let drains_after_probe = observer.drain_count();
+
+    session.factory_reset().expect("factory reset succeeds");
+
+    let reports = observer.recorded_reports();
+    // 2 probe (0x0D, 0x0A) + 1 lighting (0x07) + 20 layers (0x18) + 50 macro clears (0x19)
+    assert_eq!(reports.len(), 73);
+    let reset_packets = &reports[2..];
+
+    // Packet 0: 0x07 Wave baseline
+    assert_eq!(reset_packets[0][1], Opcode::Lighting.wire_byte());
+    assert_eq!(reset_packets[0][6], LightingEffect::Wave.wire_id());
+    assert_eq!(reset_packets[0][7], 3);
+    assert_eq!(reset_packets[0][8], 2);
+    assert_eq!(reset_packets[0][16], 1);
+    assert_eq!(&reset_packets[0][62..64], &[0xCA, 0xFE]);
+
+    // Packets 1..21: 10 Base (0x00) + 10 FN (0x02) 0x18 packets
+    for (i, pkt) in reset_packets[1..21].iter().enumerate() {
+        assert_eq!(pkt[1], Opcode::LayerBindings.wire_byte());
+        assert_eq!(pkt[2], if i < 10 { 0x00 } else { 0x02 });
+        assert_eq!(pkt[4], (i % 10) as u8);
+    }
+
+    // Packets 21..71: 50x 0x19 zero-clears (10 slots x 5 packets)
+    for (i, pkt) in reset_packets[21..71].iter().enumerate() {
+        assert_eq!(pkt[1], Opcode::Macro.wire_byte());
+        assert_eq!(pkt[2], (i / 5) as u8);
+        assert_eq!(pkt[4], (i % 5) as u8);
+        assert!(pkt[6..].iter().all(|&b| b == 0));
+    }
+
+    // Post-0x18 drain + per-0x19 drains happened (all 20 queued 0x18 reports were cleared)
+    assert!(observer.drain_count() >= drains_after_probe + 51);
+    assert!(observer.is_open());
+
+    // Exact pacing: 1x 30 ms after 0x07, then 20x 10 ms after each 0x18
+    let sleeps = clock.recorded_sleeps();
+    assert_eq!(sleeps.len(), 21);
+    assert_eq!(sleeps[0], Duration::from_millis(30));
+    assert!(sleeps[1..].iter().all(|&d| d == Duration::from_millis(10)));
+}
+
+#[test]
+fn factory_reset_retries_missed_0x19_ack_and_closes_handle_on_exhaustion() {
+    // Succeeds when 3 ACKs are dropped (4th attempt ACKs)
+    let mock = MockHidTransport::connected_hailstorm("/dev/hidraw6");
+    let observer = mock.observer();
+    let mut session = KeyboardSession::new(mock, NoopClock::new(0x0001));
+    session.probe().expect("probe ok");
+    observer.drop_next_macro_acks(3);
+    session
+        .factory_reset()
+        .expect("4th attempt should succeed after 3 dropped ACKs");
+    // 2 probe + 1 lighting + 20 layers + 50 macro clears + 3 retries = 76
+    assert_eq!(observer.recorded_reports().len(), 76);
+    assert!(observer.is_open());
+
+    // Fails loud and immediately closes handle when 4 consecutive ACKs are missed
+    let mock2 = MockHidTransport::connected_hailstorm("/dev/hidraw6");
+    let observer2 = mock2.observer();
+    let mut session2 = KeyboardSession::new(mock2, NoopClock::new(0x0001));
+    session2.probe().expect("probe ok");
+    observer2.drop_next_macro_acks(4);
+    let err = session2
+        .factory_reset()
+        .expect_err("4 missed ACKs must return Timeout");
+    assert!(matches!(
+        err,
+        HidError::Timeout {
+            opcode: Opcode::Macro
+        }
+    ));
+    assert!(
+        !observer2.is_open(),
+        "handle MUST be closed after 0x19 ACK timeout"
+    );
+}
+
+#[test]
+fn hardware_worker_factory_reset_cancels_preview_and_retries_after_failure() {
+    let mock = MockHidTransport::connected_hailstorm("/dev/hidraw6");
+    let observer = mock.observer();
+    let clock = NoopClock::new(0x4455);
+    let (hotplug, _hp_ctrl) = MockHotplug::new();
+    let handle = HardwareWorker::spawn(mock, clock.clone(), hotplug);
+
+    handle.probe();
+    assert!(matches!(
+        handle.recv_event_timeout(Duration::from_secs(2)),
+        Some(HardwareEvent::ConnectionChanged(
+            HardwareConnection::Connected(_)
+        ))
+    ));
+
+    // Queue a debounced preview, then trigger Factory Reset
+    let mut queued = Lighting::factory_default();
+    queued.brightness = 1;
+    handle.preview_lighting(queued, PreviewMode::Debounced);
+    handle.factory_reset();
+
+    assert_eq!(
+        handle.recv_event_timeout(Duration::from_secs(2)),
+        Some(HardwareEvent::FactoryResetStarted)
+    );
+    assert_eq!(
+        handle.recv_event_timeout(Duration::from_secs(2)),
+        Some(HardwareEvent::FactoryResetSucceeded)
+    );
+
+    // Advancing clock must NOT fire the cancelled preview
+    clock.advance(Duration::from_millis(200));
+    assert_eq!(handle.recv_event_timeout(Duration::from_millis(30)), None);
+    assert_eq!(observer.recorded_reports().len(), 73);
+
+    // Mid-reset failure closes handle; retry_factory_reset re-probes and succeeds
+    observer.fail_next_write("EIO: reset interrupted");
+    handle.factory_reset();
+    assert_eq!(
+        handle.recv_event_timeout(Duration::from_secs(2)),
+        Some(HardwareEvent::FactoryResetStarted)
+    );
+    assert!(matches!(
+        handle.recv_event_timeout(Duration::from_secs(2)),
+        Some(HardwareEvent::FactoryResetFailed {
+            connection: HardwareConnection::Disconnected,
+            ..
+        })
+    ));
+    assert!(!observer.is_open());
+
+    handle.retry_factory_reset();
+    assert_eq!(
+        handle.recv_event_timeout(Duration::from_secs(2)),
+        Some(HardwareEvent::FactoryResetStarted)
+    );
+    assert!(matches!(
+        handle.recv_event_timeout(Duration::from_secs(2)),
+        Some(HardwareEvent::ConnectionChanged(
+            HardwareConnection::Connected(_)
+        ))
+    ));
+    assert_eq!(
+        handle.recv_event_timeout(Duration::from_secs(2)),
+        Some(HardwareEvent::FactoryResetSucceeded)
+    );
+    assert!(observer.is_open());
+
+    handle.shutdown();
+}

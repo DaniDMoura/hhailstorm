@@ -4,7 +4,7 @@ use hhailstorm_core::domain::{
     ColorMode, Draft, Lighting, LightingEffect, Locale, MAX_BRIGHTNESS, MAX_SPEED, SyncState,
 };
 use hhailstorm_core::storage::ProfileStore;
-use hhailstorm_hid::transport::HardwareConnection;
+use hhailstorm_hid::transport::{HardwareConnection, udev_setup_command};
 use hhailstorm_hid::worker::{HardwareEvent, HardwareHandle, PreviewMode};
 use iced::clipboard;
 use iced::keyboard::{self, Key, Modifiers, key::Named};
@@ -17,6 +17,7 @@ use iced::{Alignment, Color, Element, Fill, Length, Padding, Subscription, Task,
 use crate::assets::{APP_VERSION, STAGE_PHOTO_PNG};
 use crate::color_picker::{self, ColorPickerEvent, ColorPickerLabels, ColorPickerState};
 use crate::i18n::Strings;
+use crate::settings::{self, GraphicsBackend, SettingsViewData};
 use crate::stage::{
     KeyOverlay, StageCanvas, StageEvent, StageInteractionMode, StageSelection, empty_overlays,
     preview_colors,
@@ -76,6 +77,12 @@ enum ApplyStrategy {
     Retry,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FailedHardwareOp {
+    ApplyLighting,
+    FactoryReset,
+}
+
 #[derive(Debug, Clone)]
 pub enum Message {
     SelectScreen(Screen),
@@ -91,6 +98,14 @@ pub enum Message {
     RetryApply,
     CopyUdevCommand,
     RecheckHardware,
+    ToggleUdevDetails,
+    SetLivePreviewEnabled(bool),
+    SetLocale(Locale),
+    CopyConfigPath,
+    RequestFactoryReset,
+    CancelFactoryReset,
+    ConfirmFactoryReset,
+    RendererDetected(GraphicsBackend),
     Shortcut(Shortcut),
     HardwareEvent(HardwareEvent),
     StageEvent(StageEvent),
@@ -105,12 +120,18 @@ pub struct App {
     sync_state: SyncState,
     locale: Locale,
     screen: Screen,
+    renderer_backend: GraphicsBackend,
     applying: bool,
+    factory_resetting: bool,
+    confirm_factory_reset: bool,
     pending_apply_lighting: Option<Lighting>,
     last_applied_lighting: Option<Lighting>,
     apply_error: Option<String>,
+    failed_operation: Option<FailedHardwareOp>,
     storage_error: Option<String>,
     udev_command_copied: bool,
+    udev_command_expanded: bool,
+    config_path_copied: bool,
     photo_handle: image::Handle,
     lighting_color_picker: ColorPickerState,
     stage_selection: StageSelection,
@@ -132,17 +153,28 @@ impl App {
             sync_state: SyncState::Disconnected,
             locale,
             screen: Screen::Lighting,
+            renderer_backend: GraphicsBackend::detect_from_env(),
             applying: false,
+            factory_resetting: false,
+            confirm_factory_reset: false,
             pending_apply_lighting: None,
             last_applied_lighting: None,
             apply_error: None,
+            failed_operation: None,
             storage_error: None,
             udev_command_copied: false,
+            udev_command_expanded: false,
+            config_path_copied: false,
             photo_handle: image::Handle::from_bytes(STAGE_PHOTO_PNG),
             lighting_color_picker: ColorPickerState::new(initial_color, false),
             stage_selection: StageSelection::new(),
             stage_overlays: empty_overlays(),
         }
+    }
+
+    pub fn with_renderer_backend(mut self, backend: GraphicsBackend) -> Self {
+        self.renderer_backend = backend;
+        self
     }
 
     pub fn title(&self) -> String {
@@ -173,6 +205,10 @@ impl App {
         self.applying
     }
 
+    pub fn is_factory_reset_modal_open(&self) -> bool {
+        self.confirm_factory_reset
+    }
+
     pub fn error_banner(&self) -> Option<&str> {
         self.apply_error
             .as_deref()
@@ -187,14 +223,18 @@ impl App {
         self.lighting_color_picker.is_expanded()
     }
 
+    fn is_busy(&self) -> bool {
+        self.applying || self.factory_resetting
+    }
+
     fn can_apply(&self) -> bool {
-        matches!(self.connection, HardwareConnection::Connected(_)) && !self.applying
+        matches!(self.connection, HardwareConnection::Connected(_)) && !self.is_busy()
     }
 
     fn can_live_preview(&self) -> bool {
         self.store.state().live_preview_enabled
             && matches!(self.connection, HardwareConnection::Connected(_))
-            && !self.applying
+            && !self.is_busy()
     }
 
     fn send_live_preview(&self, mode: PreviewMode) {
@@ -236,6 +276,7 @@ impl App {
         if self.persist_draft() {
             self.applying = true;
             self.apply_error = None;
+            self.failed_operation = None;
             let lighting = self.draft.working().lighting.clone();
             self.pending_apply_lighting = Some(lighting.clone());
             match strategy {
@@ -245,16 +286,45 @@ impl App {
         }
     }
 
+    fn start_factory_reset(&mut self, strategy: ApplyStrategy) {
+        // Software Factory Reset writes verified defaults to the Keyboard ONLY;
+        // host Profiles, Macro Library, and state.json remain completely untouched.
+        self.confirm_factory_reset = false;
+        self.factory_resetting = true;
+        self.apply_error = None;
+        self.failed_operation = None;
+        match strategy {
+            ApplyStrategy::Direct => self.hardware.factory_reset(),
+            ApplyStrategy::Retry => self.hardware.retry_factory_reset(),
+        }
+    }
+
+    fn last_applied_summary(&self) -> String {
+        let Some(last) = self.store.state().last_applied.as_ref() else {
+            return "—".to_string();
+        };
+        match self
+            .store
+            .profiles()
+            .iter()
+            .find(|p| p.id == last.profile_id)
+        {
+            Some(profile) => format!("{} · {}", profile.name, last.applied_at),
+            None => last.applied_at.clone(),
+        }
+    }
+
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::SelectScreen(screen) => {
-                if !self.applying {
+                if !self.is_busy() && !self.confirm_factory_reset {
                     self.screen = screen;
+                    self.config_path_copied = false;
                     let _ = self.lighting_color_picker.collapse();
                 }
             }
             Message::SelectEffect(effect) => {
-                if !self.applying && self.draft.working().lighting.effect != effect {
+                if !self.is_busy() && self.draft.working().lighting.effect != effect {
                     self.draft.working_mut().lighting.effect = effect;
                     let lighting = &self.draft.working().lighting;
                     if !lighting.effect.supports_fixed_color() || lighting.effective_colourful() {
@@ -265,7 +335,7 @@ impl App {
                 }
             }
             Message::SelectColorMode(mode) => {
-                if !self.applying
+                if !self.is_busy()
                     && self.draft.working().lighting.effect.supports_color_mode()
                     && self.draft.working().lighting.color_mode != mode
                 {
@@ -278,7 +348,7 @@ impl App {
                 }
             }
             Message::ColorPicker(ev) => {
-                if !self.applying
+                if !self.is_busy()
                     && let Some(color) = self.lighting_color_picker.update(ev)
                     && self.draft.working().lighting.color != color
                 {
@@ -288,7 +358,7 @@ impl App {
                 }
             }
             Message::ToggleLedPower(on) => {
-                if !self.applying && self.draft.working().lighting.is_led_on() != on {
+                if !self.is_busy() && self.draft.working().lighting.is_led_on() != on {
                     self.draft.set_led_power(on);
                     self.refresh_sync_after_lighting_edit();
                     self.send_live_preview(PreviewMode::Immediate);
@@ -296,7 +366,7 @@ impl App {
             }
             Message::SetBrightness(bright) => {
                 let clamped = bright.min(MAX_BRIGHTNESS);
-                if !self.applying && self.draft.working().lighting.brightness != clamped {
+                if !self.is_busy() && self.draft.working().lighting.brightness != clamped {
                     self.draft.set_brightness(clamped);
                     self.refresh_sync_after_lighting_edit();
                     self.send_live_preview(PreviewMode::Debounced);
@@ -304,7 +374,7 @@ impl App {
             }
             Message::SetSpeed(speed) => {
                 let clamped = speed.min(MAX_SPEED);
-                if !self.applying
+                if !self.is_busy()
                     && self.draft.working().lighting.effect.supports_speed()
                     && self.draft.working().lighting.speed != clamped
                 {
@@ -314,7 +384,7 @@ impl App {
                 }
             }
             Message::DiscardDraft => {
-                if !self.applying && self.draft.is_dirty() {
+                if !self.is_busy() && self.draft.is_dirty() {
                     let lighting_changed =
                         self.draft.working().lighting != self.draft.saved().lighting;
                     self.draft.discard();
@@ -333,7 +403,7 @@ impl App {
                 }
             }
             Message::SaveDraft => {
-                if !self.applying && self.draft.is_dirty() {
+                if !self.is_busy() && self.draft.is_dirty() {
                     let _ = self.persist_draft();
                 }
             }
@@ -343,30 +413,94 @@ impl App {
                 }
             }
             Message::RetryApply => {
-                if !self.applying {
-                    self.start_apply(ApplyStrategy::Retry);
+                if !self.is_busy() {
+                    match self.failed_operation {
+                        Some(FailedHardwareOp::FactoryReset) => {
+                            self.start_factory_reset(ApplyStrategy::Retry);
+                        }
+                        _ => self.start_apply(ApplyStrategy::Retry),
+                    }
                 }
             }
             Message::CopyUdevCommand => {
-                if let HardwareConnection::PermissionDenied(diag) = &self.connection {
-                    self.udev_command_copied = true;
-                    return clipboard::write(diag.setup_command());
-                }
+                let cmd = match &self.connection {
+                    HardwareConnection::PermissionDenied(diag) => diag.setup_command(),
+                    _ => udev_setup_command(),
+                };
+                self.udev_command_copied = true;
+                return clipboard::write(cmd);
             }
             Message::RecheckHardware => {
-                if !self.applying {
+                if !self.is_busy() {
                     self.udev_command_copied = false;
                     self.hardware.probe();
                 }
             }
+            Message::ToggleUdevDetails => {
+                self.udev_command_expanded = !self.udev_command_expanded;
+            }
+            Message::SetLivePreviewEnabled(enabled) => {
+                if !self.is_busy() && self.store.state().live_preview_enabled != enabled {
+                    match self.store.set_live_preview_enabled(enabled) {
+                        Ok(()) => {
+                            self.storage_error = None;
+                            if !enabled {
+                                self.hardware.cancel_preview();
+                            }
+                        }
+                        Err(err) => {
+                            self.storage_error = Some(err.to_string());
+                        }
+                    }
+                }
+            }
+            Message::SetLocale(locale) => {
+                if !self.is_busy() && self.locale != locale {
+                    self.locale = locale;
+                    match self.store.set_locale(Some(locale)) {
+                        Ok(()) => self.storage_error = None,
+                        Err(err) => self.storage_error = Some(err.to_string()),
+                    }
+                }
+            }
+            Message::CopyConfigPath => {
+                self.config_path_copied = true;
+                return clipboard::write(self.store.root().display().to_string());
+            }
+            Message::RequestFactoryReset => {
+                if self.can_apply() {
+                    self.confirm_factory_reset = true;
+                }
+            }
+            Message::CancelFactoryReset => {
+                self.confirm_factory_reset = false;
+            }
+            Message::ConfirmFactoryReset => {
+                if self.confirm_factory_reset && self.can_apply() {
+                    self.start_factory_reset(ApplyStrategy::Direct);
+                } else {
+                    self.confirm_factory_reset = false;
+                }
+            }
+            Message::RendererDetected(backend) => {
+                self.renderer_backend = backend;
+            }
             Message::Shortcut(Shortcut::Save) => {
-                return self.update(Message::SaveDraft);
+                if !self.confirm_factory_reset {
+                    return self.update(Message::SaveDraft);
+                }
             }
             Message::Shortcut(Shortcut::Apply) => {
-                return self.update(Message::ApplyToKeyboard);
+                if !self.confirm_factory_reset {
+                    return self.update(Message::ApplyToKeyboard);
+                }
             }
             Message::Shortcut(Shortcut::Escape) => {
-                let _ = self.lighting_color_picker.collapse();
+                if self.confirm_factory_reset {
+                    self.confirm_factory_reset = false;
+                } else {
+                    let _ = self.lighting_color_picker.collapse();
+                }
             }
             Message::HardwareEvent(event) => match event {
                 HardwareEvent::ConnectionChanged(conn) => {
@@ -382,6 +516,8 @@ impl App {
                         | HardwareConnection::PermissionDenied(_) => {
                             self.sync_state = SyncState::Disconnected;
                             self.applying = false;
+                            self.factory_resetting = false;
+                            self.confirm_factory_reset = false;
                             self.pending_apply_lighting = None;
                             self.last_applied_lighting = None;
                         }
@@ -400,6 +536,7 @@ impl App {
                         .or_else(|| Some(self.draft.working().lighting.clone()));
                     self.sync_state = SyncState::Synced;
                     self.apply_error = None;
+                    self.failed_operation = None;
                     let profile_id = self.draft.working().id;
                     if let Err(err) = self.store.record_applied(profile_id, utc_iso8601_now()) {
                         self.storage_error = Some(err.to_string());
@@ -419,22 +556,60 @@ impl App {
                     };
                     // When EACCES is active, the dedicated udev banner takes precedence over a
                     // duplicate Apply failure banner in the shared inline slot.
-                    self.apply_error =
-                        if matches!(self.connection, HardwareConnection::PermissionDenied(_)) {
-                            None
-                        } else {
-                            Some(message)
-                        };
+                    if matches!(self.connection, HardwareConnection::PermissionDenied(_)) {
+                        self.apply_error = None;
+                        self.failed_operation = None;
+                    } else {
+                        self.apply_error = Some(message);
+                        self.failed_operation = Some(FailedHardwareOp::ApplyLighting);
+                    }
+                }
+                HardwareEvent::FactoryResetStarted => {
+                    self.factory_resetting = true;
+                }
+                HardwareEvent::FactoryResetSucceeded => {
+                    self.factory_resetting = false;
+                    self.last_applied_lighting = None;
+                    self.sync_state = SyncState::OutOfSync;
+                    self.apply_error = None;
+                    self.failed_operation = None;
+                }
+                HardwareEvent::FactoryResetFailed {
+                    message,
+                    connection,
+                } => {
+                    self.factory_resetting = false;
+                    self.last_applied_lighting = None;
+                    self.connection = connection;
+                    self.sync_state = match self.connection {
+                        HardwareConnection::Connected(_) => SyncState::Unknown,
+                        _ => SyncState::Disconnected,
+                    };
+                    if matches!(self.connection, HardwareConnection::PermissionDenied(_)) {
+                        self.apply_error = None;
+                        self.failed_operation = None;
+                    } else {
+                        self.apply_error = Some(message);
+                        self.failed_operation = Some(FailedHardwareOp::FactoryReset);
+                    }
                 }
             },
             Message::StageEvent(StageEvent::StageClicked) => {
-                if !self.applying {
+                if !self.is_busy() && self.screen == Screen::Lighting {
                     self.screen = Screen::PerKeyRgb;
                 }
+            }
+            Message::StageEvent(StageEvent::RendererDetected { is_tiny_skia }) => {
+                self.renderer_backend = if is_tiny_skia {
+                    GraphicsBackend::TinySkia
+                } else {
+                    GraphicsBackend::Wgpu
+                };
             }
             Message::StageEvent(_) => {}
             Message::DismissBanner => {
                 self.apply_error = None;
+                self.failed_operation = None;
                 self.storage_error = None;
             }
         }
@@ -484,12 +659,21 @@ impl App {
             .width(Fill)
             .height(Fill);
 
-        container(layout)
+        let base: Element<'_, Message> = container(layout)
             .padding(14)
             .width(Fill)
             .height(Fill)
             .style(theme::shell_container)
-            .into()
+            .into();
+
+        if self.confirm_factory_reset {
+            stack![base, settings::view_factory_reset_modal(s)]
+                .width(Fill)
+                .height(Fill)
+                .into()
+        } else {
+            base
+        }
     }
 
     fn view_sidebar(&self, s: Strings) -> Element<'_, Message> {
@@ -525,7 +709,7 @@ impl App {
                 .width(Fill)
                 .padding(Padding::from([9, 12]))
                 .style(theme::nav_button(active));
-            if !self.applying {
+            if !self.is_busy() {
                 btn = btn.on_press(Message::SelectScreen(screen));
             }
             nav_col = nav_col.push(btn);
@@ -610,7 +794,7 @@ impl App {
             StatusPillKind::Synced => (STATUS_SYNCED, s.status_synced),
         };
 
-        let status_pill_el = container(
+        let status_pill_content = container(
             row![
                 text("●").size(10).color(pill_color),
                 text(pill_label)
@@ -623,6 +807,19 @@ impl App {
         )
         .padding(Padding::from([6, 12]))
         .style(theme::pill_container);
+
+        let status_pill_el: Element<'_, Message> = if pill_kind == StatusPillKind::PermissionDenied
+            && !self.is_busy()
+            && self.screen != Screen::Settings
+        {
+            button(status_pill_content)
+                .padding(0)
+                .style(button::text)
+                .on_press(Message::SelectScreen(Screen::Settings))
+                .into()
+        } else {
+            status_pill_content.into()
+        };
 
         let header_pill_text = s.header_pill(&self.draft.working().name, self.draft.is_dirty());
         let hardware_pill = container(
@@ -654,8 +851,8 @@ impl App {
 
             let mut recheck_btn = button(text(s.udev_recheck).size(11).font(FONT_UI_MEDIUM))
                 .padding(Padding::from([5, 10]))
-                .style(theme::secondary_button(!self.applying));
-            if !self.applying {
+                .style(theme::secondary_button(!self.is_busy()));
+            if !self.is_busy() {
                 recheck_btn = recheck_btn.on_press(Message::RecheckHardware);
             }
 
@@ -690,16 +887,18 @@ impl App {
         if let Some(err) = &self.apply_error {
             let mut retry_btn = button(text(s.action_retry).size(11).font(FONT_UI_MEDIUM))
                 .padding(Padding::from([5, 10]))
-                .style(theme::secondary_button(!self.applying));
-            if !self.applying {
+                .style(theme::secondary_button(!self.is_busy()));
+            if !self.is_busy() {
                 retry_btn = retry_btn.on_press(Message::RetryApply);
             }
+            let prefix = match self.failed_operation {
+                Some(FailedHardwareOp::FactoryReset) => s.factory_reset_failed_prefix,
+                _ => s.apply_failed_prefix,
+            };
 
             let banner = container(
                 row![
-                    text(format!("{} {err}", s.apply_failed_prefix))
-                        .size(12)
-                        .color(STATUS_ERROR),
+                    text(format!("{prefix} {err}")).size(12).color(STATUS_ERROR),
                     space::horizontal(),
                     retry_btn,
                     button(text(s.dismiss).size(11))
@@ -737,7 +936,7 @@ impl App {
 
         // Photo-overlay keyboard stage (WGSL shader + automatic tiny-skia CPU fallback)
         let (colors, brightness) = preview_colors(&self.draft.working().lighting);
-        let stage_mode = if !self.applying
+        let stage_mode = if !self.is_busy()
             && self.screen == Screen::Lighting
             && self.draft.working().lighting.effect == LightingEffect::Custom
         {
@@ -779,6 +978,15 @@ impl App {
     }
 
     fn view_telemetry_cards(&self, s: Strings) -> Element<'_, Message> {
+        if self.screen == Screen::Settings {
+            return settings::view_telemetry_cards(
+                s,
+                &self.connection,
+                self.renderer_backend,
+                self.store.state().live_preview_enabled,
+            );
+        }
+
         let lighting = &self.draft.working().lighting;
         let effect_val = s.effect_name(lighting.effect).to_string();
         let color_val = if lighting.effect == LightingEffect::Custom {
@@ -803,6 +1011,27 @@ impl App {
     }
 
     fn view_inspector(&self, s: Strings) -> Element<'_, Message> {
+        if self.screen == Screen::Settings {
+            return settings::view_inspector(
+                s,
+                SettingsViewData {
+                    connection: &self.connection,
+                    sync_state: self.sync_state,
+                    locale: self.locale,
+                    live_preview_enabled: self.store.state().live_preview_enabled,
+                    config_dir: self.store.root().display().to_string(),
+                    last_applied_summary: self.last_applied_summary(),
+                    renderer_backend: self.renderer_backend,
+                    locked: self.is_busy(),
+                    factory_resetting: self.factory_resetting,
+                    can_factory_reset: self.can_apply(),
+                    udev_command_copied: self.udev_command_copied,
+                    udev_command_expanded: self.udev_command_expanded,
+                    config_path_copied: self.config_path_copied,
+                },
+            );
+        }
+
         if self.screen != Screen::Lighting {
             let title = match self.screen {
                 Screen::Lighting => s.nav_lighting,
@@ -827,7 +1056,7 @@ impl App {
         }
 
         let lighting = &self.draft.working().lighting;
-        let locked = self.applying;
+        let locked = self.is_busy();
 
         // 1. Header + global LED power switch (mapped to bright = 0)
         let mut power_toggle = toggler(lighting.is_led_on())

@@ -6,14 +6,18 @@ use std::time::Duration;
 
 use hhailstorm_core::domain::Lighting;
 use hhailstorm_core::protocol::{
-    EffectsCapabilities, FirmwareInfo, VerifiedReport, encode_effects_query, encode_firmware_query,
-    encode_lighting, parse_effects_reply, parse_firmware_reply,
+    EffectsCapabilities, FirmwareInfo, Opcode, VerifiedReport, encode_effects_query,
+    encode_factory_reset, encode_firmware_query, encode_lighting, is_macro_ack,
+    parse_effects_reply, parse_firmware_reply,
 };
 
 use crate::transport::{Clock, DeviceInfo, HidError, HidTransport, MAX_READ_TIMEOUT};
 
 const MAX_QUERY_READ_ATTEMPTS: usize = 4;
 const POST_LIGHTING_SLEEP: Duration = Duration::from_millis(30);
+const KEYMAP_PACKET_SLEEP: Duration = Duration::from_millis(10);
+const MACRO_ACK_TIMEOUT: Duration = Duration::from_millis(100);
+const MACRO_ACK_MAX_ATTEMPTS: usize = 4;
 
 pub struct KeyboardSession<T: HidTransport, C: Clock> {
     transport: T,
@@ -64,6 +68,60 @@ impl<T: HidTransport, C: Clock> KeyboardSession<T, C> {
         self.write_lighting_report(lighting)?;
         self.clock.sleep(POST_LIGHTING_SLEEP);
         Ok(())
+    }
+
+    /// Writes the complete verified software **Factory Reset** baseline to the **Keyboard**:
+    /// `0x07` (`Wave`) → 30 ms sleep → 20× `0x18` (Base + FN factory layers, 10 ms pacing)
+    /// → mandatory input drain → 50× `0x19` zero-clears for all 10 **Macro Slots** with
+    /// 4-retry `100 ms` `r[1] == 0x19` ACK validation.
+    pub fn factory_reset(&mut self) -> Result<(), HidError> {
+        if !self.transport.is_open() {
+            return Err(HidError::Disconnected);
+        }
+
+        let packets = encode_factory_reset(self.clock.epoch_ms_low16());
+        let result = (|| -> Result<(), HidError> {
+            self.transport.write_report(&packets.lighting)?;
+            self.clock.sleep(POST_LIGHTING_SLEEP);
+
+            for report in &packets.layer_bindings {
+                self.transport.write_report(report)?;
+                self.clock.sleep(KEYMAP_PACKET_SLEEP);
+            }
+
+            // Mandatory drain after 20× 0x18 packets before any 0x19 ACK exchange.
+            self.transport.drain_input()?;
+
+            for report in &packets.macro_clears {
+                self.write_macro_packet_with_ack(report)?;
+            }
+
+            Ok(())
+        })();
+
+        if result.is_err() {
+            self.transport.close();
+        }
+        result
+    }
+
+    fn write_macro_packet_with_ack(&mut self, report: &VerifiedReport) -> Result<(), HidError> {
+        for _ in 0..MACRO_ACK_MAX_ATTEMPTS {
+            self.transport.drain_input()?;
+            self.transport.write_report(report)?;
+
+            for _ in 0..MAX_QUERY_READ_ATTEMPTS {
+                match self.transport.read_report(MACRO_ACK_TIMEOUT)? {
+                    Some(raw) if is_macro_ack(&raw) => return Ok(()),
+                    Some(_) => continue,
+                    None => break,
+                }
+            }
+        }
+
+        Err(HidError::Timeout {
+            opcode: Opcode::Macro,
+        })
     }
 
     fn write_lighting_report(&mut self, lighting: &Lighting) -> Result<(), HidError> {

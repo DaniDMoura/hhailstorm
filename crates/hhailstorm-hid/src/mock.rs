@@ -31,6 +31,7 @@ struct MockState {
     pending_reads: VecDeque<Result<Option<[u8; REPORT_LEN]>, String>>,
     recorded_reports: Vec<[u8; REPORT_LEN]>,
     next_write_error: Option<String>,
+    drop_macro_acks: usize,
     auto_reply_hailstorm: bool,
     firmware_csv: String,
 }
@@ -64,6 +65,10 @@ impl MockObserver {
 
     pub fn fail_next_write(&self, message: impl Into<String>) {
         self.state.lock().unwrap().next_write_error = Some(message.into());
+    }
+
+    pub fn drop_next_macro_acks(&self, count: usize) {
+        self.state.lock().unwrap().drop_macro_acks = count;
     }
 
     pub fn set_connected(&self, path: impl Into<String>) {
@@ -105,6 +110,7 @@ impl MockHidTransport {
                 pending_reads: VecDeque::new(),
                 recorded_reports: Vec::new(),
                 next_write_error: None,
+                drop_macro_acks: 0,
                 auto_reply_hailstorm,
                 firmware_csv: DEFAULT_FIRMWARE_CSV.to_string(),
             })),
@@ -187,6 +193,23 @@ impl HidTransport for MockHidTransport {
                     ];
                     reply[6..6 + payload.len()].copy_from_slice(&payload);
                     st.pending_reads.push_back(Ok(Some(reply)));
+                }
+                Opcode::LayerBindings => {
+                    // Physical hardware queues one unread input report per 0x18 packet.
+                    let mut queued = [0u8; REPORT_LEN];
+                    queued[0] = 0x01;
+                    queued[1] = Opcode::LayerBindings.wire_byte();
+                    st.stale_inputs.push_back(queued);
+                }
+                Opcode::Macro => {
+                    if st.drop_macro_acks > 0 {
+                        st.drop_macro_acks -= 1;
+                    } else {
+                        let mut ack = [0u8; REPORT_LEN];
+                        ack[0] = 0x01;
+                        ack[1] = Opcode::Macro.wire_byte();
+                        st.pending_reads.push_back(Ok(Some(ack)));
+                    }
                 }
                 _ => {}
             }
