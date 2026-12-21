@@ -183,7 +183,7 @@ fn preview_colors_covers_all_15_effects_brightness_zero_and_per_key_unlit() {
     assert_eq!(bright, 0.0);
     assert!(colors.iter().all(Option::is_none));
 
-    // Static => uniform base color
+    // Static => uniform base color, and #000000 renders unlit None
     let mut static_l = Lighting::factory_default();
     static_l.effect = LightingEffect::Static;
     static_l.color = base_rgb;
@@ -194,6 +194,13 @@ fn preview_colors_covers_all_15_effects_brightness_zero_and_per_key_unlit() {
         colors
             .iter()
             .all(|c| *c == Some(Color::from_rgb8(0x38, 0xBD, 0xF8)))
+    );
+
+    static_l.color = RgbColor::new(0, 0, 0);
+    let (black_static, _) = preview_colors(&static_l);
+    assert!(
+        black_static.iter().all(Option::is_none),
+        "#000000 in Static mode must render unlit white keycaps"
     );
 
     // All 13 animated effects: Fixed => uniform color, Rainbow => horizontal gradient

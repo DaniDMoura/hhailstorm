@@ -112,7 +112,6 @@ pub fn parse_hex_color(input: &str) -> Option<RgbColor> {
 #[derive(Debug, Clone, PartialEq)]
 pub enum ColorPickerEvent {
     ToggleExpanded,
-    Collapse,
     SetSv { s: f32, v: f32 },
     SetHue(f32),
     HexChanged(String),
@@ -190,10 +189,6 @@ impl ColorPickerState {
         match event {
             ColorPickerEvent::ToggleExpanded => {
                 self.set_expanded(!self.expanded);
-                None
-            }
-            ColorPickerEvent::Collapse => {
-                self.set_expanded(false);
                 None
             }
             ColorPickerEvent::SetSv { s, v } => {
@@ -365,6 +360,55 @@ struct DragState {
     dragging: bool,
 }
 
+impl DragState {
+    fn handle_drag(
+        &mut self,
+        disabled: bool,
+        event: &Event,
+        bounds: Rectangle,
+        cursor: mouse::Cursor,
+        make_event: impl FnOnce(Point) -> ColorPickerEvent,
+    ) -> Option<Action<ColorPickerEvent>> {
+        if disabled {
+            self.dragging = false;
+            return None;
+        }
+        match event {
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
+                let pos = cursor.position()?;
+                if !bounds.contains(pos) {
+                    return None;
+                }
+                self.dragging = true;
+                Some(Action::publish(make_event(pos)).and_capture())
+            }
+            Event::Mouse(mouse::Event::CursorMoved { .. }) if self.dragging => {
+                let pos = cursor.position()?;
+                Some(Action::publish(make_event(pos)).and_capture())
+            }
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if self.dragging => {
+                self.dragging = false;
+                None
+            }
+            _ => None,
+        }
+    }
+
+    fn interaction(
+        &self,
+        disabled: bool,
+        bounds: Rectangle,
+        cursor: mouse::Cursor,
+        active_cursor: mouse::Interaction,
+    ) -> mouse::Interaction {
+        if !disabled && (self.dragging || cursor.is_over(bounds)) {
+            active_cursor
+        } else {
+            mouse::Interaction::default()
+        }
+    }
+}
+
 struct SvSquareCanvas {
     hsv: HsvColor,
     disabled: bool,
@@ -390,31 +434,10 @@ impl canvas::Program<ColorPickerEvent> for SvSquareCanvas {
         bounds: Rectangle,
         cursor: mouse::Cursor,
     ) -> Option<Action<ColorPickerEvent>> {
-        if self.disabled {
-            state.dragging = false;
-            return None;
-        }
-        match event {
-            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
-                let pos = cursor.position()?;
-                if !bounds.contains(pos) {
-                    return None;
-                }
-                state.dragging = true;
-                let (s, v) = Self::sv_from_point(bounds, pos);
-                Some(Action::publish(ColorPickerEvent::SetSv { s, v }).and_capture())
-            }
-            Event::Mouse(mouse::Event::CursorMoved { .. }) if state.dragging => {
-                let pos = cursor.position()?;
-                let (s, v) = Self::sv_from_point(bounds, pos);
-                Some(Action::publish(ColorPickerEvent::SetSv { s, v }).and_capture())
-            }
-            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if state.dragging => {
-                state.dragging = false;
-                None
-            }
-            _ => None,
-        }
+        state.handle_drag(self.disabled, event, bounds, cursor, |pos| {
+            let (s, v) = Self::sv_from_point(bounds, pos);
+            ColorPickerEvent::SetSv { s, v }
+        })
     }
 
     fn mouse_interaction(
@@ -423,14 +446,7 @@ impl canvas::Program<ColorPickerEvent> for SvSquareCanvas {
         bounds: Rectangle,
         cursor: mouse::Cursor,
     ) -> mouse::Interaction {
-        if self.disabled {
-            return mouse::Interaction::default();
-        }
-        if state.dragging || cursor.is_over(bounds) {
-            mouse::Interaction::Crosshair
-        } else {
-            mouse::Interaction::default()
-        }
+        state.interaction(self.disabled, bounds, cursor, mouse::Interaction::Crosshair)
     }
 
     fn draw(
@@ -506,31 +522,9 @@ impl canvas::Program<ColorPickerEvent> for HueBarCanvas {
         bounds: Rectangle,
         cursor: mouse::Cursor,
     ) -> Option<Action<ColorPickerEvent>> {
-        if self.disabled {
-            state.dragging = false;
-            return None;
-        }
-        match event {
-            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
-                let pos = cursor.position()?;
-                if !bounds.contains(pos) {
-                    return None;
-                }
-                state.dragging = true;
-                let hue = Self::hue_from_point(bounds, pos);
-                Some(Action::publish(ColorPickerEvent::SetHue(hue)).and_capture())
-            }
-            Event::Mouse(mouse::Event::CursorMoved { .. }) if state.dragging => {
-                let pos = cursor.position()?;
-                let hue = Self::hue_from_point(bounds, pos);
-                Some(Action::publish(ColorPickerEvent::SetHue(hue)).and_capture())
-            }
-            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if state.dragging => {
-                state.dragging = false;
-                None
-            }
-            _ => None,
-        }
+        state.handle_drag(self.disabled, event, bounds, cursor, |pos| {
+            ColorPickerEvent::SetHue(Self::hue_from_point(bounds, pos))
+        })
     }
 
     fn mouse_interaction(
@@ -539,14 +533,7 @@ impl canvas::Program<ColorPickerEvent> for HueBarCanvas {
         bounds: Rectangle,
         cursor: mouse::Cursor,
     ) -> mouse::Interaction {
-        if self.disabled {
-            return mouse::Interaction::default();
-        }
-        if state.dragging || cursor.is_over(bounds) {
-            mouse::Interaction::Pointer
-        } else {
-            mouse::Interaction::default()
-        }
+        state.interaction(self.disabled, bounds, cursor, mouse::Interaction::Pointer)
     }
 
     fn draw(

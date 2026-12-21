@@ -11,7 +11,11 @@ use iced::widget::canvas::{self, Action, Event, Frame, Geometry, Path, Stroke, T
 use iced::widget::image;
 use iced::{Color, Point, Rectangle, Size};
 
-use crate::theme::{AG_STAGE, FONT_MONO};
+use crate::color_picker::HsvColor;
+use crate::theme::{
+    AG_BORDER_STRONG, AG_CARD, AG_INPUT, AG_STAGE, AG_TEXT, AG_TEXT_MUTED, FONT_MONO, STATUS_ERROR,
+    STATUS_SYNCED, STATUS_WARN,
+};
 
 pub const PHOTO_WIDTH: f32 = 2080.0;
 pub const PHOTO_HEIGHT: f32 = 1170.0;
@@ -450,13 +454,13 @@ pub enum BadgeCategory {
 impl BadgeCategory {
     pub const fn accent_color(self) -> Color {
         match self {
-            Self::Standard => Color::from_rgb(242.0 / 255.0, 242.0 / 255.0, 244.0 / 255.0), // #F2F2F4
+            Self::Standard => AG_TEXT,
             Self::Combo => Color::from_rgb(167.0 / 255.0, 139.0 / 255.0, 250.0 / 255.0), // #A78BFA
             Self::Media => Color::from_rgb(56.0 / 255.0, 189.0 / 255.0, 248.0 / 255.0),  // #38BDF8
             Self::Mouse => Color::from_rgb(45.0 / 255.0, 212.0 / 255.0, 191.0 / 255.0),  // #2DD4BF
-            Self::Macro => Color::from_rgb(251.0 / 255.0, 191.0 / 255.0, 36.0 / 255.0),  // #FBBF24
-            Self::Fn => Color::from_rgb(52.0 / 255.0, 211.0 / 255.0, 153.0 / 255.0),     // #34D399
-            Self::Disabled => Color::from_rgb(248.0 / 255.0, 113.0 / 255.0, 113.0 / 255.0), // #F87171
+            Self::Macro => STATUS_WARN,
+            Self::Fn => STATUS_SYNCED,
+            Self::Disabled => STATUS_ERROR,
         }
     }
 }
@@ -489,6 +493,14 @@ pub fn rgb_to_iced(c: RgbColor) -> Color {
     Color::from_rgb8(c.r, c.g, c.b)
 }
 
+fn rgb_to_lit_iced(c: RgbColor) -> Option<Color> {
+    if c == RgbColor::new(0, 0, 0) {
+        None
+    } else {
+        Some(rgb_to_iced(c))
+    }
+}
+
 /// Representative static preview colors for Screen 1 (`Iluminação`, zero idle animation ticks).
 pub fn preview_colors(lighting: &Lighting) -> ([Option<Color>; PHYSICAL_KEY_COUNT], f32) {
     if lighting.brightness == 0 {
@@ -500,28 +512,21 @@ pub fn preview_colors(lighting: &Lighting) -> ([Option<Color>; PHYSICAL_KEY_COUN
 
     match lighting.effect {
         LightingEffect::Custom => {
-            let off = RgbColor::new(0, 0, 0);
             for meta in &PHYSICAL_KEYS {
-                colors[meta.index] = lighting
-                    .per_key
-                    .get(meta.key)
-                    .filter(|&c| c != off)
-                    .map(rgb_to_iced);
+                colors[meta.index] = lighting.per_key.get(meta.key).and_then(rgb_to_lit_iced);
             }
         }
         LightingEffect::Static => {
-            let c = rgb_to_iced(lighting.color);
-            colors.fill(Some(c));
+            colors.fill(rgb_to_lit_iced(lighting.color));
         }
         _ => {
             if lighting.effective_colourful() {
                 for (idx, shape) in KEY_SHAPES.iter().enumerate() {
                     let t = ((shape.center_x() - 0.115) / (0.930 - 0.115)).clamp(0.0, 1.0);
-                    colors[idx] = Some(hsv_to_color(t * 320.0, 0.82, 1.0));
+                    colors[idx] = Some(HsvColor::new(t * 320.0, 0.82, 1.0).to_iced());
                 }
             } else {
-                let c = rgb_to_iced(lighting.color);
-                colors.fill(Some(c));
+                colors.fill(rgb_to_lit_iced(lighting.color));
             }
         }
     }
@@ -529,27 +534,15 @@ pub fn preview_colors(lighting: &Lighting) -> ([Option<Color>; PHYSICAL_KEY_COUN
     (colors, brightness)
 }
 
-fn hsv_to_color(hue_deg: f32, sat: f32, val: f32) -> Color {
-    let h = (hue_deg % 360.0) / 60.0;
-    let c = val * sat;
-    let x = c * (1.0 - (h % 2.0 - 1.0).abs());
-    let (r1, g1, b1) = match h as u32 {
-        0 => (c, x, 0.0),
-        1 => (x, c, 0.0),
-        2 => (0.0, c, x),
-        3 => (0.0, x, c),
-        4 => (x, 0.0, c),
-        _ => (c, 0.0, x),
-    };
-    let m = val - c;
-    Color::from_rgb(r1 + m, g1 + m, b1 + m)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DragMode {
+    Paint,
+    Erase,
 }
 
 #[derive(Debug, Default)]
 pub struct StageCanvasState {
-    dragging_paint: bool,
-    dragging_erase: bool,
-    last_drag_key: Option<PhysicalKey>,
+    active_drag: Option<(DragMode, PhysicalKey)>,
     last_hovered: Option<PhysicalKey>,
     shift_held: bool,
 }
@@ -579,10 +572,12 @@ impl canvas::Program<StageEvent> for StageCanvas<'_> {
             return None;
         }
 
+        if self.mode != StageInteractionMode::PaintDrag {
+            state.active_drag = None;
+        }
+
         if self.mode == StageInteractionMode::Passive {
-            state.dragging_paint = false;
-            state.dragging_erase = false;
-            state.last_drag_key = None;
+            state.last_hovered = None;
             return None;
         }
 
@@ -590,6 +585,7 @@ impl canvas::Program<StageEvent> for StageCanvas<'_> {
         let tf = StageTransform::fit(local_bounds);
 
         if self.mode == StageInteractionMode::ClickToEdit {
+            state.last_hovered = None;
             if let Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) = event {
                 let local_pos = cursor.position_in(bounds)?;
                 if tf.photo_rect.contains(local_pos) {
@@ -604,18 +600,16 @@ impl canvas::Program<StageEvent> for StageCanvas<'_> {
                 let local_pos = cursor.position_in(bounds);
                 let hit = local_pos.and_then(|p| tf.hit_test(p));
 
-                if self.mode == StageInteractionMode::PaintDrag
-                    && (state.dragging_paint || state.dragging_erase)
-                {
+                if let Some((drag_mode, last_key)) = state.active_drag {
                     if let Some(key) = hit
-                        && state.last_drag_key != Some(key)
+                        && last_key != key
                     {
-                        state.last_drag_key = Some(key);
+                        state.active_drag = Some((drag_mode, key));
                         state.last_hovered = Some(key);
                         return Some(
                             Action::publish(StageEvent::DragKey {
                                 key,
-                                erase: state.dragging_erase,
+                                erase: drag_mode == DragMode::Erase,
                             })
                             .and_capture(),
                         );
@@ -644,9 +638,7 @@ impl canvas::Program<StageEvent> for StageCanvas<'_> {
                 let local_pos = cursor.position_in(bounds)?;
                 let key = tf.hit_test(local_pos)?;
                 if self.mode == StageInteractionMode::PaintDrag && !state.shift_held {
-                    state.dragging_paint = true;
-                    state.dragging_erase = false;
-                    state.last_drag_key = Some(key);
+                    state.active_drag = Some((DragMode::Paint, key));
                 }
                 Some(
                     Action::publish(StageEvent::KeyClicked {
@@ -661,9 +653,7 @@ impl canvas::Program<StageEvent> for StageCanvas<'_> {
                 let local_pos = cursor.position_in(bounds)?;
                 let key = tf.hit_test(local_pos)?;
                 if self.mode == StageInteractionMode::PaintDrag {
-                    state.dragging_paint = false;
-                    state.dragging_erase = true;
-                    state.last_drag_key = Some(key);
+                    state.active_drag = Some((DragMode::Erase, key));
                 }
                 Some(
                     Action::publish(StageEvent::KeyClicked {
@@ -674,13 +664,14 @@ impl canvas::Program<StageEvent> for StageCanvas<'_> {
                     .and_capture(),
                 )
             }
-            Event::Mouse(mouse::Event::ButtonReleased(
-                mouse::Button::Left | mouse::Button::Right,
-            )) => {
-                if state.dragging_paint || state.dragging_erase {
-                    state.dragging_paint = false;
-                    state.dragging_erase = false;
-                    state.last_drag_key = None;
+            Event::Mouse(mouse::Event::ButtonReleased(btn)) => {
+                let matches_drag = matches!(
+                    (btn, state.active_drag),
+                    (mouse::Button::Left, Some((DragMode::Paint, _)))
+                        | (mouse::Button::Right, Some((DragMode::Erase, _)))
+                );
+                if matches_drag {
+                    state.active_drag = None;
                     return Some(Action::publish(StageEvent::DragEnded));
                 }
                 None
@@ -707,7 +698,7 @@ impl canvas::Program<StageEvent> for StageCanvas<'_> {
                 mouse::Interaction::default()
             }
             StageInteractionMode::Select | StageInteractionMode::PaintDrag => {
-                if state.dragging_paint || state.dragging_erase {
+                if self.mode == StageInteractionMode::PaintDrag && state.active_drag.is_some() {
                     return mouse::Interaction::Crosshair;
                 }
                 if let Some(local_pos) = cursor.position_in(bounds) {
@@ -782,10 +773,17 @@ impl canvas::Program<StageEvent> for StageCanvas<'_> {
         }
 
         // 4. Hover outline (for interactive Select / PaintDrag modes)
+        let is_dragging =
+            self.mode == StageInteractionMode::PaintDrag && state.active_drag.is_some();
+        let active_hover = if is_dragging {
+            state.active_drag.map(|(_, k)| k).or(self.hovered)
+        } else {
+            self.hovered
+        };
         if matches!(
             self.mode,
             StageInteractionMode::Select | StageInteractionMode::PaintDrag
-        ) && let Some(hov_key) = self.hovered
+        ) && let Some(hov_key) = active_hover
         {
             let already_selected = self.selected.contains(&hov_key);
             draw_hover(
@@ -793,7 +791,7 @@ impl canvas::Program<StageEvent> for StageCanvas<'_> {
                 &tf,
                 key_shape(hov_key),
                 already_selected,
-                state.dragging_paint || state.dragging_erase,
+                is_dragging,
             );
         }
 
@@ -801,14 +799,17 @@ impl canvas::Program<StageEvent> for StageCanvas<'_> {
     }
 }
 
+const fn with_alpha(color: Color, a: f32) -> Color {
+    Color { a, ..color }
+}
+
 fn draw_variant_a_badge(frame: &mut Frame, tf: &StageTransform, shape: KeyShape, badge: &KeyBadge) {
     let kr = tf.rect_to_local(shape.badge_rect());
     let alpha_scale = if badge.dimmed { 0.55 } else { 1.0 };
 
-    let obsidian_bg = Color::from_rgba8(8, 8, 10, 0.88 * alpha_scale);
-    let obsidian_border = Color::from_rgba8(53, 54, 63, alpha_scale);
-    let mut accent = badge.category.accent_color();
-    accent.a *= alpha_scale;
+    let obsidian_bg = with_alpha(AG_INPUT, 0.88 * alpha_scale);
+    let obsidian_border = with_alpha(AG_BORDER_STRONG, alpha_scale);
+    let accent = with_alpha(badge.category.accent_color(), alpha_scale);
 
     let pad_x = (kr.width * 0.08).clamp(2.5, 6.0);
     let pill_w = (kr.width - pad_x * 2.0).max(16.0);
@@ -840,7 +841,7 @@ fn draw_variant_a_badge(frame: &mut Frame, tf: &StageTransform, shape: KeyShape,
     frame.fill_text(Text {
         content: badge.short_label.clone(),
         position: Point::new(pill.x + pill.width * 0.5 + 1.5, pill.y + pill.height * 0.5),
-        color: Color::from_rgba8(242, 242, 244, alpha_scale),
+        color: with_alpha(AG_TEXT, alpha_scale),
         size: iced::Pixels(font_px),
         font: FONT_MONO,
         align_x: iced::widget::text::Alignment::Center,
@@ -854,7 +855,7 @@ fn draw_fn_locked_chip(frame: &mut Frame, tf: &StageTransform, shape: KeyShape, 
     let path = key_path(tf, shape);
 
     // Subtle dark veil signaling firmware-reserved factory Fn precedence (read-only)
-    frame.fill(&path, Color::from_rgba8(8, 8, 10, 0.38));
+    frame.fill(&path, with_alpha(AG_INPUT, 0.38));
 
     let label = if legend.is_empty() { "FW" } else { legend };
     let pill_h = (kr.height * 0.30).clamp(11.0, 17.0);
@@ -866,20 +867,20 @@ fn draw_fn_locked_chip(frame: &mut Frame, tf: &StageTransform, shape: KeyShape, 
         ),
         Size::new(pill_w, pill_h),
     );
-    let pill_path = rounded_rect_path(pill, 3.5);
-    frame.fill(&pill_path, Color::from_rgba8(20, 20, 23, 0.82));
+    let pill_path = rounded_rect_path(pill, 4.0);
+    frame.fill(&pill_path, with_alpha(AG_CARD, 0.88));
     frame.stroke(
         &pill_path,
         Stroke::default()
-            .with_color(Color::from_rgba8(53, 54, 63, 0.9))
-            .with_width(0.9),
+            .with_color(with_alpha(AG_BORDER_STRONG, 0.9))
+            .with_width(1.0),
     );
 
     let font_px = (pill.height * 0.58).clamp(7.5, 10.0);
     frame.fill_text(Text {
         content: format!("· {label}"),
         position: Point::new(pill.x + pill.width * 0.5, pill.y + pill.height * 0.5),
-        color: Color::from_rgba8(138, 140, 148, 0.55), // #8A8C94 @ 55%
+        color: with_alpha(AG_TEXT_MUTED, 0.55), // #8A8C94 @ 55%
         size: iced::Pixels(font_px),
         font: FONT_MONO,
         align_x: iced::widget::text::Alignment::Center,
@@ -890,7 +891,7 @@ fn draw_fn_locked_chip(frame: &mut Frame, tf: &StageTransform, shape: KeyShape, 
 
 fn draw_selection(frame: &mut Frame, tf: &StageTransform, shape: KeyShape) {
     let path = key_path(tf, shape);
-    frame.fill(&path, Color::from_rgba8(255, 255, 255, 0.10));
+    frame.fill(&path, with_alpha(Color::WHITE, 0.10));
     frame.stroke(
         &path,
         Stroke::default().with_color(Color::WHITE).with_width(2.0),
@@ -906,15 +907,15 @@ fn draw_hover(
 ) {
     let path = key_path(tf, shape);
     let stroke_col = if is_dragging {
-        Color::from_rgb8(56, 189, 248)
+        BadgeCategory::Media.accent_color()
     } else if already_selected {
         Color::WHITE
     } else {
-        Color::from_rgba8(242, 242, 244, 0.78)
+        with_alpha(AG_TEXT, 0.78)
     };
 
     if !already_selected {
-        frame.fill(&path, Color::from_rgba8(255, 255, 255, 0.08));
+        frame.fill(&path, with_alpha(Color::WHITE, 0.08));
     }
 
     frame.stroke(
