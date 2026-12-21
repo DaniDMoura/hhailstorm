@@ -38,6 +38,10 @@ _Avoid_: Preset, config, onboard profile
 The in-memory working copy of the active **Profile** holding unsaved edits until explicitly saved, discarded, or persisted as part of **Apply**.
 _Avoid_: Dirty buffer, staging state, temp profile
 
+**Profile Bundle**:
+A self-contained export file containing a **Profile** and all **Macros** it references, used to share configurations across machines without overwriting existing **Profiles** or **Macros**.
+_Avoid_: Preset file, backup, profile dump
+
 **Lighting**:
 The visual illumination configuration of a **Profile**, consisting of a **Lighting Effect**, brightness, animation speed, color mode, and one **Per-Key Map**.
 _Avoid_: Backlight, RGB config
