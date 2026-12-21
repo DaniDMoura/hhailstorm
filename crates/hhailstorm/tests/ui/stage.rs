@@ -1,25 +1,18 @@
-use hhailstorm::assets::{FONT_INTER_BYTES, FONT_MONO_BYTES, STAGE_PHOTO_PNG};
+use hhailstorm::assets::STAGE_PHOTO_PNG;
 use hhailstorm::stage::{
     BadgeCategory, KEY_SHAPES, KeyBadge, KeyOverlay, KeyShape, PHOTO_ASPECT, StageCanvas,
     StageEvent, StageInteractionMode, StageSelection, StageTransform, key_shape, preview_colors,
     zone_arrows, zone_modifiers, zone_numbers, zone_wasd,
 };
-use hhailstorm::theme::FONT_UI;
 use hhailstorm_core::domain::{ColorMode, Lighting, LightingEffect, RgbColor};
 use hhailstorm_core::matrix::{PHYSICAL_KEY_COUNT, PHYSICAL_KEYS, PhysicalKey};
 use iced::keyboard::{self, Modifiers};
 use iced::mouse;
 use iced::widget::{Canvas, image};
-use iced::{Color, Event, Fill, Point, Rectangle, Settings, Size};
+use iced::{Color, Event, Fill, Point, Rectangle, Size};
 use iced_test::Simulator;
 
-fn test_settings() -> Settings {
-    Settings {
-        default_font: FONT_UI,
-        fonts: vec![FONT_INTER_BYTES.into(), FONT_MONO_BYTES.into()],
-        ..Settings::default()
-    }
-}
+use super::common::{click_at, drag_across, test_settings};
 
 #[test]
 fn all_69_physical_keys_map_bijectively_to_normalized_hitboxes() {
@@ -283,7 +276,6 @@ fn simulator_stage_canvas_renders_variant_a_badges_and_handles_shift_click_selec
     let mut selection = StageSelection::new();
     let colors = [Some(Color::from_rgb8(0x38, 0xBD, 0xF8)); PHYSICAL_KEY_COUNT];
 
-    // Click W, then Shift+Click ISO Enter (bottom lobe)
     let w_pt = {
         let (nx, ny) = key_shape(PhysicalKey::W).badge_rect().center();
         tf.to_local(nx, ny)
@@ -308,17 +300,11 @@ fn simulator_stage_canvas_renders_variant_a_badges_and_handles_shift_click_selec
         .width(Fill)
         .height(Fill),
     );
-    ui.point_at(w_pt);
-    ui.simulate([
-        Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
-        Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
-        Event::Keyboard(keyboard::Event::ModifiersChanged(Modifiers::SHIFT)),
-    ]);
-    ui.point_at(enter_pt);
-    ui.simulate([
-        Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
-        Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
-    ]);
+    click_at(&mut ui, mouse::Button::Left, w_pt);
+    ui.simulate([Event::Keyboard(keyboard::Event::ModifiersChanged(
+        Modifiers::SHIFT,
+    ))]);
+    click_at(&mut ui, mouse::Button::Left, enter_pt);
 
     for ev in ui.into_messages() {
         if let StageEvent::KeyClicked {
@@ -391,24 +377,8 @@ fn simulator_stage_canvas_supports_paint_drag_and_right_drag_erase_callbacks() {
         .height(Fill),
     );
 
-    // Left-press Q, drag across W -> E, release; then right-press E, drag to W, release
-    ui.point_at(q_pt);
-    ui.simulate([Event::Mouse(mouse::Event::ButtonPressed(
-        mouse::Button::Left,
-    ))]);
-    ui.point_at(w_pt);
-    ui.simulate([Event::Mouse(mouse::Event::CursorMoved { position: w_pt })]);
-    ui.point_at(e_pt);
-    ui.simulate([
-        Event::Mouse(mouse::Event::CursorMoved { position: e_pt }),
-        Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
-        Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)),
-    ]);
-    ui.point_at(w_pt);
-    ui.simulate([
-        Event::Mouse(mouse::Event::CursorMoved { position: w_pt }),
-        Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Right)),
-    ]);
+    drag_across(&mut ui, mouse::Button::Left, &[q_pt, w_pt, e_pt]);
+    drag_across(&mut ui, mouse::Button::Right, &[e_pt, w_pt]);
 
     let events: Vec<StageEvent> = ui.into_messages().collect();
     assert!(events.contains(&StageEvent::KeyClicked {

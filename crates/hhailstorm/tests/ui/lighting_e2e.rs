@@ -1,10 +1,8 @@
 use std::time::Duration;
 
 use hhailstorm::app::{App, Message, Screen, Shortcut, StatusPillKind, status_pill};
-use hhailstorm::assets::{FONT_INTER_BYTES, FONT_MONO_BYTES};
 use hhailstorm::color_picker::{ColorPickerEvent, HEX_INPUT_ID};
 use hhailstorm::stage::StageEvent;
-use hhailstorm::theme::FONT_UI;
 use hhailstorm_core::domain::{
     ColorMode, LightingEffect, Locale, PRESET_COLORS, RgbColor, SyncState,
 };
@@ -13,18 +11,12 @@ use hhailstorm_core::storage::ProfileStore;
 use hhailstorm_hid::mock::{MockHidTransport, NoopClock};
 use hhailstorm_hid::transport::{HardwareConnection, UdevDiagnostic};
 use hhailstorm_hid::worker::HardwareWorker;
-use iced::{Settings, Size};
+use iced::Size;
 use iced_test::Simulator;
 use iced_test::selector::id as widget_id;
 use tempfile::TempDir;
 
-fn test_settings() -> Settings {
-    Settings {
-        default_font: FONT_UI,
-        fonts: vec![FONT_INTER_BYTES.into(), FONT_MONO_BYTES.into()],
-        ..Settings::default()
-    }
-}
+use super::common::test_settings;
 
 fn simulator_for(app: &App) -> Simulator<'_, Message> {
     Simulator::with_size(test_settings(), Size::new(1360.0, 820.0), app.view())

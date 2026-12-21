@@ -1,19 +1,11 @@
-use hhailstorm::assets::{FONT_INTER_BYTES, FONT_MONO_BYTES};
 use hhailstorm::color_picker::{
     ColorPickerEvent, ColorPickerLabels, ColorPickerState, HsvColor, parse_hex_color, view,
 };
-use hhailstorm::theme::FONT_UI;
 use hhailstorm_core::domain::{PRESET_COLORS, RgbColor};
-use iced::{Settings, Size};
+use iced::Size;
 use iced_test::Simulator;
 
-fn test_settings() -> Settings {
-    Settings {
-        default_font: FONT_UI,
-        fonts: vec![FONT_INTER_BYTES.into(), FONT_MONO_BYTES.into()],
-        ..Settings::default()
-    }
-}
+use super::common::test_settings;
 
 #[test]
 fn hsv_rgb_conversion_matches_known_colors_and_roundtrips() {

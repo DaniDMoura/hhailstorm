@@ -13,8 +13,8 @@ use iced::{Color, Point, Rectangle, Size};
 
 use crate::color_picker::HsvColor;
 use crate::theme::{
-    AG_BORDER_STRONG, AG_CARD, AG_INPUT, AG_STAGE, AG_TEXT, AG_TEXT_MUTED, FONT_MONO, STATUS_ERROR,
-    STATUS_SYNCED, STATUS_WARN,
+    AG_BORDER_STRONG, AG_CARD, AG_INPUT, AG_STAGE, AG_TEXT, AG_TEXT_MUTED, BADGE_COMBO,
+    BADGE_MEDIA, BADGE_MOUSE, FONT_MONO, STATUS_ERROR, STATUS_SYNCED, STATUS_WARN,
 };
 
 pub const PHOTO_WIDTH: f32 = 2080.0;
@@ -455,9 +455,9 @@ impl BadgeCategory {
     pub const fn accent_color(self) -> Color {
         match self {
             Self::Standard => AG_TEXT,
-            Self::Combo => Color::from_rgb(167.0 / 255.0, 139.0 / 255.0, 250.0 / 255.0), // #A78BFA
-            Self::Media => Color::from_rgb(56.0 / 255.0, 189.0 / 255.0, 248.0 / 255.0),  // #38BDF8
-            Self::Mouse => Color::from_rgb(45.0 / 255.0, 212.0 / 255.0, 191.0 / 255.0),  // #2DD4BF
+            Self::Combo => BADGE_COMBO,
+            Self::Media => BADGE_MEDIA,
+            Self::Mouse => BADGE_MOUSE,
             Self::Macro => STATUS_WARN,
             Self::Fn => STATUS_SYNCED,
             Self::Disabled => STATUS_ERROR,
@@ -489,6 +489,7 @@ pub fn empty_overlays() -> [KeyOverlay; PHYSICAL_KEY_COUNT] {
     std::array::from_fn(|_| KeyOverlay::None)
 }
 
+#[allow(clippy::disallowed_methods)]
 pub fn rgb_to_iced(c: RgbColor) -> Color {
     Color::from_rgb8(c.r, c.g, c.b)
 }

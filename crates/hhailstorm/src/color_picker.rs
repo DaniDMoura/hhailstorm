@@ -77,11 +77,13 @@ impl HsvColor {
         )
     }
 
+    #[allow(clippy::disallowed_methods)]
     pub fn to_iced(self) -> Color {
         let (r, g, b) = hsv_to_rgb_f32(self.h, self.s, self.v);
         Color::from_rgb(r, g, b)
     }
 
+    #[allow(clippy::disallowed_methods)]
     pub fn hue_only_iced(h: f32) -> Color {
         let (r, g, b) = hsv_to_rgb_f32(h.rem_euclid(360.0), 1.0, 1.0);
         Color::from_rgb(r, g, b)
@@ -469,7 +471,7 @@ impl canvas::Program<ColorPickerEvent> for SvSquareCanvas {
 
         // Layer 2: vertical value ramp (Transparent -> Black) reproduces exact HSV math
         let val_grad = gradient::Linear::new(Point::ORIGIN, Point::new(0.0, rect.height))
-            .add_stop(0.0, Color::from_rgba(0.0, 0.0, 0.0, 0.0))
+            .add_stop(0.0, Color::TRANSPARENT)
             .add_stop(1.0, Color::BLACK);
         frame.fill(&path, Gradient::Linear(val_grad));
 
@@ -549,13 +551,13 @@ impl canvas::Program<ColorPickerEvent> for HueBarCanvas {
         let bar_path = Path::rectangle(rect.position(), rect.size());
 
         let hue_grad = gradient::Linear::new(Point::ORIGIN, Point::new(rect.width, 0.0))
-            .add_stop(0.0, Color::from_rgb(1.0, 0.0, 0.0))
-            .add_stop(1.0 / 6.0, Color::from_rgb(1.0, 1.0, 0.0))
-            .add_stop(2.0 / 6.0, Color::from_rgb(0.0, 1.0, 0.0))
-            .add_stop(3.0 / 6.0, Color::from_rgb(0.0, 1.0, 1.0))
-            .add_stop(4.0 / 6.0, Color::from_rgb(0.0, 0.0, 1.0))
-            .add_stop(5.0 / 6.0, Color::from_rgb(1.0, 0.0, 1.0))
-            .add_stop(1.0, Color::from_rgb(1.0, 0.0, 0.0));
+            .add_stop(0.0, HsvColor::hue_only_iced(0.0))
+            .add_stop(1.0 / 6.0, HsvColor::hue_only_iced(60.0))
+            .add_stop(2.0 / 6.0, HsvColor::hue_only_iced(120.0))
+            .add_stop(3.0 / 6.0, HsvColor::hue_only_iced(180.0))
+            .add_stop(4.0 / 6.0, HsvColor::hue_only_iced(240.0))
+            .add_stop(5.0 / 6.0, HsvColor::hue_only_iced(300.0))
+            .add_stop(1.0, HsvColor::hue_only_iced(0.0));
         frame.fill(&bar_path, Gradient::Linear(hue_grad));
         frame.stroke(
             &bar_path,

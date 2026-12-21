@@ -2,6 +2,8 @@
 //!
 //! Matches `docs/design/ui-spec.md` §1 and §4.
 
+#![allow(clippy::disallowed_methods)]
+
 use iced::widget::{button, container, slider, text_input, toggler};
 use iced::{Border, Color, Font, Shadow, Theme, font, theme};
 
@@ -27,6 +29,11 @@ pub const AG_ON_PRIMARY: Color = AG_INPUT; // #08080A
 pub const STATUS_SYNCED: Color = Color::from_rgb(52.0 / 255.0, 211.0 / 255.0, 153.0 / 255.0); // #34D399
 pub const STATUS_WARN: Color = Color::from_rgb(251.0 / 255.0, 191.0 / 255.0, 36.0 / 255.0); // #FBBF24
 pub const STATUS_ERROR: Color = Color::from_rgb(248.0 / 255.0, 113.0 / 255.0, 113.0 / 255.0); // #F87171
+
+// Variant A Key Binding badge category accents (ui-spec.md §1.2)
+pub const BADGE_COMBO: Color = Color::from_rgb(167.0 / 255.0, 139.0 / 255.0, 250.0 / 255.0); // #A78BFA
+pub const BADGE_MEDIA: Color = Color::from_rgb(56.0 / 255.0, 189.0 / 255.0, 248.0 / 255.0); // #38BDF8
+pub const BADGE_MOUSE: Color = Color::from_rgb(45.0 / 255.0, 212.0 / 255.0, 191.0 / 255.0); // #2DD4BF
 
 pub const FONT_UI: Font = Font::with_name("Inter");
 pub const FONT_UI_MEDIUM: Font = Font {
