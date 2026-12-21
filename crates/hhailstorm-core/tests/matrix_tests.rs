@@ -27,8 +27,7 @@ fn matrix_bijectively_partitions_all_132_slots() {
     for &unused in &UNUSED_SLOTS {
         assert!(
             seen.insert(unused),
-            "unused slot {} overlaps mapped key",
-            unused
+            "unused slot {unused} overlaps mapped key"
         );
         assert_eq!(PhysicalKey::from_pos(unused), None);
     }
