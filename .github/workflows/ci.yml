@@ -45,7 +45,8 @@ jobs:
           ICED_TEST_BACKEND: tiny-skia
         run: cargo test --workspace
 
+      - name: Install cargo-deny
+        uses: taiki-e/install-action@cargo-deny
+
       - name: Check licenses and advisories
-        uses: EmbarkStudios/cargo-deny-action@v2
-        with:
-          arguments: check licenses advisories
+        run: cargo deny check licenses advisories
