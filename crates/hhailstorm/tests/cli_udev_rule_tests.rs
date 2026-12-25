@@ -15,19 +15,24 @@ fn repo_root() -> PathBuf {
         .expect("resolve repository root")
 }
 
+fn run_print_udev_rule(xdg_runtime_dir: Option<&Path>) -> std::process::Output {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_hhailstorm"));
+    cmd.arg("--print-udev-rule")
+        .env_remove("DISPLAY")
+        .env_remove("WAYLAND_DISPLAY");
+    if let Some(dir) = xdg_runtime_dir {
+        cmd.env("XDG_RUNTIME_DIR", dir);
+    }
+    cmd.output().expect("spawn hhailstorm --print-udev-rule")
+}
+
 #[test]
 fn print_udev_rule_prints_canonical_rule_and_exits_zero_without_gui_or_lock_conflict() {
     let runtime_dir = TempDir::new().unwrap();
     let lock_path = runtime_dir.path().join("hhailstorm.lock");
     let _held = SingleInstanceLock::acquire_at(&lock_path).expect("hold primary lock");
 
-    let output = Command::new(env!("CARGO_BIN_EXE_hhailstorm"))
-        .arg("--print-udev-rule")
-        .env("XDG_RUNTIME_DIR", runtime_dir.path())
-        .env_remove("DISPLAY")
-        .env_remove("WAYLAND_DISPLAY")
-        .output()
-        .expect("spawn hhailstorm --print-udev-rule");
+    let output = run_print_udev_rule(Some(runtime_dir.path()));
 
     assert_eq!(
         output.status.code(),
@@ -54,12 +59,7 @@ fn packaged_udev_rule_matches_cli_output_byte_for_byte() {
     let rule_bytes = fs::read(&rule_path)
         .unwrap_or_else(|e| panic!("failed to read {}: {e}", rule_path.display()));
 
-    let output = Command::new(env!("CARGO_BIN_EXE_hhailstorm"))
-        .arg("--print-udev-rule")
-        .env_remove("DISPLAY")
-        .env_remove("WAYLAND_DISPLAY")
-        .output()
-        .expect("spawn hhailstorm --print-udev-rule");
+    let output = run_print_udev_rule(None);
 
     assert_eq!(output.status.code(), Some(0));
     assert_eq!(
@@ -144,12 +144,14 @@ fn arch_aur_packaging_files_match_install_and_udev_contracts() {
         );
     }
 
+    let expected_udev_dest = format!("/usr/lib/udev/rules.d/{UDEV_RULE_FILENAME}");
+    let expected_desktop = format!("{APP_ID}.desktop");
     for pkgbuild_path in [src_dir.join("PKGBUILD"), bin_dir.join("PKGBUILD")] {
         let pkgbuild = fs::read_to_string(&pkgbuild_path)
             .unwrap_or_else(|e| panic!("failed to read {}: {e}", pkgbuild_path.display()));
         for required in [
-            "/usr/lib/udev/rules.d/69-husky-hailstorm.rules",
-            "io.github.danidmoura.hhailstorm.desktop",
+            expected_udev_dest.as_str(),
+            expected_desktop.as_str(),
             "hicolor",
             "LICENSE",
             "THIRD_PARTY_LICENSES.md",
@@ -175,12 +177,17 @@ fn third_party_licenses_documents_fonts_and_permissive_crates() {
         "Inter",
         "Spline Sans Mono",
         "Third-Party Rust Crates",
-        "iced",
+        "bytemuck",
         "hidapi",
-        "tokio",
-        "serde",
+        "iced",
         "image",
+        "libc",
         "rfd",
+        "serde",
+        "serde_json",
+        "thiserror",
+        "tokio",
+        "uuid",
     ] {
         assert!(
             content.contains(required),
