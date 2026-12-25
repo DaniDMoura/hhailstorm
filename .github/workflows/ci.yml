@@ -40,11 +40,7 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
 
       - name: Check forbidden glossary terms
-        run: |
-          if grep -rnEi '\b(keymap|layer_?0|layer_?2|magic_fn|dirty_buffer|hardware_slot)\b' crates/; then
-            echo "error: forbidden GLOSSARY.md synonym found in crates/" >&2
-            exit 1
-          fi
+        run: ./scripts/check-glossary.sh
 
       - name: Run hardware-free tests (tiny-skia)
         env:
@@ -55,5 +51,5 @@ jobs:
       - name: Install cargo-deny
         uses: taiki-e/install-action@cargo-deny
 
-      - name: Check licenses and advisories
-        run: cargo deny check licenses advisories
+      - name: Check licenses, advisories, and bans
+        run: cargo deny check licenses advisories bans
