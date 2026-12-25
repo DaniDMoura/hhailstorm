@@ -2,7 +2,13 @@
 //!
 //! Matches `docs/design/ui-spec.md` §2 and §5.
 
-use hhailstorm_core::domain::{LightingEffect, Locale};
+use hhailstorm_core::domain::{
+    Layer, LightingEffect, Locale, MacroMouseButton, MediaAction, MouseAction,
+};
+use hhailstorm_core::hid_keys::HidKeyCategory;
+use hhailstorm_core::storage::StorageWarning;
+
+use crate::per_key::{PerKeyTool, QuickZone};
 
 #[derive(Debug, Clone, Copy)]
 pub struct Strings {
@@ -15,6 +21,14 @@ pub struct Strings {
     pub nav_settings: &'static str,
     // Sidebar profiles
     pub profiles_header: &'static str,
+    pub profiles_new: &'static str,
+    pub profile_rename: &'static str,
+    pub profile_duplicate: &'static str,
+    pub profile_move_up: &'static str,
+    pub profile_move_down: &'static str,
+    pub profile_delete: &'static str,
+    pub profile_default_prefix: &'static str,
+    pub storage_warnings_header: &'static str,
     // Status pill (5-state strict precedence)
     pub status_disconnected: &'static str,
     pub status_permission_denied: &'static str,
@@ -49,14 +63,151 @@ pub struct Strings {
     pub card_color_per_key: &'static str,
     pub card_brightness: &'static str,
     pub card_speed: &'static str,
-    // Telemetry cards (Screen 5)
+    // Screen 2: Per-Key RGB inspector & telemetry
+    pub per_key_title: &'static str,
+    pub per_key_clear_all: &'static str,
+    pub per_key_tool_label: &'static str,
+    pub tool_paint: &'static str,
+    pub tool_erase: &'static str,
+    pub tool_eyedropper: &'static str,
+    pub quick_zones_label: &'static str,
+    pub zone_wasd: &'static str,
+    pub zone_arrows: &'static str,
+    pub zone_numbers: &'static str,
+    pub zone_modifiers: &'static str,
+    pub selection_card_label: &'static str,
+    pub selection_none: &'static str,
+    pub per_key_fill_all: &'static str,
+    pub key_color_label: &'static str,
+    pub per_key_banner_activate: &'static str,
+    pub per_key_leds_off_indicator: &'static str,
+    pub card_selection: &'static str,
+    pub card_lit_keys: &'static str,
+    pub card_active_color: &'static str,
+    pub card_tool: &'static str,
+    // Banners / placeholders
+    pub dismiss: &'static str,
+    pub udev_banner_prefix: &'static str,
+    pub udev_copy_command: &'static str,
+    pub udev_copied: &'static str,
+    pub udev_recheck: &'static str,
+    pub apply_failed_prefix: &'static str,
+    pub action_retry: &'static str,
+    pub placeholder_coming_soon: &'static str,
+    // Screen 3: Key Bindings (Remapeamento)
+    pub kb_title: &'static str,
+    pub kb_reset_layer: &'static str,
+    pub kb_layer_label: &'static str,
+    pub kb_layer_base: &'static str,
+    pub kb_layer_fn: &'static str,
+    pub kb_layer_base_short: &'static str,
+    pub kb_layer_fn_short: &'static str,
+    pub kb_selected_key_header: &'static str,
+    pub kb_default_prefix: &'static str,
+    pub kb_disabled_label: &'static str,
+    pub kb_locked_fn_suffix: &'static str,
+    pub kb_locked_fn_hint: &'static str,
+    pub kb_category_label: &'static str,
+    pub kb_cat_key_combo: &'static str,
+    pub kb_cat_fn: &'static str,
+    pub kb_cat_media: &'static str,
+    pub kb_cat_mouse: &'static str,
+    pub kb_cat_macro: &'static str,
+    pub kb_capture_key: &'static str,
+    pub kb_capturing_hint: &'static str,
+    pub kb_search_placeholder: &'static str,
+    pub kb_choose_key_placeholder: &'static str,
+    pub kb_modifiers_label: &'static str,
+    pub kb_modifiers_max_hint: &'static str,
+    pub kb_side_left: &'static str,
+    pub kb_side_right: &'static str,
+    pub kb_fn_description: &'static str,
+    pub kb_fn_assign_cta: &'static str,
+    pub kb_fn_disabled_hint: &'static str,
+    pub kb_macro_budget_suffix: &'static str,
+    pub kb_macro_empty: &'static str,
+    pub kb_macro_limit_reached: &'static str,
+    pub kb_disable_key: &'static str,
+    pub kb_reset_key: &'static str,
+    // Screen 3 telemetry cards
+    pub card_active_layer: &'static str,
+    pub card_selected_key: &'static str,
+    pub card_target_action: &'static str,
+    pub card_changes: &'static str,
+    // Zero-Fn confirmation modal
+    pub modal_zero_fn_title: &'static str,
+    pub modal_zero_fn_body: &'static str,
+    pub modal_zero_fn_confirm: &'static str,
+    pub modal_cancel: &'static str,
+    // Screen 4: Macros editor
+    pub mac_title: &'static str,
+    pub mac_new: &'static str,
+    pub mac_record: &'static str,
+    pub mac_stop: &'static str,
+    pub mac_stop_recording: &'static str,
+    pub mac_recording_indicator: &'static str,
+    pub mac_library_label: &'static str,
+    pub mac_library_empty: &'static str,
+    pub mac_rename: &'static str,
+    pub mac_duplicate: &'static str,
+    pub mac_delete: &'static str,
+    pub mac_assigned_label: &'static str,
+    pub mac_assigned_none: &'static str,
+    pub mac_assign_key: &'static str,
+    pub mac_cancel_pick: &'static str,
+    pub mac_slots_full_hint: &'static str,
+    pub mac_delay_real: &'static str,
+    pub mac_delay_fixed: &'static str,
+    pub mac_mouse_capture_hint: &'static str,
+    pub mac_sequence_label: &'static str,
+    pub mac_events_unit: &'static str,
+    pub mac_sequence_empty: &'static str,
+    pub mac_add_event: &'static str,
+    pub mac_add_event_confirm: &'static str,
+    pub mac_clear_events: &'static str,
+    pub mac_input_key: &'static str,
+    pub mac_input_mouse: &'static str,
+    pub mac_event_down: &'static str,
+    pub mac_event_up: &'static str,
+    pub mac_mouse_left: &'static str,
+    pub mac_mouse_right: &'static str,
+    pub mac_mouse_middle: &'static str,
+    pub mac_playback_label: &'static str,
+    pub mac_mode_once: &'static str,
+    pub mac_mode_repeat: &'static str,
+    pub mac_mode_hold: &'static str,
+    pub mac_mode_toggle: &'static str,
+    pub mac_repeat_label: &'static str,
+    pub mac_validation_empty_events: &'static str,
+    pub mac_validation_empty_name: &'static str,
+    // Screen 4 telemetry cards
+    pub card_active_macro: &'static str,
+    pub card_triggers: &'static str,
+    pub card_events: &'static str,
+    pub card_profile_slots: &'static str,
+    // Screen 4 confirmation modals
+    pub modal_dirty_macro_title: &'static str,
+    pub modal_dirty_macro_body: &'static str,
+    pub modal_dirty_macro_save: &'static str,
+    pub modal_dirty_macro_discard: &'static str,
+    pub modal_delete_macro_title: &'static str,
+    pub modal_delete_macro_confirm: &'static str,
+    // Dirty Profile switch & window close modals
+    pub modal_dirty_profile_title: &'static str,
+    pub modal_dirty_profile_body: &'static str,
+    pub modal_dirty_profile_save: &'static str,
+    pub modal_dirty_profile_discard: &'static str,
+    pub modal_dirty_close_title: &'static str,
+    pub modal_dirty_close_body: &'static str,
+    pub modal_dirty_close_save: &'static str,
+    pub modal_dirty_close_discard: &'static str,
+    // Screen 5: Settings & telemetry cards
     pub card_firmware: &'static str,
     pub card_keyboard: &'static str,
     pub card_renderer: &'static str,
     pub card_live_preview: &'static str,
     pub live_preview_enabled: &'static str,
     pub live_preview_disabled: &'static str,
-    // Screen 5: Settings inspector
     pub settings_hardware_section: &'static str,
     pub settings_firmware_label: &'static str,
     pub settings_usb_id_label: &'static str,
@@ -92,18 +243,8 @@ pub struct Strings {
     // Factory Reset confirmation modal
     pub modal_factory_reset_title: &'static str,
     pub modal_factory_reset_body: &'static str,
-    pub modal_cancel: &'static str,
     pub modal_factory_reset_confirm: &'static str,
-    // Banners / placeholders
-    pub dismiss: &'static str,
-    pub udev_banner_prefix: &'static str,
-    pub udev_copy_command: &'static str,
-    pub udev_copied: &'static str,
-    pub udev_recheck: &'static str,
-    pub apply_failed_prefix: &'static str,
     pub factory_reset_failed_prefix: &'static str,
-    pub action_retry: &'static str,
-    pub placeholder_coming_soon: &'static str,
 }
 
 impl Strings {
@@ -175,6 +316,272 @@ impl Strings {
         let dot = if dirty { " · ●" } else { "" };
         format!("65% ABNT2 · 69 {} · {profile_name}{dot}", self.keys_unit)
     }
+
+    pub const fn media_name(&self, action: MediaAction) -> &'static str {
+        match self.locale {
+            Locale::PtBr => match action {
+                MediaAction::VolumeUp => "Volume +",
+                MediaAction::VolumeDown => "Volume −",
+                MediaAction::Mute => "Mudo",
+                MediaAction::PlayPause => "Reproduzir / Pausar",
+                MediaAction::NextTrack => "Próxima Faixa",
+                MediaAction::PrevTrack => "Faixa Anterior",
+                MediaAction::Stop => "Parar",
+                MediaAction::MediaPlayer => "Player de Mídia",
+                MediaAction::Search => "Pesquisar",
+                MediaAction::BrowserHome => "Navegador / Início",
+                MediaAction::Calculator => "Calculadora",
+                MediaAction::MyComputer => "Meu Computador",
+                MediaAction::Email => "E-mail",
+                MediaAction::DisplayBrightnessUp => "Brilho da Tela +",
+                MediaAction::DisplayBrightnessDown => "Brilho da Tela −",
+            },
+            Locale::EnUs => match action {
+                MediaAction::VolumeUp => "Volume +",
+                MediaAction::VolumeDown => "Volume −",
+                MediaAction::Mute => "Mute",
+                MediaAction::PlayPause => "Play / Pause",
+                MediaAction::NextTrack => "Next Track",
+                MediaAction::PrevTrack => "Previous Track",
+                MediaAction::Stop => "Stop",
+                MediaAction::MediaPlayer => "Media Player",
+                MediaAction::Search => "Search",
+                MediaAction::BrowserHome => "Browser / Home",
+                MediaAction::Calculator => "Calculator",
+                MediaAction::MyComputer => "My Computer",
+                MediaAction::Email => "Email",
+                MediaAction::DisplayBrightnessUp => "Display Brightness +",
+                MediaAction::DisplayBrightnessDown => "Display Brightness −",
+            },
+        }
+    }
+
+    pub const fn mouse_name(&self, action: MouseAction) -> &'static str {
+        match self.locale {
+            Locale::PtBr => match action {
+                MouseAction::LeftClick => "Clique Esquerdo",
+                MouseAction::RightClick => "Clique Direito",
+                MouseAction::MiddleClick => "Clique do Meio",
+                MouseAction::Back => "Voltar",
+                MouseAction::Forward => "Avançar",
+                MouseAction::WheelUp => "Roda ↑",
+                MouseAction::WheelDown => "Roda ↓",
+            },
+            Locale::EnUs => match action {
+                MouseAction::LeftClick => "Left Click",
+                MouseAction::RightClick => "Right Click",
+                MouseAction::MiddleClick => "Middle Click",
+                MouseAction::Back => "Back",
+                MouseAction::Forward => "Forward",
+                MouseAction::WheelUp => "Wheel Up",
+                MouseAction::WheelDown => "Wheel Down",
+            },
+        }
+    }
+
+    pub const fn hid_category_name(&self, cat: HidKeyCategory) -> &'static str {
+        match self.locale {
+            Locale::PtBr => match cat {
+                HidKeyCategory::Letters => "Letras",
+                HidKeyCategory::Numbers => "Números",
+                HidKeyCategory::Abnt2AndSymbols => "ABNT2 & Símbolos",
+                HidKeyCategory::Function => "Função (F1–F24)",
+                HidKeyCategory::Navigation => "Navegação",
+                HidKeyCategory::Modifiers => "Modificadores",
+                HidKeyCategory::Numpad => "Teclado Numérico",
+            },
+            Locale::EnUs => match cat {
+                HidKeyCategory::Letters => "Letters",
+                HidKeyCategory::Numbers => "Numbers",
+                HidKeyCategory::Abnt2AndSymbols => "ABNT2 & Symbols",
+                HidKeyCategory::Function => "Function (F1–F24)",
+                HidKeyCategory::Navigation => "Navigation",
+                HidKeyCategory::Modifiers => "Modifiers",
+                HidKeyCategory::Numpad => "Numpad",
+            },
+        }
+    }
+
+    pub const fn tool_name(&self, tool: PerKeyTool) -> &'static str {
+        match tool {
+            PerKeyTool::Paint => self.tool_paint,
+            PerKeyTool::Erase => self.tool_erase,
+            PerKeyTool::Eyedropper => self.tool_eyedropper,
+        }
+    }
+
+    pub const fn quick_zone_name(&self, zone: QuickZone) -> &'static str {
+        match zone {
+            QuickZone::Wasd => self.zone_wasd,
+            QuickZone::Arrows => self.zone_arrows,
+            QuickZone::Numbers => self.zone_numbers,
+            QuickZone::Modifiers => self.zone_modifiers,
+        }
+    }
+
+    pub fn per_key_passive_banner(&self, effect: LightingEffect) -> String {
+        let effect_name = self.effect_name(effect);
+        match self.locale {
+            Locale::PtBr => format!("Efeito atual: {effect_name} — pintar ativa Personalizado"),
+            Locale::EnUs => format!("Current effect: {effect_name} — painting activates Custom"),
+        }
+    }
+
+    pub const fn macro_mouse_name(&self, button: MacroMouseButton) -> &'static str {
+        match button {
+            MacroMouseButton::Left => self.mac_mouse_left,
+            MacroMouseButton::Right => self.mac_mouse_right,
+            MacroMouseButton::Middle => self.mac_mouse_middle,
+        }
+    }
+
+    pub fn macro_pick_key_prompt(&self, macro_name: &str, layer: Layer) -> String {
+        let layer_name = match layer {
+            Layer::Base => self.kb_layer_base,
+            Layer::Fn => self.kb_layer_fn,
+        };
+        match self.locale {
+            Locale::PtBr => {
+                format!(
+                    "Clique em uma tecla para atribuir '{macro_name}' ({layer_name}) — Esc para cancelar"
+                )
+            }
+            Locale::EnUs => {
+                format!("Click a key to assign '{macro_name}' ({layer_name}) — Esc to cancel")
+            }
+        }
+    }
+
+    pub fn modal_delete_macro_body(
+        &self,
+        macro_name: &str,
+        affected_profiles: &[String],
+    ) -> String {
+        let list = affected_profiles.join(", ");
+        match self.locale {
+            Locale::PtBr => format!(
+                "A macro '{macro_name}' está atribuída nos perfis: {list}. Excluir esta macro restaurará todas as teclas vinculadas para Padrão."
+            ),
+            Locale::EnUs => format!(
+                "Macro '{macro_name}' is referenced by profiles: {list}. Deleting it will revert all bound keys back to Default."
+            ),
+        }
+    }
+
+    pub const fn duplicate_suffix(&self) -> &'static str {
+        match self.locale {
+            Locale::PtBr => "cópia",
+            Locale::EnUs => "copy",
+        }
+    }
+
+    pub fn storage_warning(&self, warning: &StorageWarning) -> String {
+        let name_of = |p: &std::path::Path| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .map_or_else(|| p.display().to_string(), ToString::to_string)
+        };
+        match (self.locale, warning) {
+            (
+                Locale::PtBr,
+                StorageWarning::Migrated {
+                    path,
+                    from_version,
+                    to_version,
+                    backup_path,
+                },
+            ) => format!(
+                "Migrado {} de v{from_version} para v{to_version} (cópia em {}).",
+                name_of(path),
+                name_of(backup_path)
+            ),
+            (
+                Locale::EnUs,
+                StorageWarning::Migrated {
+                    path,
+                    from_version,
+                    to_version,
+                    backup_path,
+                },
+            ) => format!(
+                "Migrated {} from v{from_version} to v{to_version} (saved {}).",
+                name_of(path),
+                name_of(backup_path)
+            ),
+            (
+                Locale::PtBr,
+                StorageWarning::UnsupportedSchemaVersion {
+                    path,
+                    found,
+                    supported,
+                },
+            ) => format!(
+                "Perfil ignorado ({}): schema v{found} mais recente que o suportado (v{supported}); arquivo preservado.",
+                name_of(path)
+            ),
+            (
+                Locale::EnUs,
+                StorageWarning::UnsupportedSchemaVersion {
+                    path,
+                    found,
+                    supported,
+                },
+            ) => format!(
+                "Skipped {}: schema v{found} is newer than supported (v{supported}); file left untouched.",
+                name_of(path)
+            ),
+            (
+                Locale::PtBr,
+                StorageWarning::QuarantinedCorruptFile {
+                    path,
+                    quarantine_path,
+                    ..
+                },
+            ) => format!(
+                "Arquivo JSON corrompido ({}) movido para {}.",
+                name_of(path),
+                name_of(quarantine_path)
+            ),
+            (
+                Locale::EnUs,
+                StorageWarning::QuarantinedCorruptFile {
+                    path,
+                    quarantine_path,
+                    ..
+                },
+            ) => format!(
+                "Corrupt JSON file ({}) quarantined as {}.",
+                name_of(path),
+                name_of(quarantine_path)
+            ),
+            (Locale::PtBr, StorageWarning::RepairedActiveProfile { .. }) => {
+                "Perfil ativo ausente; restaurado para o primeiro perfil válido.".to_string()
+            }
+            (Locale::EnUs, StorageWarning::RepairedActiveProfile { .. }) => {
+                "Missing active profile; fell back to first valid profile.".to_string()
+            }
+            (
+                Locale::PtBr,
+                StorageWarning::RepairedDanglingMacroRefs {
+                    profile_name,
+                    reverted_count,
+                    ..
+                },
+            ) => format!(
+                "{reverted_count} tecla(s) com referência a macro ausente no perfil '{profile_name}' foram restauradas para Padrão."
+            ),
+            (
+                Locale::EnUs,
+                StorageWarning::RepairedDanglingMacroRefs {
+                    profile_name,
+                    reverted_count,
+                    ..
+                },
+            ) => format!(
+                "Reverted {reverted_count} key(s) referencing missing macros in profile '{profile_name}' to Default."
+            ),
+        }
+    }
 }
 
 const PT_BR: Strings = Strings {
@@ -185,6 +592,14 @@ const PT_BR: Strings = Strings {
     nav_macros: "Macros",
     nav_settings: "Configurações",
     profiles_header: "Perfis",
+    profiles_new: "+ Novo",
+    profile_rename: "Renomear",
+    profile_duplicate: "Duplicar",
+    profile_move_up: "Mover acima",
+    profile_move_down: "Mover abaixo",
+    profile_delete: "Excluir",
+    profile_default_prefix: "Perfil",
+    storage_warnings_header: "Aviso de armazenamento",
     status_disconnected: "Desconectado",
     status_permission_denied: "Sem permissão HID",
     status_unknown: "Não verificado",
@@ -214,6 +629,135 @@ const PT_BR: Strings = Strings {
     card_color_per_key: "Por tecla",
     card_brightness: "Intensidade",
     card_speed: "Cadência",
+    per_key_title: "RGB per-key",
+    per_key_clear_all: "Limpar",
+    per_key_tool_label: "Ferramenta",
+    tool_paint: "Pintar",
+    tool_erase: "Borracha",
+    tool_eyedropper: "Conta-gotas",
+    quick_zones_label: "Zonas Rápidas",
+    zone_wasd: "WASD",
+    zone_arrows: "Setas",
+    zone_numbers: "Números",
+    zone_modifiers: "Modificadores",
+    selection_card_label: "Seleção Atual",
+    selection_none: "Nenhuma",
+    per_key_fill_all: "Aplicar em Tudo",
+    key_color_label: "Cor da Tecla",
+    per_key_banner_activate: "Ativar Personalizado",
+    per_key_leds_off_indicator: "LEDs desligados",
+    card_selection: "Seleção",
+    card_lit_keys: "Teclas Acesas",
+    card_active_color: "Cor Ativa",
+    card_tool: "Ferramenta",
+    dismiss: "Fechar",
+    udev_banner_prefix: "Permissão HID negada em",
+    udev_copy_command: "Copiar comando",
+    udev_copied: "Comando copiado",
+    udev_recheck: "Verificar novamente",
+    apply_failed_prefix: "Falha ao aplicar no teclado:",
+    action_retry: "Tentar novamente",
+    placeholder_coming_soon: "Esta tela será ativada nas próximas entregas.",
+    kb_title: "Remapeamento & Fn",
+    kb_reset_layer: "Restaurar Camada",
+    kb_layer_label: "Camada de Edição",
+    kb_layer_base: "Camada Base",
+    kb_layer_fn: "Camada FN",
+    kb_layer_base_short: "Base",
+    kb_layer_fn_short: "FN",
+    kb_selected_key_header: "Tecla de Origem → Destino",
+    kb_default_prefix: "Padrão",
+    kb_disabled_label: "Desativada",
+    kb_locked_fn_suffix: "reservado pelo firmware",
+    kb_locked_fn_hint: "Esta tecla possui atalho de fábrica fixo na Camada FN e não pode ser sobrescrita pelo firmware.",
+    kb_category_label: "Nova Função",
+    kb_cat_key_combo: "Tecla / Atalho",
+    kb_cat_fn: "Fn",
+    kb_cat_media: "Mídia",
+    kb_cat_mouse: "Mouse",
+    kb_cat_macro: "Macro",
+    kb_capture_key: "Capturar tecla",
+    kb_capturing_hint: "Pressione uma tecla… (Esc cancela)",
+    kb_search_placeholder: "Buscar tecla, F13–F24 ou código…",
+    kb_choose_key_placeholder: "Selecionar tecla…",
+    kb_modifiers_label: "Modificadores Combinados",
+    kb_modifiers_max_hint: "máx. 2",
+    kb_side_left: "Esq",
+    kb_side_right: "Dir",
+    kb_fn_description: "Transforma esta tecla física em um modificador Fn (acessa atalhos de fábrica e a Camada FN).",
+    kb_fn_assign_cta: "Atribuir Fn",
+    kb_fn_disabled_hint: "Não disponível na Camada FN.",
+    kb_macro_budget_suffix: "slots",
+    kb_macro_empty: "Nenhuma macro na biblioteca compartilhada ainda.",
+    kb_macro_limit_reached: "Limite de 10 slots de macro atingido neste perfil.",
+    kb_disable_key: "Desativar Tecla",
+    kb_reset_key: "Restaurar Padrão",
+    card_active_layer: "Camada Ativa",
+    card_selected_key: "Tecla Selecionada",
+    card_target_action: "Função Destino",
+    card_changes: "Alterações",
+    modal_zero_fn_title: "Aplicar sem nenhuma tecla Fn?",
+    modal_zero_fn_body: "Nenhuma tecla da Camada Base está atribuída à função Fn. Sem uma tecla Fn, você não conseguirá acionar a Camada FN nem os atalhos de fábrica no teclado.",
+    modal_zero_fn_confirm: "Aplicar mesmo assim",
+    modal_cancel: "Cancelar",
+    mac_title: "Editor de Macros",
+    mac_new: "+ Nova",
+    mac_record: "Gravar",
+    mac_stop: "Parar",
+    mac_stop_recording: "Parar gravação",
+    mac_recording_indicator: "Gravando",
+    mac_library_label: "Lista de Macros",
+    mac_library_empty: "Nenhuma macro criada. Clique em + Nova para começar.",
+    mac_rename: "Renomear",
+    mac_duplicate: "Duplicar",
+    mac_delete: "Excluir",
+    mac_assigned_label: "Atribuída neste perfil",
+    mac_assigned_none: "Nenhuma tecla atribuída neste perfil.",
+    mac_assign_key: "Atribuir tecla",
+    mac_cancel_pick: "Cancelar escolha",
+    mac_slots_full_hint: "Limite de 10/10 slots atingido neste perfil.",
+    mac_delay_real: "Atraso real",
+    mac_delay_fixed: "Atraso fixo",
+    mac_mouse_capture_hint: "Clique aqui para gravar cliques do mouse — Esq / Dir / Meio",
+    mac_sequence_label: "Sequência Gravada",
+    mac_events_unit: "eventos",
+    mac_sequence_empty: "Nenhum evento gravado. Clique em Gravar ou + Adicionar evento.",
+    mac_add_event: "+ Adicionar evento",
+    mac_add_event_confirm: "Adicionar",
+    mac_clear_events: "Limpar eventos",
+    mac_input_key: "Tecla",
+    mac_input_mouse: "Mouse",
+    mac_event_down: "↓ Pressionar",
+    mac_event_up: "↑ Soltar",
+    mac_mouse_left: "Mouse Esq",
+    mac_mouse_right: "Mouse Dir",
+    mac_mouse_middle: "Mouse Meio",
+    mac_playback_label: "Modo de Execução",
+    mac_mode_once: "1×",
+    mac_mode_repeat: "N×",
+    mac_mode_hold: "Segurar",
+    mac_mode_toggle: "Alternar",
+    mac_repeat_label: "Repetições (2–255)",
+    mac_validation_empty_events: "Adicione ao menos 1 evento antes de salvar (1–62).",
+    mac_validation_empty_name: "Informe um nome para a macro.",
+    card_active_macro: "Macro Ativa",
+    card_triggers: "Atribuições",
+    card_events: "Eventos",
+    card_profile_slots: "Slots do Perfil",
+    modal_dirty_macro_title: "Alterações não salvas na macro",
+    modal_dirty_macro_body: "A macro atual possui alterações não salvas. Deseja salvar antes de continuar?",
+    modal_dirty_macro_save: "Salvar macro",
+    modal_dirty_macro_discard: "Descartar",
+    modal_delete_macro_title: "Excluir macro em uso?",
+    modal_delete_macro_confirm: "Excluir e restaurar teclas",
+    modal_dirty_profile_title: "Alterações não salvas no perfil",
+    modal_dirty_profile_body: "O perfil atual possui alterações não salvas. Deseja salvar ou descartar antes de trocar?",
+    modal_dirty_profile_save: "Salvar e trocar",
+    modal_dirty_profile_discard: "Descartar e trocar",
+    modal_dirty_close_title: "Alterações não salvas",
+    modal_dirty_close_body: "Existem alterações não salvas. Deseja salvar ou descartar antes de sair?",
+    modal_dirty_close_save: "Salvar e sair",
+    modal_dirty_close_discard: "Descartar e sair",
     card_firmware: "Firmware",
     card_keyboard: "Dispositivo",
     card_renderer: "Renderizador",
@@ -254,17 +798,8 @@ const PT_BR: Strings = Strings {
     settings_fonts_license: "Inter · Spline Sans Mono (OFL-1.1)",
     modal_factory_reset_title: "Confirmar Reset de Fábrica",
     modal_factory_reset_body: "O teclado será sobrescrito com a configuração padrão de fábrica (iluminação Onda, todas as 69 teclas de fábrica nas camadas Base e FN e os 10 slots de macro limpos). Seus Perfis e sua Biblioteca de Macros no computador não serão alterados.",
-    modal_cancel: "Cancelar",
     modal_factory_reset_confirm: "Restaurar teclado",
-    dismiss: "Fechar",
-    udev_banner_prefix: "Permissão HID negada em",
-    udev_copy_command: "Copiar comando",
-    udev_copied: "Comando copiado",
-    udev_recheck: "Verificar novamente",
-    apply_failed_prefix: "Falha ao aplicar no teclado:",
     factory_reset_failed_prefix: "Falha no Reset de Fábrica:",
-    action_retry: "Tentar novamente",
-    placeholder_coming_soon: "Esta tela será ativada nas próximas entregas.",
 };
 
 const EN_US: Strings = Strings {
@@ -275,6 +810,14 @@ const EN_US: Strings = Strings {
     nav_macros: "Macros",
     nav_settings: "Settings",
     profiles_header: "Profiles",
+    profiles_new: "+ New",
+    profile_rename: "Rename",
+    profile_duplicate: "Duplicate",
+    profile_move_up: "Move Up",
+    profile_move_down: "Move Down",
+    profile_delete: "Delete",
+    profile_default_prefix: "Profile",
+    storage_warnings_header: "Storage warning",
     status_disconnected: "Disconnected",
     status_permission_denied: "HID Permission Needed",
     status_unknown: "Unverified",
@@ -304,6 +847,135 @@ const EN_US: Strings = Strings {
     card_color_per_key: "Per-key",
     card_brightness: "Brightness",
     card_speed: "Speed",
+    per_key_title: "Per-Key RGB",
+    per_key_clear_all: "Clear All",
+    per_key_tool_label: "Tool",
+    tool_paint: "Paint",
+    tool_erase: "Erase",
+    tool_eyedropper: "Eyedropper",
+    quick_zones_label: "Quick Zones",
+    zone_wasd: "WASD",
+    zone_arrows: "Arrows",
+    zone_numbers: "Numbers",
+    zone_modifiers: "Modifiers",
+    selection_card_label: "Current Selection",
+    selection_none: "None",
+    per_key_fill_all: "Fill All",
+    key_color_label: "Key Color",
+    per_key_banner_activate: "Activate Custom",
+    per_key_leds_off_indicator: "LEDs off",
+    card_selection: "Selection",
+    card_lit_keys: "Lit Keys",
+    card_active_color: "Active Color",
+    card_tool: "Tool",
+    dismiss: "Dismiss",
+    udev_banner_prefix: "HID permission denied on",
+    udev_copy_command: "Copy Command",
+    udev_copied: "Copied",
+    udev_recheck: "Re-check",
+    apply_failed_prefix: "Failed to apply to keyboard:",
+    action_retry: "Retry",
+    placeholder_coming_soon: "This screen will be enabled in upcoming milestones.",
+    kb_title: "Key Bindings & Fn",
+    kb_reset_layer: "Reset Layer",
+    kb_layer_label: "Layer",
+    kb_layer_base: "Base Layer",
+    kb_layer_fn: "FN Layer",
+    kb_layer_base_short: "Base",
+    kb_layer_fn_short: "FN",
+    kb_selected_key_header: "Source Key → Target",
+    kb_default_prefix: "Default",
+    kb_disabled_label: "Disabled",
+    kb_locked_fn_suffix: "reserved by firmware",
+    kb_locked_fn_hint: "This key has a hardcoded factory Fn shortcut and cannot be overridden by firmware.",
+    kb_category_label: "Action Category",
+    kb_cat_key_combo: "Key / Combo",
+    kb_cat_fn: "Fn",
+    kb_cat_media: "Media",
+    kb_cat_mouse: "Mouse",
+    kb_cat_macro: "Macro",
+    kb_capture_key: "Capture Key",
+    kb_capturing_hint: "Press any key… (Esc cancels)",
+    kb_search_placeholder: "Search key, F13–F24, or usage…",
+    kb_choose_key_placeholder: "Select key…",
+    kb_modifiers_label: "Combined Modifiers",
+    kb_modifiers_max_hint: "max 2",
+    kb_side_left: "Left",
+    kb_side_right: "Right",
+    kb_fn_description: "Turns this physical key into an Fn modifier (activates factory Fn shortcuts and the FN Layer).",
+    kb_fn_assign_cta: "Assign Fn",
+    kb_fn_disabled_hint: "Not available on FN Layer.",
+    kb_macro_budget_suffix: "slots",
+    kb_macro_empty: "No macros in the shared Macro Library yet.",
+    kb_macro_limit_reached: "All 10 Macro Slots are in use for this profile.",
+    kb_disable_key: "Disable Key",
+    kb_reset_key: "Reset Key",
+    card_active_layer: "Active Layer",
+    card_selected_key: "Selected Key",
+    card_target_action: "Target Action",
+    card_changes: "Changes",
+    modal_zero_fn_title: "Apply with zero Fn bindings?",
+    modal_zero_fn_body: "No key on the Base Layer is bound to Fn. Without an Fn key, you will not be able to access the FN Layer or factory shortcuts on the Keyboard.",
+    modal_zero_fn_confirm: "Apply Anyway",
+    modal_cancel: "Cancel",
+    mac_title: "Macro Editor",
+    mac_new: "+ New",
+    mac_record: "Record",
+    mac_stop: "Stop",
+    mac_stop_recording: "Stop Recording",
+    mac_recording_indicator: "Recording",
+    mac_library_label: "Macro Library",
+    mac_library_empty: "No macros yet. Click + New to create one.",
+    mac_rename: "Rename",
+    mac_duplicate: "Duplicate",
+    mac_delete: "Delete",
+    mac_assigned_label: "Assigned in Profile",
+    mac_assigned_none: "No keys assigned in this profile.",
+    mac_assign_key: "Assign Key",
+    mac_cancel_pick: "Cancel Pick",
+    mac_slots_full_hint: "All 10/10 slots are full in this profile.",
+    mac_delay_real: "Real Timing",
+    mac_delay_fixed: "Fixed Delay",
+    mac_mouse_capture_hint: "Click here to record mouse clicks — Left / Right / Middle",
+    mac_sequence_label: "Event Sequence",
+    mac_events_unit: "events",
+    mac_sequence_empty: "No events yet. Click Record or + Add Event.",
+    mac_add_event: "+ Add Event",
+    mac_add_event_confirm: "Add",
+    mac_clear_events: "Clear Events",
+    mac_input_key: "Key",
+    mac_input_mouse: "Mouse",
+    mac_event_down: "↓ Down",
+    mac_event_up: "↑ Up",
+    mac_mouse_left: "Mouse Left",
+    mac_mouse_right: "Mouse Right",
+    mac_mouse_middle: "Mouse Middle",
+    mac_playback_label: "Playback Mode",
+    mac_mode_once: "1×",
+    mac_mode_repeat: "N×",
+    mac_mode_hold: "While Held",
+    mac_mode_toggle: "Toggle",
+    mac_repeat_label: "Repeats (2–255)",
+    mac_validation_empty_events: "Add at least 1 event before saving (1–62).",
+    mac_validation_empty_name: "Enter a name for the macro.",
+    card_active_macro: "Active Macro",
+    card_triggers: "Triggers",
+    card_events: "Events",
+    card_profile_slots: "Profile Slots",
+    modal_dirty_macro_title: "Unsaved macro changes",
+    modal_dirty_macro_body: "The current macro has unsaved changes. Save before switching?",
+    modal_dirty_macro_save: "Save Macro",
+    modal_dirty_macro_discard: "Discard",
+    modal_delete_macro_title: "Delete referenced macro?",
+    modal_delete_macro_confirm: "Delete & Reset Keys",
+    modal_dirty_profile_title: "Unsaved profile changes",
+    modal_dirty_profile_body: "The active profile has unsaved changes. Save or discard before switching?",
+    modal_dirty_profile_save: "Save & Switch",
+    modal_dirty_profile_discard: "Discard & Switch",
+    modal_dirty_close_title: "Unsaved changes",
+    modal_dirty_close_body: "There are unsaved changes. Save or discard before exiting?",
+    modal_dirty_close_save: "Save & Exit",
+    modal_dirty_close_discard: "Discard & Exit",
     card_firmware: "Firmware",
     card_keyboard: "Keyboard",
     card_renderer: "Renderer",
@@ -344,15 +1016,6 @@ const EN_US: Strings = Strings {
     settings_fonts_license: "Inter · Spline Sans Mono (OFL-1.1)",
     modal_factory_reset_title: "Confirm Factory Reset",
     modal_factory_reset_body: "The Keyboard will be overwritten with the verified factory baseline (Wave Lighting, all 69 factory Key Bindings across Base and FN Layers, and all 10 Macro Slots cleared). Your host Profiles and Macro Library will remain untouched.",
-    modal_cancel: "Cancel",
     modal_factory_reset_confirm: "Reset Keyboard",
-    dismiss: "Dismiss",
-    udev_banner_prefix: "HID permission denied on",
-    udev_copy_command: "Copy Command",
-    udev_copied: "Copied",
-    udev_recheck: "Re-check",
-    apply_failed_prefix: "Failed to apply to keyboard:",
     factory_reset_failed_prefix: "Factory Reset failed:",
-    action_retry: "Retry",
-    placeholder_coming_soon: "This screen will be enabled in upcoming milestones.",
 };

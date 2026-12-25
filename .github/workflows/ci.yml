@@ -46,6 +46,13 @@ jobs:
       - name: Run Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
 
+      - name: Check forbidden glossary terms
+        run: |
+          if grep -rnEi '\b(keymap|layer_?0|layer_?2|magic_fn|dirty_buffer|hardware_slot)\b' crates/; then
+            echo "error: forbidden GLOSSARY.md synonym found in crates/" >&2
+            exit 1
+          fi
+
       - name: Run hardware-free tests (tiny-skia)
         env:
           ICED_BACKEND: tiny-skia

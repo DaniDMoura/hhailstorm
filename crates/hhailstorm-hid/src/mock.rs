@@ -20,6 +20,17 @@ enum OpenOutcome {
     PermissionDenied(String),
 }
 
+/// Fault-injection schedule for `0x19` Macro ACK replies in tests.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MacroAckBehavior {
+    /// Reply with authentic 64-byte Hailstorm ACK `[0x01, 0x19, 0x00, 0x00, ...]`.
+    Ack,
+    /// Do not reply (simulates 100 ms read timeout).
+    Timeout,
+    /// Reply with a report carrying a non-`0x19` opcode byte (must be discarded).
+    WrongOpcode(u8),
+}
+
 #[derive(Debug)]
 struct MockState {
     open_outcome: OpenOutcome,
@@ -27,11 +38,13 @@ struct MockState {
     open_count: usize,
     close_count: usize,
     drain_count: usize,
+    total_drained_reports: usize,
     stale_inputs: VecDeque<[u8; REPORT_LEN]>,
     pending_reads: VecDeque<Result<Option<[u8; REPORT_LEN]>, String>>,
+    macro_ack_queue: VecDeque<MacroAckBehavior>,
     recorded_reports: Vec<[u8; REPORT_LEN]>,
     next_write_error: Option<String>,
-    drop_macro_acks: usize,
+    fail_write_countdown: Option<(usize, String)>,
     auto_reply_hailstorm: bool,
     firmware_csv: String,
 }
@@ -59,16 +72,35 @@ impl MockObserver {
         self.state.lock().unwrap().drain_count
     }
 
+    pub fn total_drained_reports(&self) -> usize {
+        self.state.lock().unwrap().total_drained_reports
+    }
+
+    pub fn pending_stale_inputs_len(&self) -> usize {
+        self.state.lock().unwrap().stale_inputs.len()
+    }
+
     pub fn push_stale_input(&self, report: [u8; REPORT_LEN]) {
         self.state.lock().unwrap().stale_inputs.push_back(report);
+    }
+
+    /// Schedules the reply behavior for the next `0x19` Macro packet write (FIFO).
+    /// When empty, `MockHidTransport` defaults to `MacroAckBehavior::Ack`.
+    pub fn push_macro_ack_behavior(&self, behavior: MacroAckBehavior) {
+        self.state
+            .lock()
+            .unwrap()
+            .macro_ack_queue
+            .push_back(behavior);
     }
 
     pub fn fail_next_write(&self, message: impl Into<String>) {
         self.state.lock().unwrap().next_write_error = Some(message.into());
     }
 
-    pub fn drop_next_macro_acks(&self, count: usize) {
-        self.state.lock().unwrap().drop_macro_acks = count;
+    /// Fails the `n`-th subsequent write (`1` = next write, `5` = 5th write from now).
+    pub fn fail_write_after(&self, nth_write: usize, message: impl Into<String>) {
+        self.state.lock().unwrap().fail_write_countdown = Some((nth_write.max(1), message.into()));
     }
 
     pub fn set_connected(&self, path: impl Into<String>) {
@@ -106,11 +138,13 @@ impl MockHidTransport {
                 open_count: 0,
                 close_count: 0,
                 drain_count: 0,
+                total_drained_reports: 0,
                 stale_inputs: VecDeque::new(),
                 pending_reads: VecDeque::new(),
+                macro_ack_queue: VecDeque::new(),
                 recorded_reports: Vec::new(),
                 next_write_error: None,
-                drop_macro_acks: 0,
+                fail_write_countdown: None,
                 auto_reply_hailstorm,
                 firmware_csv: DEFAULT_FIRMWARE_CSV.to_string(),
             })),
@@ -170,6 +204,12 @@ impl HidTransport for MockHidTransport {
         if let Some(msg) = st.next_write_error.take() {
             return Err(HidError::Io(msg));
         }
+        if let Some((remaining, msg)) = st.fail_write_countdown.take() {
+            if remaining <= 1 {
+                return Err(HidError::Io(msg));
+            }
+            st.fail_write_countdown = Some((remaining - 1, msg));
+        }
         let bytes = *report.as_bytes();
         st.recorded_reports.push(bytes);
 
@@ -195,20 +235,36 @@ impl HidTransport for MockHidTransport {
                     st.pending_reads.push_back(Ok(Some(reply)));
                 }
                 Opcode::LayerBindings => {
-                    // Physical hardware queues one unread input report per 0x18 packet.
+                    // Physical firmware queues one unread 0x18 input report per 0x18 write
+                    // (20 queued reports across Base + FN layers; wire-protocol-verified.md §2.4).
                     let mut queued = [0u8; REPORT_LEN];
                     queued[0] = 0x01;
-                    queued[1] = Opcode::LayerBindings.wire_byte();
+                    queued[1] = 0x18;
+                    queued[2] = bytes[2];
+                    queued[4] = bytes[4];
                     st.stale_inputs.push_back(queued);
                 }
                 Opcode::Macro => {
-                    if st.drop_macro_acks > 0 {
-                        st.drop_macro_acks -= 1;
-                    } else {
-                        let mut ack = [0u8; REPORT_LEN];
-                        ack[0] = 0x01;
-                        ack[1] = Opcode::Macro.wire_byte();
-                        st.pending_reads.push_back(Ok(Some(ack)));
+                    let behavior = st
+                        .macro_ack_queue
+                        .pop_front()
+                        .unwrap_or(MacroAckBehavior::Ack);
+                    match behavior {
+                        MacroAckBehavior::Ack => {
+                            // Live-verified Hailstorm 0x19 ACK: [0x01, 0x19, 0x00, 0x00, ...]
+                            // (r[2] and r[4] are always 0x00, never echoing slot/N).
+                            let mut ack = [0u8; REPORT_LEN];
+                            ack[0] = 0x01;
+                            ack[1] = 0x19;
+                            st.pending_reads.push_back(Ok(Some(ack)));
+                        }
+                        MacroAckBehavior::Timeout => {}
+                        MacroAckBehavior::WrongOpcode(op) => {
+                            let mut wrong = [0u8; REPORT_LEN];
+                            wrong[0] = 0x01;
+                            wrong[1] = op;
+                            st.pending_reads.push_back(Ok(Some(wrong)));
+                        }
                     }
                 }
                 _ => {}
@@ -242,6 +298,7 @@ impl HidTransport for MockHidTransport {
         let count = st.stale_inputs.len();
         st.stale_inputs.clear();
         st.drain_count += 1;
+        st.total_drained_reports += count;
         Ok(count)
     }
 

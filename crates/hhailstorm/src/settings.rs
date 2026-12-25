@@ -7,7 +7,7 @@
 use hhailstorm_core::domain::{Locale, SyncState};
 use hhailstorm_core::protocol::{PRODUCT_ID, VENDOR_ID};
 use hhailstorm_hid::transport::{HardwareConnection, udev_setup_command};
-use iced::widget::{Id, button, column, container, opaque, row, scrollable, space, text, toggler};
+use iced::widget::{Id, button, column, container, row, scrollable, space, text, toggler};
 use iced::{Alignment, Element, Fill, Length, Padding};
 
 use crate::app::{Message, status_pill, telemetry_card};
@@ -220,7 +220,7 @@ fn view_hardware_diagnostics<'a>(s: Strings, data: &SettingsViewData<'a>) -> Ele
     )
     .width(Fill)
     .padding(12)
-    .style(theme::settings_card);
+    .style(theme::inspector_card_container);
 
     let udev_card = view_udev_card(s, data);
 
@@ -324,7 +324,7 @@ fn view_udev_card<'a>(s: Strings, data: &SettingsViewData<'a>) -> Element<'a, Me
     let card_style: fn(&iced::Theme) -> container::Style = match data.connection {
         HardwareConnection::Connected(_) => theme::udev_ok_card,
         HardwareConnection::PermissionDenied(_) => theme::error_banner_container,
-        HardwareConnection::Disconnected => theme::settings_card,
+        HardwareConnection::Disconnected => theme::inspector_card_container,
     };
 
     container(card_col)
@@ -370,7 +370,7 @@ fn view_app_preferences<'a>(s: Strings, data: &SettingsViewData<'a>) -> Element<
     )
     .width(Fill)
     .padding(12)
-    .style(theme::settings_card);
+    .style(theme::inspector_card_container);
 
     // 2. Language segmented toggle (Português (BR) / English (US))
     let pt_selected = data.locale == Locale::PtBr;
@@ -440,7 +440,7 @@ fn view_app_preferences<'a>(s: Strings, data: &SettingsViewData<'a>) -> Element<
     )
     .width(Fill)
     .padding(12)
-    .style(theme::settings_card);
+    .style(theme::inspector_card_container);
 
     // 4. Graphics Backend readout (wgpu (GPU) vs tiny-skia (CPU fallback))
     let renderer_card = container(diagnostic_inline_row(
@@ -449,7 +449,7 @@ fn view_app_preferences<'a>(s: Strings, data: &SettingsViewData<'a>) -> Element<
     ))
     .width(Fill)
     .padding(12)
-    .style(theme::settings_card);
+    .style(theme::inspector_card_container);
 
     column![
         section_title,
@@ -477,7 +477,7 @@ fn view_maintenance_and_about<'a>(s: Strings, data: &SettingsViewData<'a>) -> El
     let mut reset_btn = button(text(reset_label).size(12).font(FONT_UI_MEDIUM))
         .width(Fill)
         .padding(Padding::from([9, 12]))
-        .style(theme::danger_outline_button(data.can_factory_reset));
+        .style(theme::danger_button(data.can_factory_reset));
     if data.can_factory_reset {
         reset_btn = reset_btn.on_press(Message::RequestFactoryReset);
     }
@@ -495,7 +495,7 @@ fn view_maintenance_and_about<'a>(s: Strings, data: &SettingsViewData<'a>) -> El
     )
     .width(Fill)
     .padding(12)
-    .style(theme::settings_card);
+    .style(theme::inspector_card_container);
 
     let about_card = container(
         column![
@@ -528,60 +528,12 @@ fn view_maintenance_and_about<'a>(s: Strings, data: &SettingsViewData<'a>) -> El
     )
     .width(Fill)
     .padding(12)
-    .style(theme::settings_card);
+    .style(theme::inspector_card_container);
 
     column![section_title, maintenance_card, about_card]
         .spacing(10)
         .width(Fill)
         .into()
-}
-
-/// Centered dark obsidian confirmation modal for software Factory Reset (`ui-spec.md` §3.3 #7).
-pub fn view_factory_reset_modal<'a>(s: Strings) -> Element<'a, Message> {
-    let cancel_btn = button(text(s.modal_cancel).size(12).font(FONT_UI_MEDIUM))
-        .padding(Padding::from([9, 14]))
-        .style(theme::secondary_button(true))
-        .on_press(Message::CancelFactoryReset);
-
-    let confirm_btn = button(
-        text(s.modal_factory_reset_confirm)
-            .size(12)
-            .font(FONT_UI_SEMIBOLD),
-    )
-    .padding(Padding::from([9, 14]))
-    .style(theme::danger_button(true))
-    .on_press(Message::ConfirmFactoryReset);
-
-    let dialog = container(
-        column![
-            text(s.modal_factory_reset_title)
-                .size(16)
-                .font(FONT_UI_SEMIBOLD)
-                .color(AG_TEXT),
-            text(s.modal_factory_reset_body)
-                .size(13)
-                .font(FONT_UI)
-                .color(AG_TEXT_MUTED),
-            row![space::horizontal(), cancel_btn, confirm_btn]
-                .spacing(10)
-                .align_y(Alignment::Center)
-                .width(Fill),
-        ]
-        .spacing(16)
-        .width(Fill),
-    )
-    .width(Length::Fixed(460.0))
-    .padding(22)
-    .style(theme::modal_card);
-
-    opaque(
-        container(dialog)
-            .width(Fill)
-            .height(Fill)
-            .center_x(Fill)
-            .center_y(Fill)
-            .style(theme::modal_backdrop),
-    )
 }
 
 fn diagnostic_inline_row<'a>(label: &'static str, value: String) -> Element<'a, Message> {

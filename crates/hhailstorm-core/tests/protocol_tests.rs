@@ -1,11 +1,12 @@
 use hhailstorm_core::domain::{
-    ColorMode, Draft, Layer, Lighting, LightingEffect, Locale, PRESET_COLORS, Profile, RgbColor,
+    ColorMode, Draft, Lighting, LightingEffect, Locale, PRESET_COLORS, PerKeyMap, Profile,
+    ProfileLayers, RgbColor,
 };
-use hhailstorm_core::matrix::{PHYSICAL_KEYS, UNUSED_SLOTS};
+use hhailstorm_core::matrix::{PHYSICAL_KEYS, PhysicalKey, UNUSED_SLOTS};
 use hhailstorm_core::protocol::{
-    Opcode, REPORT_LEN, encode_effects_query, encode_factory_layer, encode_factory_reset,
-    encode_firmware_query, encode_lighting, encode_macro_slot_clear, is_macro_ack,
-    parse_effects_reply, parse_firmware_reply,
+    Opcode, PER_KEY_PACKET_COUNT, REPORT_LEN, encode_effects_query, encode_factory_reset,
+    encode_firmware_query, encode_layer_bindings, encode_lighting, encode_macro_clear_slot,
+    encode_per_key_rgb, is_macro_ack, parse_effects_reply, parse_firmware_reply,
 };
 
 #[test]
@@ -254,6 +255,70 @@ fn all_15_lighting_effects_have_expected_wire_ids_and_capabilities() {
 }
 
 #[test]
+fn per_key_0x09_encodes_eight_packets_with_iso_enter_and_63_zeroed_unused_slots() {
+    let mut map = PerKeyMap::default();
+    map.set(PhysicalKey::Esc, RgbColor::new(0x11, 0x22, 0x33)); // pos 22 -> n=1, slot 4, bytes 18..21
+    map.set(PhysicalKey::Enter, RgbColor::new(0xAA, 0xBB, 0xCC)); // (3,14) pos 80 -> n=4, slot 8, bytes 30..33
+    map.set(PhysicalKey::Right, RgbColor::new(0xFE, 0xDC, 0xBA)); // pos 126 -> n=7, slot 0, bytes 6..9
+    map.set(PhysicalKey::Space, RgbColor::BLACK); // black omitted
+
+    assert_eq!(map.lit_count(), 3);
+    assert_eq!(map.get(PhysicalKey::Space), None);
+    assert_eq!(map.color_or_black(PhysicalKey::Space), RgbColor::BLACK);
+
+    let packets = encode_per_key_rgb(&map);
+    assert_eq!(packets.len(), PER_KEY_PACKET_COUNT);
+    assert_eq!(PER_KEY_PACKET_COUNT, 8);
+
+    for (n, report) in packets.iter().enumerate() {
+        assert_eq!(report.opcode(), Opcode::PerKeyRgb);
+        let b = report.as_bytes();
+        let expected_len: usize = if n < 7 { 54 } else { 18 };
+        assert_eq!(b[0], 0x01);
+        assert_eq!(b[1], 0x09);
+        assert_eq!(b[2], 0x00); // slot = 0
+        assert_eq!(b[3], 0x00);
+        assert_eq!(b[4], n as u8);
+        assert_eq!(b[5], expected_len as u8);
+        assert!(
+            b[6 + expected_len..].iter().all(|&v| v == 0),
+            "trailing bytes must be zero in packet {n}"
+        );
+    }
+
+    assert_eq!(&packets[1].as_bytes()[18..21], &[0x11, 0x22, 0x33]);
+    assert_eq!(&packets[4].as_bytes()[30..33], &[0xAA, 0xBB, 0xCC]);
+    assert_eq!(&packets[7].as_bytes()[6..9], &[0xFE, 0xDC, 0xBA]);
+
+    // Fill all 69 Physical Keys and verify all 63 unused matrix slots remain strictly [0, 0, 0]
+    let mut full = PerKeyMap::default();
+    full.fill_all(RgbColor::new(0xFF, 0x80, 0x40));
+    assert_eq!(full.lit_count(), PHYSICAL_KEYS.len());
+
+    let full_packets = encode_per_key_rgb(&full);
+    for &unused_pos in &UNUSED_SLOTS {
+        let pkt = usize::from(unused_pos) / 18;
+        let offset = 6 + (usize::from(unused_pos) % 18) * 3;
+        assert_eq!(
+            &full_packets[pkt].as_bytes()[offset..offset + 3],
+            &[0, 0, 0],
+            "unused matrix slot {unused_pos} must stay [0, 0, 0]"
+        );
+    }
+    for meta in &PHYSICAL_KEYS {
+        let pkt = usize::from(meta.pos) / 18;
+        let offset = 6 + (usize::from(meta.pos) % 18) * 3;
+        assert_eq!(
+            &full_packets[pkt].as_bytes()[offset..offset + 3],
+            &[0xFF, 0x80, 0x40],
+            "mapped physical key {} (pos {}) must carry fill RGB",
+            meta.slug,
+            meta.pos
+        );
+    }
+}
+
+#[test]
 fn factory_reset_encodes_wave_lighting_20_layer_packets_and_50_macro_clears() {
     let reset = encode_factory_reset(0xBEEF);
 
@@ -272,12 +337,10 @@ fn factory_reset_encodes_wave_lighting_20_layer_packets_and_50_macro_clears() {
     assert_eq!(p07[16], 0x01); // colourful = 1
     assert_eq!(&p07[62..64], &[0xBE, 0xEF]);
 
-    // 2. 20x 0x18 packets: 10 Base (LAYER=0x00) followed by 10 FN (LAYER=0x02)
+    // 2. 20x 0x18 packets match encode_layer_bindings(&ProfileLayers::default())
+    let factory_layers = encode_layer_bindings(&ProfileLayers::default()).expect("valid factory");
+    assert_eq!(reset.layer_bindings, factory_layers);
     assert_eq!(reset.layer_bindings.len(), 20);
-    let base_packets = encode_factory_layer(Layer::Base);
-    let fn_packets = encode_factory_layer(Layer::Fn);
-    assert_eq!(&reset.layer_bindings[0..10], &base_packets[..]);
-    assert_eq!(&reset.layer_bindings[10..20], &fn_packets[..]);
 
     for (layer_idx, expected_layer_byte) in [(0usize, 0x00u8), (1usize, 0x02u8)] {
         let slice = &reset.layer_bindings[layer_idx * 10..(layer_idx + 1) * 10];
@@ -291,7 +354,6 @@ fn factory_reset_encodes_wave_lighting_20_layer_packets_and_50_macro_clears() {
             assert_eq!(b[4], n as u8);
             let expected_len = if n < 9 { 0x38 } else { 0x18 };
             assert_eq!(b[5], expected_len);
-            // Trailing padding after payload must be zero
             let payload_end = 6 + expected_len as usize;
             assert!(
                 b[payload_end..].iter().all(|&x| x == 0),
@@ -299,19 +361,13 @@ fn factory_reset_encodes_wave_lighting_20_layer_packets_and_50_macro_clears() {
             );
         }
 
-        // Spot-check verified ABNT2 factory usages & Fn entry at exact (packet, offset)
-        // Esc: pos 22 -> pkt 1, entry 8 (offset 38) -> [0x00, 0x29, 0x00, 0x00]
-        assert_eq!(&slice[1].as_bytes()[38..42], &[0x00, 0x29, 0x00, 0x00]);
-        // RightBracket ']': pos 79 -> pkt 5, entry 9 (offset 42) -> [0x00, 0x32, 0x00, 0x00]
-        assert_eq!(&slice[5].as_bytes()[42..46], &[0x00, 0x32, 0x00, 0x00]);
-        // Slash '/': pos 99 -> pkt 7, entry 1 (offset 10) -> [0x00, 0x87, 0x00, 0x00]
-        assert_eq!(&slice[7].as_bytes()[10..14], &[0x00, 0x87, 0x00, 0x00]);
-        // Physical Fn: pos 121 -> pkt 8, entry 9 (offset 42) -> [0x01, 0x00, 0x00, 0x00]
-        assert_eq!(&slice[8].as_bytes()[42..46], &[0x01, 0x00, 0x00, 0x00]);
-        // Right arrow: pos 126 -> pkt 9, entry 0 (offset 6) -> [0x00, 0x4F, 0x00, 0x00]
-        assert_eq!(&slice[9].as_bytes()[6..10], &[0x00, 0x4F, 0x00, 0x00]);
+        // Spot-check verified ABNT2 factory usages & Fn entry
+        assert_eq!(&slice[1].as_bytes()[38..42], &[0x00, 0x29, 0x00, 0x00]); // Esc (pos 22)
+        assert_eq!(&slice[5].as_bytes()[42..46], &[0x00, 0x32, 0x00, 0x00]); // ']' (pos 79)
+        assert_eq!(&slice[7].as_bytes()[10..14], &[0x00, 0x87, 0x00, 0x00]); // '/' (pos 99)
+        assert_eq!(&slice[8].as_bytes()[42..46], &[0x01, 0x00, 0x00, 0x00]); // Fn (pos 121)
+        assert_eq!(&slice[9].as_bytes()[6..10], &[0x00, 0x4F, 0x00, 0x00]); // Right (pos 126)
 
-        // Verify all 69 Physical Keys are populated and all 63 unused slots are zeroed
         for meta in &PHYSICAL_KEYS {
             let pkt_idx = (meta.pos as usize) / 14;
             let off = 6 + ((meta.pos as usize) % 14) * 4;
@@ -341,7 +397,7 @@ fn factory_reset_encodes_wave_lighting_20_layer_packets_and_50_macro_clears() {
     // 3. 50x 0x19 zero-clear packets across slots 0..=9 (5 packets per slot)
     assert_eq!(reset.macro_clears.len(), 50);
     for slot in 0u8..10 {
-        let slot_pkts = encode_macro_slot_clear(slot);
+        let slot_pkts = encode_macro_clear_slot(slot).expect("valid slot");
         let base = (slot as usize) * 5;
         assert_eq!(&reset.macro_clears[base..base + 5], &slot_pkts[..]);
 
@@ -368,8 +424,6 @@ fn macro_ack_matches_only_opcode_0x19_at_byte_1() {
     ack[0] = 0x01;
     ack[1] = 0x19;
     assert!(is_macro_ack(&ack));
-
-    // Non-zero r[2]/r[4] or zero r[2]/r[4] both match because hardware always sends 0x00
     assert!(is_macro_ack(&[0x01, 0x19]));
     assert!(!is_macro_ack(&[0x01]));
     assert!(!is_macro_ack(&[]));

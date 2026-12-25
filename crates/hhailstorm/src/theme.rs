@@ -104,6 +104,18 @@ pub fn card_container(_theme: &Theme) -> container::Style {
     }
 }
 
+pub fn inspector_card_container(_theme: &Theme) -> container::Style {
+    container::Style {
+        background: Some(AG_CARD.into()),
+        border: Border {
+            color: Color::TRANSPARENT,
+            width: 0.0,
+            radius: 8.0.into(),
+        },
+        ..Default::default()
+    }
+}
+
 pub fn pill_container(_theme: &Theme) -> container::Style {
     container::Style {
         background: Some(AG_CARD.into()),
@@ -116,13 +128,15 @@ pub fn pill_container(_theme: &Theme) -> container::Style {
     }
 }
 
+const fn with_alpha(color: Color, a: f32) -> Color {
+    Color { a, ..color }
+}
+
 pub fn error_banner_container(_theme: &Theme) -> container::Style {
     container::Style {
-        background: Some(
-            Color::from_rgba(248.0 / 255.0, 113.0 / 255.0, 113.0 / 255.0, 0.12).into(),
-        ),
+        background: Some(with_alpha(STATUS_ERROR, 0.12).into()),
         border: Border {
-            color: Color::from_rgba(248.0 / 255.0, 113.0 / 255.0, 113.0 / 255.0, 0.45),
+            color: with_alpha(STATUS_ERROR, 0.45),
             width: 1.0,
             radius: 8.0.into(),
         },
@@ -130,12 +144,36 @@ pub fn error_banner_container(_theme: &Theme) -> container::Style {
     }
 }
 
-pub fn settings_card(_theme: &Theme) -> container::Style {
+pub fn warning_banner_container(_theme: &Theme) -> container::Style {
+    container::Style {
+        background: Some(with_alpha(STATUS_WARN, 0.12).into()),
+        border: Border {
+            color: with_alpha(STATUS_WARN, 0.45),
+            width: 1.0,
+            radius: 8.0.into(),
+        },
+        ..Default::default()
+    }
+}
+
+pub fn warn_banner_container(_theme: &Theme) -> container::Style {
+    container::Style {
+        background: Some(with_alpha(STATUS_WARN, 0.10).into()),
+        border: Border {
+            color: with_alpha(STATUS_WARN, 0.40),
+            width: 1.0,
+            radius: 8.0.into(),
+        },
+        ..Default::default()
+    }
+}
+
+pub fn recessed_card_container(_theme: &Theme) -> container::Style {
     container::Style {
         background: Some(AG_CARD.into()),
         border: Border {
-            color: Color::TRANSPARENT,
-            width: 0.0,
+            color: AG_BORDER,
+            width: 1.0,
             radius: 8.0.into(),
         },
         ..Default::default()
@@ -156,18 +194,9 @@ pub fn settings_well(_theme: &Theme) -> container::Style {
 
 pub fn udev_ok_card(_theme: &Theme) -> container::Style {
     container::Style {
-        background: Some(
-            Color {
-                a: 0.10,
-                ..STATUS_SYNCED
-            }
-            .into(),
-        ),
+        background: Some(with_alpha(STATUS_SYNCED, 0.10).into()),
         border: Border {
-            color: Color {
-                a: 0.35,
-                ..STATUS_SYNCED
-            },
+            color: with_alpha(STATUS_SYNCED, 0.35),
             width: 1.0,
             radius: 8.0.into(),
         },
@@ -177,13 +206,7 @@ pub fn udev_ok_card(_theme: &Theme) -> container::Style {
 
 pub fn modal_backdrop(_theme: &Theme) -> container::Style {
     container::Style {
-        background: Some(
-            Color {
-                a: 0.72,
-                ..AG_STAGE
-            }
-            .into(),
-        ),
+        background: Some(with_alpha(AG_STAGE, 0.78).into()),
         ..Default::default()
     }
 }
@@ -200,6 +223,94 @@ pub fn modal_card(_theme: &Theme) -> container::Style {
     }
 }
 
+pub fn trigger_chip_container(_theme: &Theme) -> container::Style {
+    container::Style {
+        background: Some(with_alpha(STATUS_WARN, 0.14).into()),
+        border: Border {
+            color: with_alpha(STATUS_WARN, 0.45),
+            width: 1.0,
+            radius: 4.0.into(),
+        },
+        ..Default::default()
+    }
+}
+
+pub fn recording_bar_container(_theme: &Theme) -> container::Style {
+    container::Style {
+        background: Some(with_alpha(STATUS_ERROR, 0.08).into()),
+        border: Border {
+            color: with_alpha(STATUS_ERROR, 0.40),
+            width: 1.0,
+            radius: 8.0.into(),
+        },
+        ..Default::default()
+    }
+}
+
+pub fn danger_button(enabled: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |_theme, status| {
+        let bg = if !enabled {
+            AG_INPUT
+        } else if matches!(status, button::Status::Hovered | button::Status::Pressed) {
+            with_alpha(STATUS_ERROR, 0.24)
+        } else {
+            with_alpha(STATUS_ERROR, 0.14)
+        };
+        button::Style {
+            background: Some(bg.into()),
+            text_color: if enabled { STATUS_ERROR } else { AG_TEXT_MUTED },
+            border: Border {
+                color: if enabled {
+                    with_alpha(STATUS_ERROR, 0.45)
+                } else {
+                    AG_BORDER
+                },
+                width: 1.0,
+                radius: 6.0.into(),
+            },
+            shadow: Shadow::default(),
+            snap: true,
+        }
+    }
+}
+
+pub fn capture_button(
+    capturing: bool,
+    disabled: bool,
+) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |_theme, status| {
+        let bg = if capturing {
+            with_alpha(BADGE_MEDIA, 0.18)
+        } else if disabled {
+            AG_INPUT
+        } else if matches!(status, button::Status::Hovered | button::Status::Pressed) {
+            AG_HOVER
+        } else {
+            AG_CARD
+        };
+        button::Style {
+            background: Some(bg.into()),
+            text_color: if capturing {
+                BADGE_MEDIA
+            } else if disabled {
+                AG_TEXT_MUTED
+            } else {
+                AG_TEXT
+            },
+            border: Border {
+                color: if capturing {
+                    BADGE_MEDIA
+                } else {
+                    AG_BORDER_STRONG
+                },
+                width: 1.0,
+                radius: 6.0.into(),
+            },
+            shadow: Shadow::default(),
+            snap: true,
+        }
+    }
+}
 pub fn divider_rule(_theme: &Theme) -> container::Style {
     container::Style {
         background: Some(AG_HOVER.into()),
@@ -361,70 +472,6 @@ pub fn secondary_button(enabled: bool) -> impl Fn(&Theme, button::Status) -> but
             border: Border {
                 color: AG_BORDER,
                 width: 1.0,
-                radius: 6.0.into(),
-            },
-            shadow: Shadow::default(),
-            snap: true,
-        }
-    }
-}
-
-pub fn danger_outline_button(enabled: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
-    move |_theme, status| {
-        let bg = if !enabled {
-            AG_INPUT
-        } else if matches!(status, button::Status::Hovered | button::Status::Pressed) {
-            Color {
-                a: 0.16,
-                ..STATUS_ERROR
-            }
-        } else {
-            AG_CARD
-        };
-        let border_color = if enabled {
-            Color {
-                a: 0.50,
-                ..STATUS_ERROR
-            }
-        } else {
-            AG_BORDER
-        };
-        button::Style {
-            background: Some(bg.into()),
-            text_color: if enabled { STATUS_ERROR } else { AG_TEXT_MUTED },
-            border: Border {
-                color: border_color,
-                width: 1.0,
-                radius: 6.0.into(),
-            },
-            shadow: Shadow::default(),
-            snap: true,
-        }
-    }
-}
-
-pub fn danger_button(enabled: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
-    move |_theme, status| {
-        let bg = if !enabled {
-            AG_ELEVATED
-        } else if matches!(status, button::Status::Hovered | button::Status::Pressed) {
-            Color {
-                a: 0.88,
-                ..STATUS_ERROR
-            }
-        } else {
-            STATUS_ERROR
-        };
-        button::Style {
-            background: Some(bg.into()),
-            text_color: if enabled {
-                AG_ON_PRIMARY
-            } else {
-                AG_TEXT_MUTED
-            },
-            border: Border {
-                color: Color::TRANSPARENT,
-                width: 0.0,
                 radius: 6.0.into(),
             },
             shadow: Shadow::default(),

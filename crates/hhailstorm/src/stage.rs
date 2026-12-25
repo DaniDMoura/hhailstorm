@@ -4,7 +4,7 @@
 use std::cell::Cell;
 use std::collections::BTreeSet;
 
-use hhailstorm_core::domain::{Lighting, LightingEffect, RgbColor};
+use hhailstorm_core::domain::{Lighting, LightingEffect, PerKeyMap, RgbColor};
 use hhailstorm_core::matrix::{PHYSICAL_KEY_COUNT, PHYSICAL_KEYS, PhysicalKey};
 use iced::alignment;
 use iced::mouse;
@@ -421,6 +421,8 @@ pub enum StageInteractionMode {
     Select,
     /// Interactive per-key painting (left click/drag paint, right click/drag erase, `Shift+Click` select).
     PaintDrag,
+    /// Interactive color sampling (left click samples without starting a drag; right click/drag still erases).
+    Eyedropper,
 }
 
 /// High-level pointer events emitted by `StageCanvas`.
@@ -437,6 +439,7 @@ pub enum StageEvent {
         erase: bool,
     },
     DragEnded,
+    BackgroundClicked,
     StageClicked,
     RendererDetected {
         is_tiny_skia: bool,
@@ -506,6 +509,29 @@ fn rgb_to_lit_iced(c: RgbColor) -> Option<Color> {
     }
 }
 
+fn per_key_colors(map: &PerKeyMap) -> [Option<Color>; PHYSICAL_KEY_COUNT] {
+    let mut colors = [None; PHYSICAL_KEY_COUNT];
+    for meta in &PHYSICAL_KEYS {
+        colors[meta.index] = map.get(meta.key).and_then(rgb_to_lit_iced);
+    }
+    colors
+}
+
+/// Per-Key RGB stage preview colors for Screen 2 (`RGB per-key`).
+///
+/// Always renders the Profile's saved `PerKeyMap` (even while another Lighting Effect is
+/// active for passive inspection). When `brightness == 0`, renders a `35%` dimmed preview
+/// so users can continue editing while physical LEDs are off.
+pub fn per_key_preview_colors(lighting: &Lighting) -> ([Option<Color>; PHYSICAL_KEY_COUNT], f32) {
+    let colors = per_key_colors(&lighting.per_key);
+    let brightness = if lighting.brightness == 0 {
+        0.35
+    } else {
+        f32::from(lighting.clamped_brightness()) / 4.0
+    };
+    (colors, brightness)
+}
+
 /// Representative static preview colors for Screen 1 (`Iluminação`, zero idle animation ticks).
 pub fn preview_colors(lighting: &Lighting) -> ([Option<Color>; PHYSICAL_KEY_COUNT], f32) {
     if lighting.brightness == 0 {
@@ -517,9 +543,7 @@ pub fn preview_colors(lighting: &Lighting) -> ([Option<Color>; PHYSICAL_KEY_COUN
 
     match lighting.effect {
         LightingEffect::Custom => {
-            for meta in &PHYSICAL_KEYS {
-                colors[meta.index] = lighting.per_key.get(meta.key).and_then(rgb_to_lit_iced);
-            }
+            colors = per_key_colors(&lighting.per_key);
         }
         LightingEffect::Static => {
             colors.fill(rgb_to_lit_iced(lighting.color));
@@ -591,7 +615,12 @@ impl canvas::Program<StageEvent> for StageCanvas<'_> {
             return None;
         }
 
-        if self.mode != StageInteractionMode::PaintDrag {
+        let invalid_drag = !matches!(
+            self.mode,
+            StageInteractionMode::PaintDrag | StageInteractionMode::Eyedropper
+        ) || (self.mode == StageInteractionMode::Eyedropper
+            && matches!(state.active_drag, Some((DragMode::Paint, _))));
+        if invalid_drag {
             state.active_drag = None;
         }
 
@@ -655,7 +684,9 @@ impl canvas::Program<StageEvent> for StageCanvas<'_> {
             }
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
                 let local_pos = cursor.position_in(bounds)?;
-                let key = tf.hit_test(local_pos)?;
+                let Some(key) = tf.hit_test(local_pos) else {
+                    return Some(Action::publish(StageEvent::BackgroundClicked).and_capture());
+                };
                 if self.mode == StageInteractionMode::PaintDrag && !state.shift_held {
                     state.active_drag = Some((DragMode::Paint, key));
                 }
@@ -671,7 +702,10 @@ impl canvas::Program<StageEvent> for StageCanvas<'_> {
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) => {
                 let local_pos = cursor.position_in(bounds)?;
                 let key = tf.hit_test(local_pos)?;
-                if self.mode == StageInteractionMode::PaintDrag {
+                if matches!(
+                    self.mode,
+                    StageInteractionMode::PaintDrag | StageInteractionMode::Eyedropper
+                ) {
                     state.active_drag = Some((DragMode::Erase, key));
                 }
                 Some(
@@ -716,8 +750,14 @@ impl canvas::Program<StageEvent> for StageCanvas<'_> {
                 }
                 mouse::Interaction::default()
             }
-            StageInteractionMode::Select | StageInteractionMode::PaintDrag => {
-                if self.mode == StageInteractionMode::PaintDrag && state.active_drag.is_some() {
+            StageInteractionMode::Select
+            | StageInteractionMode::PaintDrag
+            | StageInteractionMode::Eyedropper => {
+                if matches!(
+                    self.mode,
+                    StageInteractionMode::PaintDrag | StageInteractionMode::Eyedropper
+                ) && state.active_drag.is_some()
+                {
                     return mouse::Interaction::Crosshair;
                 }
                 if let Some(local_pos) = cursor.position_in(bounds) {
@@ -793,9 +833,11 @@ impl canvas::Program<StageEvent> for StageCanvas<'_> {
             draw_selection(&mut frame, &tf, key_shape(key));
         }
 
-        // 4. Hover outline (for interactive Select / PaintDrag modes)
-        let is_dragging =
-            self.mode == StageInteractionMode::PaintDrag && state.active_drag.is_some();
+        // 4. Hover outline (for interactive Select / PaintDrag / Eyedropper modes)
+        let is_dragging = matches!(
+            self.mode,
+            StageInteractionMode::PaintDrag | StageInteractionMode::Eyedropper
+        ) && state.active_drag.is_some();
         let active_hover = if is_dragging {
             state.active_drag.map(|(_, k)| k).or(self.hovered)
         } else {
@@ -803,7 +845,9 @@ impl canvas::Program<StageEvent> for StageCanvas<'_> {
         };
         if matches!(
             self.mode,
-            StageInteractionMode::Select | StageInteractionMode::PaintDrag
+            StageInteractionMode::Select
+                | StageInteractionMode::PaintDrag
+                | StageInteractionMode::Eyedropper
         ) && let Some(hov_key) = active_hover
         {
             let already_selected = self.selected.contains(&hov_key);
@@ -963,7 +1007,16 @@ fn key_path(tf: &StageTransform, shape: KeyShape) -> Path {
     }
 }
 
-fn rounded_rect_path(r: Rectangle, radius: f32) -> Path {
+pub(crate) fn truncate_macro_badge(name: &str) -> String {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        "Mac".to_string()
+    } else {
+        trimmed.chars().take(5).collect()
+    }
+}
+
+pub(crate) fn rounded_rect_path(r: Rectangle, radius: f32) -> Path {
     let rad = radius.min(r.width * 0.45).min(r.height * 0.45);
     Path::new(|b| {
         b.move_to(Point::new(r.x + rad, r.y));

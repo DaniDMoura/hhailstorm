@@ -323,17 +323,17 @@ fn live_language_toggle_switches_all_screens_persists_state_json_and_preserves_d
         assert!(ui.find("Fixed Color").is_ok());
         assert!(ui.find("Apply to Keyboard").is_ok());
     }
-    for (nav_label, expected_screen) in [
-        ("Per-Key RGB", Screen::PerKeyRgb),
-        ("Key Bindings", Screen::KeyBindings),
-        ("Macros", Screen::Macros),
+    for (nav_label, expected_screen, expected_text) in [
+        ("Per-Key RGB", Screen::PerKeyRgb, "Quick Zones"),
+        ("Key Bindings", Screen::KeyBindings, "Key Bindings & Fn"),
+        ("Macros", Screen::Macros, "Macro Editor"),
     ] {
         click_and_apply(&mut app, nav_label);
         assert_eq!(app.screen(), expected_screen);
         let mut ui = simulator_for(&app);
         assert!(
-            ui.find("This screen will be enabled in upcoming milestones.")
-                .is_ok()
+            ui.find(expected_text).is_ok(),
+            "expected English label {expected_text:?} on {expected_screen:?}"
         );
     }
     assert!(app.draft().is_dirty());

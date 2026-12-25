@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, mpsc as std_mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use hhailstorm_core::domain::Lighting;
+use hhailstorm_core::domain::{Lighting, MacroLibrary, Profile};
 use tokio::sync::mpsc as tokio_mpsc;
 
 use crate::hotplug::{HotplugEvent, HotplugWatcher};
@@ -34,6 +34,14 @@ pub enum HardwareCommand {
     CancelPreview,
     ApplyLighting(Lighting),
     RetryApplyLighting(Lighting),
+    ApplyProfile {
+        profile: Profile,
+        macros: MacroLibrary,
+    },
+    RetryApplyProfile {
+        profile: Profile,
+        macros: MacroLibrary,
+    },
     FactoryReset,
     RetryFactoryReset,
     Shutdown,
@@ -131,6 +139,14 @@ impl HardwareHandle {
 
     pub fn retry_apply_lighting(&self, lighting: Lighting) {
         self.send(HardwareCommand::RetryApplyLighting(lighting));
+    }
+
+    pub fn apply_profile(&self, profile: Profile, macros: MacroLibrary) {
+        self.send(HardwareCommand::ApplyProfile { profile, macros });
+    }
+
+    pub fn retry_apply_profile(&self, profile: Profile, macros: MacroLibrary) {
+        self.send(HardwareCommand::RetryApplyProfile { profile, macros });
     }
 
     pub fn factory_reset(&self) {
@@ -342,12 +358,30 @@ impl<T: HidTransport, C: Clock> WorkerState<T, C> {
                 }
                 HardwareCommand::ApplyLighting(lighting) => {
                     self.pending_preview = None;
-                    self.run_apply(&lighting, ApplyMode::Direct);
+                    self.run_apply(ApplyMode::Direct, |session| {
+                        session.apply_lighting(&lighting)
+                    });
                     true
                 }
                 HardwareCommand::RetryApplyLighting(lighting) => {
                     self.pending_preview = None;
-                    self.run_apply(&lighting, ApplyMode::ReprobeIfClosed);
+                    self.run_apply(ApplyMode::ReprobeIfClosed, |session| {
+                        session.apply_lighting(&lighting)
+                    });
+                    true
+                }
+                HardwareCommand::ApplyProfile { profile, macros } => {
+                    self.pending_preview = None;
+                    self.run_apply(ApplyMode::Direct, |session| {
+                        session.apply_profile(&profile, &macros)
+                    });
+                    true
+                }
+                HardwareCommand::RetryApplyProfile { profile, macros } => {
+                    self.pending_preview = None;
+                    self.run_apply(ApplyMode::ReprobeIfClosed, |session| {
+                        session.apply_profile(&profile, &macros)
+                    });
                     true
                 }
                 HardwareCommand::FactoryReset => {
@@ -440,12 +474,15 @@ impl<T: HidTransport, C: Clock> WorkerState<T, C> {
         Ok(())
     }
 
-    fn run_apply(&mut self, lighting: &Lighting, mode: ApplyMode) {
+    fn run_apply<F>(&mut self, mode: ApplyMode, op: F)
+    where
+        F: FnOnce(&mut KeyboardSession<T, C>) -> Result<(), HidError>,
+    {
         let _ = self.event_tx.send(HardwareEvent::ApplyStarted);
 
         let result = self
             .ensure_open_for_write(mode)
-            .and_then(|()| self.session.apply_lighting(lighting));
+            .and_then(|()| op(&mut self.session));
 
         match result {
             Ok(()) => {
