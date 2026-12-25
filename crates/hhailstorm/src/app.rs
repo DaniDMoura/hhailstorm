@@ -144,6 +144,33 @@ enum PendingProfileSwitch {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BundleAction {
+    Export,
+    Import,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BundleFeedback {
+    Exported {
+        profile_name: String,
+        file_label: String,
+    },
+    Imported {
+        profile_name: String,
+        reused_macros: usize,
+        created_macros: usize,
+    },
+    ImportValidationFailed {
+        file_label: String,
+        issues: Vec<ValidationIssue>,
+    },
+    IoError {
+        action: BundleAction,
+        message: String,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum FailedHardwareOp {
     ApplyProfile,
     FactoryReset,
@@ -2209,12 +2236,15 @@ impl App {
 
         let profiles_section = profiles::view_profiles_section(
             &self.profiles_ui,
-            self.store.profiles(),
-            self.draft.working().id,
-            self.draft.is_dirty(),
-            self.synced_profile_id(),
-            self.is_hardware_busy(),
-            s,
+            profiles::ProfilesSectionParams {
+                profiles: self.store.profiles(),
+                active_id: self.draft.working().id,
+                active_dirty: self.draft.is_dirty(),
+                synced_profile_id: self.synced_profile_id(),
+                locked: self.is_hardware_busy(),
+                dialog_open: self.pending_file_dialog,
+                strings: s,
+            },
         )
         .map(Message::Profile);
 
