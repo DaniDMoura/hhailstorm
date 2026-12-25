@@ -2,6 +2,7 @@
 
 pub const APP_ID: &str = "io.github.danidmoura.hhailstorm";
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
+pub const APP_REPOSITORY: &str = env!("CARGO_PKG_REPOSITORY");
 
 /// Optimized `2080×1170` (exact 16:9) studio photo of the Husky Hailstorm 65% ABNT2.
 pub const STAGE_PHOTO_PNG: &[u8] = include_bytes!("../../../assets/husky-hailstorm-stage.png");

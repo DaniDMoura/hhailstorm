@@ -1,10 +1,12 @@
 use hhailstorm_core::domain::{
-    ColorMode, Draft, Lighting, LightingEffect, Locale, PRESET_COLORS, PerKeyMap, Profile, RgbColor,
+    ColorMode, Draft, Lighting, LightingEffect, Locale, PRESET_COLORS, PerKeyMap, Profile,
+    ProfileLayers, RgbColor,
 };
 use hhailstorm_core::matrix::{PHYSICAL_KEYS, PhysicalKey, UNUSED_SLOTS};
 use hhailstorm_core::protocol::{
-    Opcode, PER_KEY_PACKET_COUNT, REPORT_LEN, encode_effects_query, encode_firmware_query,
-    encode_lighting, encode_per_key_rgb, parse_effects_reply, parse_firmware_reply,
+    Opcode, PER_KEY_PACKET_COUNT, REPORT_LEN, encode_effects_query, encode_factory_reset,
+    encode_firmware_query, encode_layer_bindings, encode_lighting, encode_macro_clear_slot,
+    encode_per_key_rgb, is_macro_ack, parse_effects_reply, parse_firmware_reply,
 };
 
 #[test]
@@ -314,4 +316,117 @@ fn per_key_0x09_encodes_eight_packets_with_iso_enter_and_63_zeroed_unused_slots(
             meta.pos
         );
     }
+}
+
+#[test]
+fn factory_reset_encodes_wave_lighting_20_layer_packets_and_50_macro_clears() {
+    let reset = encode_factory_reset(0xBEEF);
+
+    // 1. Lighting packet: factory Wave, brightness 3, speed 2, Rainbow, #FFFFFF, ms = 0xBEEF
+    assert_eq!(reset.lighting.opcode(), Opcode::Lighting);
+    let p07 = reset.lighting.as_bytes();
+    assert_eq!(p07[0], 0x01);
+    assert_eq!(p07[1], 0x07);
+    assert_eq!(p07[5], 0x0E);
+    assert_eq!(p07[6], 2); // Wave
+    assert_eq!(p07[7], 3); // bright
+    assert_eq!(p07[8], 2); // speed
+    assert_eq!(&p07[9..12], &[0xFF, 0xFF, 0xFF]);
+    assert_eq!(p07[12], 0x00); // dir = 0
+    assert_eq!(p07[14], 0x01); // on = 1
+    assert_eq!(p07[16], 0x01); // colourful = 1
+    assert_eq!(&p07[62..64], &[0xBE, 0xEF]);
+
+    // 2. 20x 0x18 packets match encode_layer_bindings(&ProfileLayers::default())
+    let factory_layers = encode_layer_bindings(&ProfileLayers::default()).expect("valid factory");
+    assert_eq!(reset.layer_bindings, factory_layers);
+    assert_eq!(reset.layer_bindings.len(), 20);
+
+    for (layer_idx, expected_layer_byte) in [(0usize, 0x00u8), (1usize, 0x02u8)] {
+        let slice = &reset.layer_bindings[layer_idx * 10..(layer_idx + 1) * 10];
+        for (n, pkt) in slice.iter().enumerate() {
+            assert_eq!(pkt.opcode(), Opcode::LayerBindings);
+            let b = pkt.as_bytes();
+            assert_eq!(b[0], 0x01);
+            assert_eq!(b[1], 0x18);
+            assert_eq!(b[2], expected_layer_byte);
+            assert_eq!(b[3], 0x00);
+            assert_eq!(b[4], n as u8);
+            let expected_len = if n < 9 { 0x38 } else { 0x18 };
+            assert_eq!(b[5], expected_len);
+            let payload_end = 6 + expected_len as usize;
+            assert!(
+                b[payload_end..].iter().all(|&x| x == 0),
+                "non-zero trailing bytes in 0x18 layer={expected_layer_byte} n={n}"
+            );
+        }
+
+        // Spot-check verified ABNT2 factory usages & Fn entry
+        assert_eq!(&slice[1].as_bytes()[38..42], &[0x00, 0x29, 0x00, 0x00]); // Esc (pos 22)
+        assert_eq!(&slice[5].as_bytes()[42..46], &[0x00, 0x32, 0x00, 0x00]); // ']' (pos 79)
+        assert_eq!(&slice[7].as_bytes()[10..14], &[0x00, 0x87, 0x00, 0x00]); // '/' (pos 99)
+        assert_eq!(&slice[8].as_bytes()[42..46], &[0x01, 0x00, 0x00, 0x00]); // Fn (pos 121)
+        assert_eq!(&slice[9].as_bytes()[6..10], &[0x00, 0x4F, 0x00, 0x00]); // Right (pos 126)
+
+        for meta in &PHYSICAL_KEYS {
+            let pkt_idx = (meta.pos as usize) / 14;
+            let off = 6 + ((meta.pos as usize) % 14) * 4;
+            let expected = match meta.factory_hid_usage {
+                Some(usage) => [0x00, usage, 0x00, 0x00],
+                None => [0x01, 0x00, 0x00, 0x00],
+            };
+            assert_eq!(
+                &slice[pkt_idx].as_bytes()[off..off + 4],
+                &expected,
+                "mismatch for key {} at pos {}",
+                meta.slug,
+                meta.pos
+            );
+        }
+        for &unused_pos in &UNUSED_SLOTS {
+            let pkt_idx = (unused_pos as usize) / 14;
+            let off = 6 + ((unused_pos as usize) % 14) * 4;
+            assert_eq!(
+                &slice[pkt_idx].as_bytes()[off..off + 4],
+                &[0x00, 0x00, 0x00, 0x00],
+                "unused slot {unused_pos} must be zero"
+            );
+        }
+    }
+
+    // 3. 50x 0x19 zero-clear packets across slots 0..=9 (5 packets per slot)
+    assert_eq!(reset.macro_clears.len(), 50);
+    for slot in 0u8..10 {
+        let slot_pkts = encode_macro_clear_slot(slot).expect("valid slot");
+        let base = (slot as usize) * 5;
+        assert_eq!(&reset.macro_clears[base..base + 5], &slot_pkts[..]);
+
+        for (n, pkt) in slot_pkts.iter().enumerate() {
+            assert_eq!(pkt.opcode(), Opcode::Macro);
+            let b = pkt.as_bytes();
+            assert_eq!(b[0], 0x01);
+            assert_eq!(b[1], 0x19);
+            assert_eq!(b[2], slot);
+            assert_eq!(b[3], 0x00);
+            assert_eq!(b[4], n as u8);
+            assert_eq!(b[5], if n < 4 { 0x3A } else { 0x18 });
+            assert!(
+                b[6..].iter().all(|&x| x == 0),
+                "macro clear payload must be all zeros (slot={slot}, n={n})"
+            );
+        }
+    }
+}
+
+#[test]
+fn macro_ack_matches_only_opcode_0x19_at_byte_1() {
+    let mut ack = [0u8; REPORT_LEN];
+    ack[0] = 0x01;
+    ack[1] = 0x19;
+    assert!(is_macro_ack(&ack));
+    assert!(is_macro_ack(&[0x01, 0x19]));
+    assert!(!is_macro_ack(&[0x01]));
+    assert!(!is_macro_ack(&[]));
+    assert!(!is_macro_ack(&[0x01, 0x18, 0x00, 0x00]));
+    assert!(!is_macro_ack(&[0x01, 0x0D, 0x00, 0x00]));
 }

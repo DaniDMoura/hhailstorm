@@ -6,8 +6,10 @@ mod ui {
     pub mod common;
     pub mod key_bindings;
     pub mod lighting_e2e;
+    pub mod live_preview_hotplug_udev;
     pub mod macros;
     pub mod per_key_e2e;
     pub mod profiles;
+    pub mod settings;
     pub mod stage;
 }

@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+if grep -rn --exclude-dir=ui "iced_test" crates/hhailstorm/tests/; then
+    echo "error: add iced_test::Simulator suites as submodules under crates/hhailstorm/tests/ui/" >&2
+    exit 1
+fi
+
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 

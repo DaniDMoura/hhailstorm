@@ -11,7 +11,7 @@ use hhailstorm_core::domain::{
 };
 use hhailstorm_core::matrix::{PHYSICAL_KEY_COUNT, PhysicalKey};
 use hhailstorm_core::storage::{ProfileStore, StorageWarning, utc_iso8601_now};
-use hhailstorm_hid::transport::HardwareConnection;
+use hhailstorm_hid::transport::{HardwareConnection, udev_setup_command};
 use hhailstorm_hid::worker::{HardwareEvent, HardwareHandle, PreviewMode};
 use iced::clipboard;
 use iced::event::{self, Status as EventStatus};
@@ -21,7 +21,7 @@ use iced::widget::{
     slider, space, stack, text, toggler,
 };
 use iced::window;
-use iced::{Alignment, Element, Event, Fill, Length, Padding, Subscription, Task, Theme};
+use iced::{Alignment, Color, Element, Event, Fill, Length, Padding, Subscription, Task, Theme};
 use uuid::Uuid;
 
 use crate::assets::{APP_VERSION, STAGE_PHOTO_PNG};
@@ -41,6 +41,7 @@ use crate::profiles::{
     self, ProfileEffect, ProfileEvent, ProfilesUiState, next_default_profile_name,
     next_duplicate_profile_name,
 };
+use crate::settings::{self, GraphicsBackend, SettingsViewData};
 use crate::stage::{
     KeyOverlay, StageCanvas, StageEvent, StageInteractionMode, StageSelection, empty_overlays,
     per_key_preview_colors, preview_colors,
@@ -79,6 +80,18 @@ pub enum StatusPillKind {
     Unknown,
     OutOfSync,
     Synced,
+}
+
+impl StatusPillKind {
+    pub(crate) const fn color_and_label(self, s: Strings) -> (Color, &'static str) {
+        match self {
+            Self::Disconnected => (STATUS_ERROR, s.status_disconnected),
+            Self::PermissionDenied => (STATUS_ERROR, s.status_permission_denied),
+            Self::Unknown => (STATUS_WARN, s.status_unknown),
+            Self::OutOfSync => (STATUS_WARN, s.status_out_of_sync),
+            Self::Synced => (STATUS_SYNCED, s.status_synced),
+        }
+    }
 }
 
 /// Maps orthogonal `HardwareConnection` and domain `SyncState` to one status pill state.
@@ -131,30 +144,15 @@ enum PendingProfileSwitch {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BundleAction {
-    Export,
-    Import,
+enum FailedHardwareOp {
+    ApplyProfile,
+    FactoryReset,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum BundleFeedback {
-    Exported {
-        profile_name: String,
-        file_label: String,
-    },
-    Imported {
-        profile_name: String,
-        reused_macros: usize,
-        created_macros: usize,
-    },
-    ImportValidationFailed {
-        file_label: String,
-        issues: Vec<ValidationIssue>,
-    },
-    IoError {
-        action: BundleAction,
-        message: String,
-    },
+#[derive(Debug, Clone)]
+struct FailedHardwareBanner {
+    op: FailedHardwareOp,
+    message: String,
 }
 
 #[derive(Debug, Clone)]
@@ -169,6 +167,7 @@ enum ActiveModal {
         name: String,
         affected_profiles: Vec<String>,
     },
+    FactoryReset,
 }
 
 #[derive(Debug, Clone)]
@@ -218,6 +217,12 @@ pub enum Message {
     RetryApply,
     CopyUdevCommand,
     RecheckHardware,
+    ToggleUdevDetails,
+    SetLivePreviewEnabled(bool),
+    SetLocale(Locale),
+    CopyConfigPath,
+    RequestFactoryReset,
+    ConfirmFactoryReset,
     Shortcut(Shortcut),
     HardwareEvent(HardwareEvent),
     StageEvent(StageEvent),
@@ -236,7 +241,9 @@ pub struct App {
     sync_state: SyncState,
     locale: Locale,
     screen: Screen,
+    renderer_backend: GraphicsBackend,
     applying: bool,
+    factory_resetting: bool,
     closing: bool,
     pending_close: Option<window::Id>,
     pending_apply: Option<AppliedSnapshot>,
@@ -248,10 +255,12 @@ pub struct App {
     bundle_feedback: Option<BundleFeedback>,
     profiles_ui: ProfilesUiState,
     macros: MacrosState,
-    apply_error: Option<String>,
+    hardware_error: Option<FailedHardwareBanner>,
     storage_error: Option<String>,
     storage_warnings: Vec<StorageWarning>,
     udev_command_copied: bool,
+    udev_command_expanded: bool,
+    config_path_copied: bool,
     photo_handle: image::Handle,
     lighting_color_picker: ColorPickerState,
     per_key: PerKeyState,
@@ -286,7 +295,9 @@ impl App {
             sync_state: SyncState::Disconnected,
             locale,
             screen: Screen::Lighting,
+            renderer_backend: GraphicsBackend::detect_from_env(),
             applying: false,
+            factory_resetting: false,
             closing: false,
             pending_close: None,
             pending_apply: None,
@@ -298,10 +309,12 @@ impl App {
             bundle_feedback: None,
             profiles_ui: ProfilesUiState::default(),
             macros,
-            apply_error: None,
+            hardware_error: None,
             storage_error: None,
             storage_warnings,
             udev_command_copied: false,
+            udev_command_expanded: false,
+            config_path_copied: false,
             photo_handle: image::Handle::from_bytes(STAGE_PHOTO_PNG),
             lighting_color_picker: ColorPickerState::new(initial_color, false),
             per_key: PerKeyState::default(),
@@ -341,9 +354,14 @@ impl App {
         self.applying
     }
 
+    pub fn is_factory_reset_modal_open(&self) -> bool {
+        matches!(self.active_modal, Some(ActiveModal::FactoryReset))
+    }
+
     pub fn error_banner(&self) -> Option<&str> {
-        self.apply_error
-            .as_deref()
+        self.hardware_error
+            .as_ref()
+            .map(|e| e.message.as_str())
             .or(self.storage_error.as_deref())
     }
 
@@ -443,7 +461,11 @@ impl App {
     }
 
     fn is_ui_locked(&self) -> bool {
-        self.applying || self.closing || self.is_modal_open()
+        self.applying || self.factory_resetting || self.closing || self.is_modal_open()
+    }
+
+    fn is_hardware_busy(&self) -> bool {
+        self.applying || self.factory_resetting
     }
 
     fn reset_drag_coalescing(&mut self) {
@@ -484,14 +506,14 @@ impl App {
 
     fn can_apply(&self) -> bool {
         matches!(self.connection, HardwareConnection::Connected(_))
-            && !self.applying
+            && !self.is_hardware_busy()
             && !self.closing
     }
 
     fn can_live_preview(&self) -> bool {
         self.store.state().live_preview_enabled
             && matches!(self.connection, HardwareConnection::Connected(_))
-            && !self.applying
+            && !self.is_hardware_busy()
     }
 
     fn send_live_preview(&mut self, mode: PreviewMode) {
@@ -1071,7 +1093,7 @@ impl App {
         // Disk-save-before-write invariant: persist dirty Macro + Draft before sending packets.
         if self.persist_working_macro() && self.persist_draft() {
             self.applying = true;
-            self.apply_error = None;
+            self.hardware_error = None;
             let profile = self.draft.working().clone();
             let macros = self.store.macros().clone();
             self.pending_apply = Some(AppliedSnapshot {
@@ -1082,6 +1104,66 @@ impl App {
                 ApplyStrategy::Direct => self.hardware.apply_profile(profile, macros),
                 ApplyStrategy::Retry => self.hardware.retry_apply_profile(profile, macros),
             }
+        }
+    }
+
+    fn start_factory_reset(&mut self, strategy: ApplyStrategy) {
+        self.key_bindings.collapse_popups();
+        self.key_bindings.set_hovered(None);
+        self.stage_hovered = None;
+        self.reset_drag_coalescing();
+        self.macros.stop_interactive_modes();
+        self.profiles_ui.close_transient();
+        self.refresh_stage_state();
+        // Software Factory Reset writes verified defaults to the Keyboard ONLY;
+        // host Profiles, Macro Library, and state.json remain completely untouched.
+        self.factory_resetting = true;
+        self.hardware_error = None;
+        match strategy {
+            ApplyStrategy::Direct => self.hardware.factory_reset(),
+            ApplyStrategy::Retry => self.hardware.retry_factory_reset(),
+        }
+    }
+
+    fn handle_hardware_op_failure(
+        &mut self,
+        op: FailedHardwareOp,
+        message: String,
+        connection: HardwareConnection,
+    ) {
+        self.applying = false;
+        self.factory_resetting = false;
+        self.pending_apply = None;
+        self.last_applied = None;
+        self.hardware_lighting = None;
+        self.preview_revert_lighting = None;
+        self.connection = connection;
+        self.sync_state = match self.connection {
+            HardwareConnection::Connected(_) => SyncState::Unknown,
+            _ => SyncState::Disconnected,
+        };
+        // When EACCES is active, the dedicated udev banner takes precedence over a
+        // duplicate failure banner in the shared inline slot.
+        self.hardware_error = if matches!(self.connection, HardwareConnection::PermissionDenied(_))
+        {
+            None
+        } else {
+            Some(FailedHardwareBanner { op, message })
+        };
+    }
+
+    fn last_applied_summary(&self) -> String {
+        let Some(last) = self.store.state().last_applied.as_ref() else {
+            return "—".to_string();
+        };
+        match self
+            .store
+            .profiles()
+            .iter()
+            .find(|p| p.id == last.profile_id)
+        {
+            Some(profile) => format!("{} · {}", profile.name, last.applied_at),
+            None => last.applied_at.clone(),
         }
     }
 
@@ -1172,6 +1254,7 @@ impl App {
             Message::SelectScreen(screen) => {
                 if !self.is_ui_locked() {
                     self.screen = screen;
+                    self.config_path_copied = false;
                     self.stage_hovered = None;
                     self.reset_drag_coalescing();
                     let _ = self.lighting_color_picker.collapse();
@@ -1560,19 +1643,74 @@ impl App {
             }
             Message::RetryApply => {
                 if !self.is_ui_locked() {
-                    self.request_apply(ApplyStrategy::Retry);
+                    match self.hardware_error.as_ref().map(|e| e.op) {
+                        Some(FailedHardwareOp::FactoryReset) => {
+                            self.start_factory_reset(ApplyStrategy::Retry);
+                        }
+                        _ => self.request_apply(ApplyStrategy::Retry),
+                    }
                 }
             }
             Message::CopyUdevCommand => {
-                if let HardwareConnection::PermissionDenied(diag) = &self.connection {
-                    self.udev_command_copied = true;
-                    return clipboard::write(diag.setup_command());
-                }
+                let cmd = match &self.connection {
+                    HardwareConnection::PermissionDenied(diag) => diag.setup_command(),
+                    _ => udev_setup_command(),
+                };
+                self.udev_command_copied = true;
+                return clipboard::write(cmd);
             }
             Message::RecheckHardware => {
                 if !self.is_ui_locked() {
                     self.udev_command_copied = false;
                     self.hardware.probe();
+                }
+            }
+            Message::ToggleUdevDetails => {
+                if !self.is_ui_locked() {
+                    self.udev_command_expanded = !self.udev_command_expanded;
+                }
+            }
+            Message::SetLivePreviewEnabled(enabled) => {
+                if !self.is_ui_locked() && self.store.state().live_preview_enabled != enabled {
+                    match self.store.set_live_preview_enabled(enabled) {
+                        Ok(()) => {
+                            self.storage_error = None;
+                            if !enabled {
+                                self.hardware.cancel_preview();
+                            }
+                        }
+                        Err(err) => {
+                            self.storage_error = Some(err.to_string());
+                        }
+                    }
+                }
+            }
+            Message::SetLocale(locale) => {
+                if !self.is_ui_locked() && self.locale != locale {
+                    match self.store.set_locale(Some(locale)) {
+                        Ok(()) => {
+                            self.locale = locale;
+                            self.storage_error = None;
+                        }
+                        Err(err) => self.storage_error = Some(err.to_string()),
+                    }
+                }
+            }
+            Message::CopyConfigPath => {
+                self.config_path_copied = true;
+                return clipboard::write(self.store.root().display().to_string());
+            }
+            Message::RequestFactoryReset => {
+                if !self.is_modal_open() && self.can_apply() {
+                    self.open_modal(ActiveModal::FactoryReset);
+                }
+            }
+            Message::ConfirmFactoryReset => {
+                if matches!(self.active_modal, Some(ActiveModal::FactoryReset)) {
+                    self.active_modal = None;
+                    if self.can_apply() {
+                        self.start_factory_reset(ApplyStrategy::Direct);
+                    }
                 }
             }
             Message::Shortcut(Shortcut::Save) => {
@@ -1628,9 +1766,11 @@ impl App {
                         | HardwareConnection::PermissionDenied(_) => {
                             self.sync_state = SyncState::Disconnected;
                             self.applying = false;
+                            self.factory_resetting = false;
                             if matches!(
                                 self.active_modal,
                                 Some(ActiveModal::ZeroFnApply(ApplyStrategy::Direct))
+                                    | Some(ActiveModal::FactoryReset)
                             ) {
                                 self.active_modal = None;
                             }
@@ -1673,7 +1813,7 @@ impl App {
                         .map(|a| a.profile.lighting.clone());
                     self.preview_revert_lighting = None;
                     self.sync_state = SyncState::Synced;
-                    self.apply_error = None;
+                    self.hardware_error = None;
                     let profile_id = self.draft.working().id;
                     if let Err(err) = self.store.record_applied(profile_id, utc_iso8601_now()) {
                         self.storage_error = Some(err.to_string());
@@ -1683,26 +1823,46 @@ impl App {
                     message,
                     connection,
                 } => {
-                    self.applying = false;
-                    self.pending_apply = None;
+                    self.handle_hardware_op_failure(
+                        FailedHardwareOp::ApplyProfile,
+                        message,
+                        connection,
+                    );
+                }
+                HardwareEvent::FactoryResetStarted => {
+                    self.factory_resetting = true;
+                    self.reset_drag_coalescing();
+                    self.key_bindings.collapse_popups();
+                    self.key_bindings.set_hovered(None);
+                    self.macros.stop_interactive_modes();
+                    self.profiles_ui.close_transient();
+                }
+                HardwareEvent::FactoryResetSucceeded => {
+                    self.factory_resetting = false;
                     self.last_applied = None;
                     self.hardware_lighting = None;
                     self.preview_revert_lighting = None;
-                    self.connection = connection;
-                    self.sync_state = match self.connection {
-                        HardwareConnection::Connected(_) => SyncState::Unknown,
-                        _ => SyncState::Disconnected,
-                    };
-                    // When EACCES is active, the dedicated udev banner takes precedence over a
-                    // duplicate Apply failure banner in the shared inline slot.
-                    self.apply_error =
-                        if matches!(self.connection, HardwareConnection::PermissionDenied(_)) {
-                            None
-                        } else {
-                            Some(message)
-                        };
+                    self.sync_state = SyncState::OutOfSync;
+                    self.hardware_error = None;
+                }
+                HardwareEvent::FactoryResetFailed {
+                    message,
+                    connection,
+                } => {
+                    self.handle_hardware_op_failure(
+                        FailedHardwareOp::FactoryReset,
+                        message,
+                        connection,
+                    );
                 }
             },
+            Message::StageEvent(StageEvent::RendererDetected { is_tiny_skia }) => {
+                self.renderer_backend = if is_tiny_skia {
+                    GraphicsBackend::TinySkia
+                } else {
+                    GraphicsBackend::Wgpu
+                };
+            }
             Message::StageEvent(event) => {
                 if self.is_ui_locked() {
                     return Task::none();
@@ -1791,7 +1951,7 @@ impl App {
                 }
             }
             Message::DismissBanner => {
-                self.apply_error = None;
+                self.hardware_error = None;
                 self.storage_error = None;
             }
             Message::DismissStorageWarnings => {
@@ -1919,6 +2079,28 @@ impl App {
             .width(Fill)
             .height(Fill)
             .into(),
+            Some(ActiveModal::FactoryReset) => stack![
+                base,
+                opaque(confirm_modal(
+                    s.modal_factory_reset_title,
+                    s.modal_factory_reset_body.to_string(),
+                    vec![
+                        modal_button(
+                            s.modal_cancel,
+                            ModalButtonKind::Secondary,
+                            Message::CancelModal,
+                        ),
+                        modal_button(
+                            s.modal_factory_reset_confirm,
+                            ModalButtonKind::Danger,
+                            Message::ConfirmFactoryReset,
+                        ),
+                    ],
+                ))
+            ]
+            .width(Fill)
+            .height(Fill)
+            .into(),
             None => base,
         }
     }
@@ -2014,7 +2196,7 @@ impl App {
                 .width(Fill)
                 .padding(Padding::from([9, 12]))
                 .style(theme::nav_button(active));
-            if !self.applying {
+            if !self.is_hardware_busy() {
                 btn = btn.on_press(Message::SelectScreen(screen));
             }
             nav_col = nav_col.push(btn);
@@ -2027,15 +2209,12 @@ impl App {
 
         let profiles_section = profiles::view_profiles_section(
             &self.profiles_ui,
-            profiles::ProfilesSectionParams {
-                profiles: self.store.profiles(),
-                active_id: self.draft.working().id,
-                active_dirty: self.draft.is_dirty(),
-                synced_profile_id: self.synced_profile_id(),
-                locked: self.applying,
-                dialog_open: self.pending_file_dialog,
-                strings: s,
-            },
+            self.store.profiles(),
+            self.draft.working().id,
+            self.draft.is_dirty(),
+            self.synced_profile_id(),
+            self.is_hardware_busy(),
+            s,
         )
         .map(Message::Profile);
 
@@ -2052,15 +2231,9 @@ impl App {
 
     fn view_stage_column(&self, s: Strings) -> Element<'_, Message> {
         let pill_kind = status_pill(&self.connection, self.sync_state);
-        let (pill_color, pill_label) = match pill_kind {
-            StatusPillKind::Disconnected => (STATUS_ERROR, s.status_disconnected),
-            StatusPillKind::PermissionDenied => (STATUS_ERROR, s.status_permission_denied),
-            StatusPillKind::Unknown => (STATUS_WARN, s.status_unknown),
-            StatusPillKind::OutOfSync => (STATUS_WARN, s.status_out_of_sync),
-            StatusPillKind::Synced => (STATUS_SYNCED, s.status_synced),
-        };
+        let (pill_color, pill_label) = pill_kind.color_and_label(s);
 
-        let status_pill_el = container(
+        let status_pill_content = container(
             row![
                 text("●").size(10).color(pill_color),
                 text(pill_label)
@@ -2073,6 +2246,19 @@ impl App {
         )
         .padding(Padding::from([6, 12]))
         .style(theme::pill_container);
+
+        let status_pill_el: Element<'_, Message> = if pill_kind == StatusPillKind::PermissionDenied
+            && !self.is_ui_locked()
+            && self.screen != Screen::Settings
+        {
+            button(status_pill_content)
+                .padding(0)
+                .style(button::text)
+                .on_press(Message::SelectScreen(Screen::Settings))
+                .into()
+        } else {
+            status_pill_content.into()
+        };
 
         let header_pill_text = s.header_pill(&self.draft.working().name, self.draft.is_dirty());
         let hardware_pill = container(
@@ -2104,8 +2290,8 @@ impl App {
 
             let mut recheck_btn = button(text(s.udev_recheck).size(11).font(FONT_UI_MEDIUM))
                 .padding(Padding::from([5, 10]))
-                .style(theme::secondary_button(!self.applying));
-            if !self.applying {
+                .style(theme::secondary_button(!self.is_hardware_busy()));
+            if !self.is_hardware_busy() {
                 recheck_btn = recheck_btn.on_press(Message::RecheckHardware);
             }
 
@@ -2137,17 +2323,21 @@ impl App {
             stage_col = stage_col.push(banner);
         }
 
-        if let Some(err) = &self.apply_error {
+        if let Some(err) = &self.hardware_error {
             let mut retry_btn = button(text(s.action_retry).size(11).font(FONT_UI_MEDIUM))
                 .padding(Padding::from([5, 10]))
-                .style(theme::secondary_button(!self.applying));
-            if !self.applying {
+                .style(theme::secondary_button(!self.is_hardware_busy()));
+            if !self.is_hardware_busy() {
                 retry_btn = retry_btn.on_press(Message::RetryApply);
             }
+            let prefix = match err.op {
+                FailedHardwareOp::FactoryReset => s.factory_reset_failed_prefix,
+                FailedHardwareOp::ApplyProfile => s.apply_failed_prefix,
+            };
 
             let banner = container(
                 row![
-                    text(format!("{} {err}", s.apply_failed_prefix))
+                    text(format!("{prefix} {}", err.message))
                         .size(12)
                         .color(STATUS_ERROR),
                     space::horizontal(),
@@ -2276,7 +2466,7 @@ impl App {
         }
 
         // Photo-overlay keyboard stage (WGSL shader + automatic tiny-skia CPU fallback)
-        let stage_blocked = self.applying || self.is_modal_open();
+        let stage_blocked = self.is_hardware_busy() || self.is_modal_open();
         let ((colors, brightness), stage_mode, hovered, selected) = if is_per_key {
             let mode = if stage_blocked {
                 StageInteractionMode::Passive
@@ -2405,6 +2595,15 @@ impl App {
     }
 
     fn view_telemetry_cards(&self, s: Strings) -> Element<'_, Message> {
+        if self.screen == Screen::Settings {
+            return settings::view_telemetry_cards(
+                s,
+                &self.connection,
+                self.renderer_backend,
+                self.store.state().live_preview_enabled,
+            );
+        }
+
         if self.screen == Screen::PerKeyRgb {
             return per_key::view_telemetry(
                 &self.draft.working().lighting,
@@ -2489,7 +2688,7 @@ impl App {
     }
 
     fn view_inspector_footer(&self, s: Strings) -> Element<'_, Message> {
-        let locked = self.applying;
+        let locked = self.is_hardware_busy();
         let dirty = self.draft.is_dirty() || self.is_macro_dirty();
         let can_discard = dirty && !locked;
         let can_save = dirty && !locked;
@@ -2529,6 +2728,27 @@ impl App {
     }
 
     fn view_inspector(&self, s: Strings) -> Element<'_, Message> {
+        if self.screen == Screen::Settings {
+            return settings::view_inspector(
+                s,
+                SettingsViewData {
+                    connection: &self.connection,
+                    sync_state: self.sync_state,
+                    locale: self.locale,
+                    live_preview_enabled: self.store.state().live_preview_enabled,
+                    config_dir: self.store.root().display().to_string(),
+                    last_applied_summary: self.last_applied_summary(),
+                    renderer_backend: self.renderer_backend,
+                    locked: self.is_hardware_busy(),
+                    factory_resetting: self.factory_resetting,
+                    can_factory_reset: self.can_apply(),
+                    udev_command_copied: self.udev_command_copied,
+                    udev_command_expanded: self.udev_command_expanded,
+                    config_path_copied: self.config_path_copied,
+                },
+            );
+        }
+
         if self.screen == Screen::PerKeyRgb {
             return per_key::view_inspector(
                 &self.draft.working().lighting,
@@ -2622,7 +2842,7 @@ impl App {
         }
 
         let lighting = &self.draft.working().lighting;
-        let locked = self.applying;
+        let locked = self.is_hardware_busy();
 
         // 1. Header + global LED power switch (mapped to bright = 0)
         let mut power_toggle = toggler(lighting.is_led_on())
