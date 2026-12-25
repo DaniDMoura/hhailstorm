@@ -16,8 +16,8 @@ Default five-label vocabulary (`needs-triage`, `needs-info`, `ready-for-agent`, 
 
 ### Parallel worktrees
 
-When another session is active in this repo, isolate your branch under `.worktrees/<issue>` so `HEAD` and Cargo locks stay separate.
+When another session is active in this repo, isolate your branch under `.worktrees/<issue>` so `HEAD` and Cargo locks stay separate. In `.worktrees/*`, `.git` points outside the worktree sandbox — run `git` outside the sandbox and export `git diff --merge-base <ref>` to a scratch file before spawning read-only review subagents.
 
 ### Verification
 
-Run `./scripts/check.sh` to mirror CI (`fmt`, `clippy`, `tiny-skia` tests, and `cargo deny`).
+Run `./scripts/check.sh` to mirror CI.

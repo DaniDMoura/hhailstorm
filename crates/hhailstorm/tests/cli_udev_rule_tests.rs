@@ -2,7 +2,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use hhailstorm::assets::APP_ID;
+use hhailstorm::assets::{APP_ID, APP_VERSION};
 use hhailstorm::platform::SingleInstanceLock;
 use hhailstorm_hid::transport::{UDEV_RULE, UDEV_RULE_FILENAME};
 use image::{GenericImageView, ImageFormat};
@@ -144,11 +144,17 @@ fn arch_aur_packaging_files_match_install_and_udev_contracts() {
         );
     }
 
+    let expected_pkgver = format!("pkgver={APP_VERSION}");
     let expected_udev_dest = format!("/usr/lib/udev/rules.d/{UDEV_RULE_FILENAME}");
     let expected_desktop = format!("{APP_ID}.desktop");
     for pkgbuild_path in [src_dir.join("PKGBUILD"), bin_dir.join("PKGBUILD")] {
         let pkgbuild = fs::read_to_string(&pkgbuild_path)
             .unwrap_or_else(|e| panic!("failed to read {}: {e}", pkgbuild_path.display()));
+        assert!(
+            pkgbuild.lines().any(|line| line == expected_pkgver),
+            "{} must match workspace version (`{expected_pkgver}`)",
+            pkgbuild_path.display()
+        );
         for required in [
             expected_udev_dest.as_str(),
             expected_desktop.as_str(),
