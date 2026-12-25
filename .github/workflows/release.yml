@@ -77,9 +77,60 @@ jobs:
           cp -r packaging/linux/icons "${stage}/icons"
           install -Dm644 LICENSE "${stage}/LICENSE"
           install -Dm644 THIRD_PARTY_LICENSES.md "${stage}/THIRD_PARTY_LICENSES.md"
+          install -Dm644 CHANGELOG.md "${stage}/CHANGELOG.md"
           install -Dm644 README.md "${stage}/README.md"
           tar -C dist -czf "dist/${pkg_dir}.tar.gz" "${pkg_dir}"
           (cd dist && sha256sum "${pkg_dir}.tar.gz" > SHA256SUMS && sha256sum -c SHA256SUMS)
+
+      - name: Extract release notes from CHANGELOG.md
+        id: notes
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import pathlib
+          import re
+
+          version_tag = os.environ["VERSION"]
+          version = version_tag.removeprefix("v")
+          text = pathlib.Path("CHANGELOG.md").read_text(encoding="utf-8")
+
+          header_re = re.compile(rf"^## \[{re.escape(version)}\](?:\s|$).*$", re.MULTILINE)
+          match = header_re.search(text)
+          output_path = pathlib.Path(os.environ["GITHUB_OUTPUT"])
+
+          if not match:
+              with output_path.open("a", encoding="utf-8") as out:
+                  out.write("has_notes=false\n")
+              raise SystemExit(0)
+
+          body_start = match.end()
+          rest = text[body_start:]
+          end_re = re.compile(r"^(?:## \[|\[[^\]]+\]:\s+https?://)", re.MULTILINE)
+          end_match = end_re.search(rest)
+          section = rest[:end_match.start()] if end_match else rest
+          section = section.strip()
+
+          if not section:
+              with output_path.open("a", encoding="utf-8") as out:
+                  out.write("has_notes=false\n")
+              raise SystemExit(0)
+
+          footer = (
+              "\n\n---\n\n"
+              "### Download & Verify\n\n"
+              "```bash\n"
+              "sha256sum -c SHA256SUMS\n"
+              "```\n\n"
+              "Built on `ubuntu-22.04` for `x86_64-unknown-linux-gnu`. "
+              f"See [README.md](https://github.com/DaniDMoura/hhailstorm/blob/{version_tag}/README.md#manual-tarball-installation-any-linux-distro) "
+              "for installation and `udev` setup instructions.\n"
+          )
+          pathlib.Path("dist/RELEASE_NOTES.md").write_text(section + footer, encoding="utf-8")
+          with output_path.open("a", encoding="utf-8") as out:
+              out.write("has_notes=true\n")
+          PY
 
       - name: Attach artifacts to GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
@@ -88,12 +139,25 @@ jobs:
         run: |
           version="${{ steps.version.outputs.version }}"
           pkg_dir="${{ steps.version.outputs.pkg_dir }}"
-          if gh release view "${version}" >/dev/null 2>&1; then
+          has_notes="${{ steps.notes.outputs.has_notes }}"
+          existing="$(gh release list --limit 50 --json tagName --jq ".[] | select(.tagName == \"${version}\") | .tagName" | head -n1)"
+          if [[ -n "${existing}" ]]; then
             gh release upload "${version}" "dist/${pkg_dir}.tar.gz" dist/SHA256SUMS --clobber
+            if [[ "${has_notes}" == "true" ]]; then
+              gh release edit "${version}" --title "hhailstorm ${version}" --notes-file dist/RELEASE_NOTES.md
+            fi
           else
-            gh release create "${version}" "dist/${pkg_dir}.tar.gz" dist/SHA256SUMS \
-              --title "hhailstorm ${version}" \
-              --generate-notes
+            if [[ "${has_notes}" == "true" ]]; then
+              gh release create "${version}" "dist/${pkg_dir}.tar.gz" dist/SHA256SUMS \
+                --draft \
+                --title "hhailstorm ${version}" \
+                --notes-file dist/RELEASE_NOTES.md
+            else
+              gh release create "${version}" "dist/${pkg_dir}.tar.gz" dist/SHA256SUMS \
+                --draft \
+                --title "hhailstorm ${version}" \
+                --generate-notes
+            fi
           fi
 
       - name: Upload workflow artifact (manual dispatch)
@@ -104,3 +168,4 @@ jobs:
           path: |
             dist/${{ steps.version.outputs.pkg_dir }}.tar.gz
             dist/SHA256SUMS
+            dist/RELEASE_NOTES*
