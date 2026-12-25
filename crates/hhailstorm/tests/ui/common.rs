@@ -38,38 +38,35 @@ pub fn simulator_for(app: &App) -> Simulator<'_, Message> {
     Simulator::with_size(test_settings(), Size::new(1360.0, 820.0), app.view())
 }
 
-pub fn click_and_apply(app: &mut App, label: &str) {
+pub fn click_and_apply(app: &mut App, label: &str) -> usize {
     let mut ui = simulator_for(app);
     ui.click(label)
         .unwrap_or_else(|e| panic!("failed to click {label:?}: {e:?}"));
     let msgs: Vec<Message> = ui.into_messages().collect();
-    for msg in msgs {
-        let _ = app.update(msg);
-    }
+    msgs.into_iter().map(|msg| app.update(msg).units()).sum()
 }
 
-pub fn click_id_and_apply(app: &mut App, id_val: impl Into<Id>) {
+pub fn click_id_and_apply(app: &mut App, id_val: impl Into<Id>) -> usize {
     let id = id_val.into();
     let mut ui = simulator_for(app);
     ui.click(widget_id(id.clone()))
         .unwrap_or_else(|e| panic!("failed to click id {id:?}: {e:?}"));
     let msgs: Vec<Message> = ui.into_messages().collect();
-    for msg in msgs {
-        let _ = app.update(msg);
-    }
+    msgs.into_iter().map(|msg| app.update(msg).units()).sum()
 }
 
-pub fn pump_until<F>(app: &mut App, mut predicate: F)
+pub fn pump_until<F>(app: &mut App, mut predicate: F) -> usize
 where
     F: FnMut(&HardwareEvent) -> bool,
 {
     let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    let mut units = 0;
     while std::time::Instant::now() < deadline {
         if let Some(ev) = app.hardware().recv_event_timeout(Duration::from_millis(50)) {
             let matched = predicate(&ev);
-            let _ = app.update(Message::HardwareEvent(ev));
+            units += app.update(Message::HardwareEvent(ev)).units();
             if matched {
-                return;
+                return units;
             }
         }
     }

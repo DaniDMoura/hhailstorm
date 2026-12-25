@@ -342,7 +342,11 @@ fn dirty_window_close_modal_handles_clean_close_esc_discard_and_save() {
     {
         let (_dir, mut app, _observer, _clock) = setup_connected_app_with_store(0x4441, |_| {});
         assert!(!app.draft().is_dirty());
-        let _ = app.update(Message::WindowCloseRequested(win_id));
+        let units = app.update(Message::WindowCloseRequested(win_id)).units();
+        assert_eq!(
+            units, 1,
+            "clean close must emit window::close Task immediately"
+        );
         assert!(!app.is_close_modal_open());
         assert!(app.is_closing());
         app.hardware().shutdown();
@@ -354,7 +358,11 @@ fn dirty_window_close_modal_handles_clean_close_esc_discard_and_save() {
         click_and_apply(&mut app, "Neon");
         pump_until(&mut app, |ev| matches!(ev, HardwareEvent::LivePreviewSent));
 
-        let _ = app.update(Message::WindowCloseRequested(win_id));
+        let open_units = app.update(Message::WindowCloseRequested(win_id)).units();
+        assert_eq!(
+            open_units, 0,
+            "opening close modal must not emit window::close Task"
+        );
         assert!(app.is_close_modal_open());
         assert!(!app.is_closing());
         {
@@ -370,13 +378,21 @@ fn dirty_window_close_modal_handles_clean_close_esc_discard_and_save() {
         assert!(app.draft().is_dirty());
 
         let _ = app.update(Message::WindowCloseRequested(win_id));
-        click_and_apply(&mut app, "Descartar e sair");
+        let click_units = click_and_apply(&mut app, "Descartar e sair");
+        assert_eq!(
+            click_units, 0,
+            "must not return window::close Task before LivePreviewSent"
+        );
         assert!(app.is_closing());
         assert!(
             app.has_pending_close(),
             "close must wait for LivePreviewSent before terminating process"
         );
-        pump_until(&mut app, |ev| matches!(ev, HardwareEvent::LivePreviewSent));
+        let revert_units = pump_until(&mut app, |ev| matches!(ev, HardwareEvent::LivePreviewSent));
+        assert_eq!(
+            revert_units, 1,
+            "must emit window::close Task once LivePreviewSent arrives"
+        );
         assert!(
             !app.has_pending_close(),
             "pending close must complete once LivePreviewSent arrives"
@@ -401,7 +417,11 @@ fn dirty_window_close_modal_handles_clean_close_esc_discard_and_save() {
 
         let _ = app.update(Message::WindowCloseRequested(win_id));
         assert!(app.is_close_modal_open());
-        click_and_apply(&mut app, "Salvar e sair");
+        let save_close_units = click_and_apply(&mut app, "Salvar e sair");
+        assert_eq!(
+            save_close_units, 1,
+            "Salvar e sair must emit window::close Task immediately after saving"
+        );
         assert!(app.is_closing());
         assert!(!app.draft().is_dirty());
 
