@@ -108,3 +108,22 @@ Confirmed `/etc/udev/rules.d/69-husky-hailstorm.rules` (sorted before `73-seat-l
 ```udev
 SUBSYSTEM=="hidraw", ATTRS{idVendor}=="4a4c", ATTRS{idProduct}=="e987", MODE="0660", TAG+="uaccess"
 ```
+
+---
+
+## 5. Verified Packet Framing & Header Reference
+
+All control-interface (`iface=2`, `0xFF1B:0x0091`) reports are 64 bytes with common 6-byte header `[0x01, WIRE_CMD, ARG0, ARG1, PKT_INDEX, PAYLOAD_LEN]`, zero-padded to 64 bytes.
+
+| Opcode | Name | Count | Header `[0..6]` | Payload / Timing / ACK |
+| :---: | :--- | :---: | :--- | :--- |
+| `0x0D` | Firmware Query | 1 | `[0x01, 0x0D, 0x00, 0x00, 0x00, 0x00]` | Drain input before write; reply `r[1] == 0x0D`, CSV string at `r[6..]` |
+| `0x0A` | Effects Query | 1 | `[0x01, 0x0A, 0x00, 0x00, 0x00, 0x00]` | Drain input before write; reply `r[1] == 0x0A`, effect IDs + `0xA5`/`0x5A` sentinel + `speed_steps`, `bright_steps` |
+| `0x07` | Global Lighting | 1 | `[0x01, 0x07, 0x00, 0x00, 0x00, 0x0E]` | `[type, bright, speed, R, G, B, 0x00, 0x00, 0x01, 0x00, colourful, 0x00..., ms_hi, ms_lo]` (`ms = 0x0000` for `Custom (10)`); `30 ms` sleep after write |
+| `0x09` | Per-Key RGB | 8 | `[0x01, 0x09, 0x00, 0x00, N, LEN]` | `SLOT = 0x00`; `N = 0..=6` `LEN = 0x36` (54 B = 18 RGB), `N = 7` `LEN = 0x12` (18 B = 6 RGB); `2 ms` sleep each, `5 ms`, then `0x07` (`type = 10, ms = 0`) |
+| `0x18` | Layer Key Bindings | 10 / layer | `[0x01, 0x18, LAYER, 0x00, N, LEN]` | `LAYER = 0x00` (Base) / `0x02` (FN); `N = 0..=8` `LEN = 0x38` (56 B = 14×4 B), `N = 9` `LEN = 0x18` (24 B = 6×4 B); `10 ms` sleep each; **mandatory input drain after** |
+| `0x19` | Macros & Slot Clears | 5 / slot | `[0x01, 0x19, SLOT, 0x00, N, LEN]` | `SLOT = 0..=9`; `N = 0..=3` `LEN = 0x3A` (58 B), `N = 4` `LEN = 0x18` (24 B); drain + 4-retry `100 ms` ACK `r.len() > 1 && r[1] == 0x19` |
+
+**`0x19` 256-byte macro block layout** (split across the 5 packets above; all-zero payload clears a **Macro Slot**):
+- **8-byte header (`b[0..8]`):** `[0x00, mode_0_based, 0x00, event_bytes, 0x00, repeat, 0x00, 0x00]`
+- **Up to 62× 4-byte events (`b[8..256]`):** `[code, (is_down << 4) | is_mouse, wait_hi, wait_lo]` (delay encoded as plain `u16` big-endian milliseconds, `0..=9999 ms`)

@@ -14,4 +14,3 @@ Judgement-call review reference for `hhailstorm`. Mechanical checks (`rustfmt`, 
 2. **Hardware-truthful LED previews:** Treat `#000000` as unlit (`None`) across all `LightingEffect` previews (`Static`, fixed animated, and `Custom`) so white keycaps never receive black Multiply tinting.
 3. **Stateful canvas hygiene:** Reset internal drag/hover state whenever an interactive canvas transitions out of its active mode, and match pointer button release against the active drag button.
 4. **No speculative state:** Avoid adding unused `App` fields, message variants, or helper APIs before a screen uses them; split growing modules (e.g., `stage`) when distinct responsibilities diverge.
-5. **UI test binary consolidation:** Add new `iced_test::Simulator` suites as submodules under `crates/hhailstorm/tests/ui/` sharing `ui/common.rs` rather than creating standalone `iced` test binaries.
