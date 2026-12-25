@@ -1,0 +1,43 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+## [0.1.0] - 2026-12-25
+
+### Added
+
+#### Lighting & Per-Key RGB
+
+- All 15 firmware-verified **Lighting Effects**, with `Fixed Color` and `Rainbow` color modes on animated effects, discrete brightness (`0..=4`) and animation speed (`0..=4`) controls, and a Lighting power switch.
+- Inline HSV/Hex color picker with debounced **Live Preview** on a connected **Keyboard** (automatically reverted when a **Draft** is discarded).
+- Interactive 69-**Physical Key** ABNT2 photo-overlay stage (including ISO `Enter`) with Paint, Erase, and Eyedropper tools, drag-paint / right-drag-erase, `Shift+Click` multi-select, Quick Zones, and full **Per-Key Map** **Apply**.
+
+#### Key Bindings & Layers
+
+- **Base Layer** and **FN Layer** editors covering factory defaults, standard keys, 1–2 modifier key combos, `Fn`, 15 verified media keys, 7 mouse actions, **Macro** triggers, and disabled keys.
+- Read-only lock indicators on the 34 firmware-reserved **FN Layer** **Physical Keys**.
+
+#### Macros
+
+- Shared **Macro Library** supporting window-wide keyboard capture and a dedicated mouse capture area.
+- `Real` and `Fixed` delay modes (`0..=9999 ms`), 62-**Macro Event** hardware limit enforcement, all 4 **Playback Modes** (play once, repeat fixed count, toggle on/off, loop while held), and deterministic 10-**Macro Slot** packing during **Apply**.
+
+#### Profiles & Profile Bundles
+
+- Unlimited host-owned **Profiles** and shared **Macros** stored atomically as versioned JSON under `$XDG_CONFIG_HOME/hhailstorm/`, with resilient storage recovery and 50-step in-session **Draft** Undo/Redo.
+- Self-contained `.hhailstorm.json` **Profile Bundle** export and strict all-or-nothing import with non-destructive **Macro** merging.
+
+#### Settings, Hardware & Packaging
+
+- Native Linux desktop application built with `iced 0.14` in the dark `hailstorm-antigravity` theme, featuring a live `pt-BR` / `en-US` language toggle, automatic `wgpu` to `tiny-skia` renderer fallback, and a per-user single-instance `flock` guard.
+- Verified USB HID wire protocol allowlist (`0x07`, `0x09`, `0x0A`, `0x0D`, `0x18`, `0x19`), USB hotplug detection, explicit **Sync State** reporting, non-root `/dev/hidraw*` `udev` diagnostics (`hhailstorm --print-udev-rule`), and a confirmation-gated software **Factory Reset**.
+- Prebuilt `x86_64-unknown-linux-gnu` release tarball (`.tar.gz` + `SHA256SUMS`) built on `ubuntu-22.04` for broad glibc compatibility, bundling the binary, `.desktop` entry and `hicolor` icons (`io.github.danidmoura.hhailstorm`), `69-husky-hailstorm.rules`, `LICENSE`, `THIRD_PARTY_LICENSES.md`, `CHANGELOG.md`, and `README.md`.
+- Arch Linux AUR packaging definitions (`packaging/arch/hhailstorm` and `packaging/arch/hhailstorm-bin`) with automatic `udev` rule installation and reload hooks.
+
+[Unreleased]: https://github.com/DaniDMoura/hhailstorm/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/DaniDMoura/hhailstorm/releases/tag/v0.1.0
