@@ -1,0 +1,15 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Husky Hailstorm
+GenericName=Keyboard Configurator
+GenericName[pt_BR]=Configurador de Teclado
+Comment=Configure Lighting, Per-Key RGB, Key Bindings, and Macros for Husky Hailstorm 65% ABNT2
+Comment[pt_BR]=Configure Iluminação, RGB per-key, Remapeamento e Macros para o Husky Hailstorm 65% ABNT2
+Exec=hhailstorm
+Icon=io.github.danidmoura.hhailstorm
+Terminal=false
+Categories=Settings;HardwareSettings;
+Keywords=keyboard;rgb;lighting;macro;abnt2;hailstorm;husky;
+StartupNotify=true
+StartupWMClass=io.github.danidmoura.hhailstorm

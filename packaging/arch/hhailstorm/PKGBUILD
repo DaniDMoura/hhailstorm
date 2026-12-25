@@ -1,0 +1,60 @@
+# Maintainer: Danilo Moura <https://github.com/DaniDMoura/hhailstorm>
+pkgname=hhailstorm
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='Native Linux configurator for the Husky Hailstorm 65% ABNT2 mechanical keyboard'
+arch=('x86_64')
+url='https://github.com/DaniDMoura/hhailstorm'
+license=('MIT' 'OFL-1.1')
+depends=('glibc' 'gcc-libs' 'systemd-libs' 'fontconfig' 'libxkbcommon' 'wayland' 'hicolor-icon-theme')
+makedepends=('cargo' 'pkgconf' 'systemd-libs' 'fontconfig' 'libxkbcommon' 'wayland')
+optdepends=(
+  'xdg-desktop-portal: native file dialogs for Profile Bundle import and export'
+  'vulkan-driver: GPU-accelerated Keyboard stage rendering (falls back to tiny-skia)'
+)
+conflicts=('hhailstorm-bin')
+install=hhailstorm.install
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+# Update with `updpkgsums` when bumping pkgver for a tagged release.
+sha256sums=('SKIP')
+
+prepare() {
+  cd "$srcdir/$pkgname-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+  cd "$srcdir/$pkgname-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  cargo build --frozen --release --package hhailstorm
+}
+
+check() {
+  cd "$srcdir/$pkgname-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  ICED_BACKEND=tiny-skia ICED_TEST_BACKEND=tiny-skia cargo test --frozen --workspace
+}
+
+package() {
+  cd "$srcdir/$pkgname-$pkgver"
+  install -Dm755 target/release/hhailstorm "$pkgdir/usr/bin/hhailstorm"
+  install -Dm644 packaging/linux/io.github.danidmoura.hhailstorm.desktop \
+    "$pkgdir/usr/share/applications/io.github.danidmoura.hhailstorm.desktop"
+  install -Dm644 packaging/linux/69-husky-hailstorm.rules \
+    "$pkgdir/usr/lib/udev/rules.d/69-husky-hailstorm.rules"
+
+  for size in 32 48 64 128 256 512; do
+    install -Dm644 \
+      "packaging/linux/icons/hicolor/${size}x${size}/apps/io.github.danidmoura.hhailstorm.png" \
+      "$pkgdir/usr/share/icons/hicolor/${size}x${size}/apps/io.github.danidmoura.hhailstorm.png"
+  done
+  install -Dm644 \
+    packaging/linux/icons/hicolor/scalable/apps/io.github.danidmoura.hhailstorm.svg \
+    "$pkgdir/usr/share/icons/hicolor/scalable/apps/io.github.danidmoura.hhailstorm.svg"
+
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 THIRD_PARTY_LICENSES.md "$pkgdir/usr/share/licenses/$pkgname/THIRD_PARTY_LICENSES.md"
+}

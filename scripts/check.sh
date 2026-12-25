@@ -7,11 +7,31 @@ if grep -rn --exclude-dir=ui "iced_test" crates/hhailstorm/tests/; then
 fi
 
 cargo fmt --all -- --check
-cargo clippy --workspace --all-targets -- -D warnings
+cargo clippy --workspace --all-targets --all-features -- -D warnings
 
 ./scripts/check-glossary.sh
 
+bash -n \
+    packaging/arch/hhailstorm/PKGBUILD \
+    packaging/arch/hhailstorm/hhailstorm.install \
+    packaging/arch/hhailstorm-bin/PKGBUILD \
+    packaging/arch/hhailstorm-bin/hhailstorm.install
+
+if command -v desktop-file-validate >/dev/null 2>&1; then
+    out="$(desktop-file-validate packaging/linux/io.github.danidmoura.hhailstorm.desktop 2>&1)"
+    if [ -n "$out" ]; then
+        echo "$out" >&2
+        exit 1
+    fi
+else
+    echo "note: desktop-file-validate not installed locally (enforced in CI)"
+fi
+
+cargo test -p hhailstorm-hid --features hardware-tests --no-run
+
 ICED_BACKEND=tiny-skia ICED_TEST_BACKEND=tiny-skia cargo test --workspace
+
+diff -u packaging/linux/69-husky-hailstorm.rules <(cargo run --quiet --package hhailstorm -- --print-udev-rule)
 
 if cargo deny --version >/dev/null 2>&1; then
     advisory_dir="${CARGO_HOME:-$HOME/.cargo}/advisory-dbs"

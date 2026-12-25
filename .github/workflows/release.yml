@@ -1,0 +1,106 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+  TARGET: x86_64-unknown-linux-gnu
+
+jobs:
+  release:
+    name: Build & Publish Linux Tarball
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config \
+            libudev-dev \
+            libxkbcommon-dev \
+            libwayland-dev \
+            libfontconfig1-dev \
+            desktop-file-utils
+
+      - name: Install Rust MSRV (1.88)
+        uses: dtolnay/rust-toolchain@1.88
+        with:
+          targets: x86_64-unknown-linux-gnu
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Resolve and validate version
+        id: version
+        run: |
+          crate_version="$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])' 2>/dev/null || python3 -c 'import re; text=open("Cargo.toml").read(); print(re.search(r"\[workspace\.package\].*?^version\s*=\s*\"([^\"]+)\"", text, re.S | re.M).group(1))')"
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            version="${GITHUB_REF_NAME}"
+            if [[ "${version}" != "v${crate_version}" ]]; then
+              echo "error: tag ${version} does not match Cargo.toml version v${crate_version}" >&2
+              exit 1
+            fi
+          else
+            version="v${crate_version}"
+          fi
+          echo "version=${version}" >> "${GITHUB_OUTPUT}"
+          echo "pkg_dir=hhailstorm-${version}-${TARGET}" >> "${GITHUB_OUTPUT}"
+
+      - name: Build release binary
+        run: |
+          cargo build --release --locked --target "${TARGET}" --package hhailstorm
+          strip "target/${TARGET}/release/hhailstorm"
+
+      - name: Verify udev rule parity and desktop entry
+        run: |
+          diff -u packaging/linux/69-husky-hailstorm.rules <("target/${TARGET}/release/hhailstorm" --print-udev-rule)
+          desktop-file-validate packaging/linux/io.github.danidmoura.hhailstorm.desktop
+
+      - name: Package release tarball and SHA256SUMS
+        run: |
+          pkg_dir="${{ steps.version.outputs.pkg_dir }}"
+          stage="dist/${pkg_dir}"
+          rm -rf dist
+          mkdir -p "${stage}"
+          install -Dm755 "target/${TARGET}/release/hhailstorm" "${stage}/hhailstorm"
+          install -Dm644 packaging/linux/io.github.danidmoura.hhailstorm.desktop "${stage}/io.github.danidmoura.hhailstorm.desktop"
+          install -Dm644 packaging/linux/69-husky-hailstorm.rules "${stage}/69-husky-hailstorm.rules"
+          cp -r packaging/linux/icons "${stage}/icons"
+          install -Dm644 LICENSE "${stage}/LICENSE"
+          install -Dm644 THIRD_PARTY_LICENSES.md "${stage}/THIRD_PARTY_LICENSES.md"
+          install -Dm644 README.md "${stage}/README.md"
+          tar -C dist -czf "dist/${pkg_dir}.tar.gz" "${pkg_dir}"
+          (cd dist && sha256sum "${pkg_dir}.tar.gz" > SHA256SUMS && sha256sum -c SHA256SUMS)
+
+      - name: Attach artifacts to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          version="${{ steps.version.outputs.version }}"
+          pkg_dir="${{ steps.version.outputs.pkg_dir }}"
+          if gh release view "${version}" >/dev/null 2>&1; then
+            gh release upload "${version}" "dist/${pkg_dir}.tar.gz" dist/SHA256SUMS --clobber
+          else
+            gh release create "${version}" "dist/${pkg_dir}.tar.gz" dist/SHA256SUMS \
+              --title "hhailstorm ${version}" \
+              --generate-notes
+          fi
+
+      - name: Upload workflow artifact (manual dispatch)
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.version.outputs.pkg_dir }}
+          path: |
+            dist/${{ steps.version.outputs.pkg_dir }}.tar.gz
+            dist/SHA256SUMS

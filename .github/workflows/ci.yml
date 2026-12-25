@@ -23,7 +23,8 @@ jobs:
             libudev-dev \
             libxkbcommon-dev \
             libwayland-dev \
-            libfontconfig1-dev
+            libfontconfig1-dev \
+            desktop-file-utils
 
       - name: Install Rust MSRV (1.88)
         uses: dtolnay/rust-toolchain@1.88
@@ -44,16 +45,38 @@ jobs:
         run: cargo fmt --all -- --check
 
       - name: Run Clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --workspace --all-targets --all-features -- -D warnings
 
       - name: Check forbidden glossary terms
         run: ./scripts/check-glossary.sh
+
+      - name: Validate Arch packaging syntax
+        run: |
+          bash -n \
+            packaging/arch/hhailstorm/PKGBUILD \
+            packaging/arch/hhailstorm/hhailstorm.install \
+            packaging/arch/hhailstorm-bin/PKGBUILD \
+            packaging/arch/hhailstorm-bin/hhailstorm.install
+
+      - name: Validate desktop entry
+        run: |
+          out="$(desktop-file-validate packaging/linux/io.github.danidmoura.hhailstorm.desktop 2>&1)"
+          if [ -n "$out" ]; then
+            echo "$out" >&2
+            exit 1
+          fi
+
+      - name: Verify gated hardware smoke test compiles
+        run: cargo test -p hhailstorm-hid --features hardware-tests --no-run
 
       - name: Run hardware-free tests (tiny-skia)
         env:
           ICED_BACKEND: tiny-skia
           ICED_TEST_BACKEND: tiny-skia
         run: cargo test --workspace
+
+      - name: Verify udev rule matches --print-udev-rule byte-for-byte
+        run: diff -u packaging/linux/69-husky-hailstorm.rules <(cargo run --quiet --package hhailstorm -- --print-udev-rule)
 
       - name: Install cargo-deny
         uses: taiki-e/install-action@cargo-deny

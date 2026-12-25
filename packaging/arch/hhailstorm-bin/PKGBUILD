@@ -1,0 +1,41 @@
+# Maintainer: Danilo Moura <https://github.com/DaniDMoura/hhailstorm>
+pkgname=hhailstorm-bin
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='Native Linux configurator for the Husky Hailstorm 65% ABNT2 mechanical keyboard (prebuilt)'
+arch=('x86_64')
+url='https://github.com/DaniDMoura/hhailstorm'
+license=('MIT' 'OFL-1.1')
+depends=('glibc' 'gcc-libs' 'systemd-libs' 'fontconfig' 'libxkbcommon' 'wayland' 'hicolor-icon-theme')
+optdepends=(
+  'xdg-desktop-portal: native file dialogs for Profile Bundle import and export'
+  'vulkan-driver: GPU-accelerated Keyboard stage rendering (falls back to tiny-skia)'
+)
+provides=('hhailstorm')
+conflicts=('hhailstorm')
+options=('!debug')
+install=hhailstorm.install
+source=("hhailstorm-v$pkgver-x86_64-unknown-linux-gnu.tar.gz::$url/releases/download/v$pkgver/hhailstorm-v$pkgver-x86_64-unknown-linux-gnu.tar.gz")
+# Update from the GitHub Release SHA256SUMS file or `updpkgsums` when bumping pkgver.
+sha256sums=('SKIP')
+
+package() {
+  cd "$srcdir/hhailstorm-v$pkgver-x86_64-unknown-linux-gnu"
+  install -Dm755 hhailstorm "$pkgdir/usr/bin/hhailstorm"
+  install -Dm644 io.github.danidmoura.hhailstorm.desktop \
+    "$pkgdir/usr/share/applications/io.github.danidmoura.hhailstorm.desktop"
+  install -Dm644 69-husky-hailstorm.rules \
+    "$pkgdir/usr/lib/udev/rules.d/69-husky-hailstorm.rules"
+
+  for size in 32 48 64 128 256 512; do
+    install -Dm644 \
+      "icons/hicolor/${size}x${size}/apps/io.github.danidmoura.hhailstorm.png" \
+      "$pkgdir/usr/share/icons/hicolor/${size}x${size}/apps/io.github.danidmoura.hhailstorm.png"
+  done
+  install -Dm644 \
+    icons/hicolor/scalable/apps/io.github.danidmoura.hhailstorm.svg \
+    "$pkgdir/usr/share/icons/hicolor/scalable/apps/io.github.danidmoura.hhailstorm.svg"
+
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 THIRD_PARTY_LICENSES.md "$pkgdir/usr/share/licenses/$pkgname/THIRD_PARTY_LICENSES.md"
+}

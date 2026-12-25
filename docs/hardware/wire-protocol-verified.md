@@ -7,6 +7,20 @@
 
 ---
 
+## 0. Read-Only Handshake Queries (`0x0D` & `0x0A`)
+
+Both handshake queries are strictly read-only (zero onboard state mutation) and safe to run during connection probing and gated smoke tests:
+
+- **`0x0D` Firmware info query:**
+  - Request: `[0x01, 0x0D, 0x00...]`
+  - Reply: `[0x01, 0x0D, ..., <null-terminated ASCII CSV starting at byte 6>]` — on live hardware returns `WM32W5152,01,KB,EZ,MK69_JLRGB,1.04`.
+- **`0x0A` Supported-effects query:**
+  - Request: `[0x01, 0x0A, 0x00...]`
+  - Reply payload starting at byte 6: `[2, 1, 3, 9, 4, 0, 14, 15, 6, 7, 11, 12, 16, 8, 0xA5, 0x5A, speed_steps, bright_steps]` (`speed_steps = 4`, `bright_steps = 4`).
+  - **14 vs. 15 effects gotcha:** `0x0A` returns only the **14** built-in effects; `Custom (10)` (per-key RGB via `0x09` + `0x07 type = 10`) is **not** listed in the `0x0A` reply. Never assert `effects.contains(&LightingEffect::Custom)` against `0x0A` output.
+
+---
+
 ## 1. Conditional `0x07` Lighting Fields
 
 Packet format: `[0x01, 0x07, 0x00, 0x00, 0x00, 0x0E, type, bright, speed, R, G, B, dir, 0x00, on, 0x00, colourful, 0x00..., ms_hi, ms_lo]`.
