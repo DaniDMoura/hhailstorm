@@ -754,3 +754,44 @@ fn unsupported_macros_schema_aborts_before_mutating_corrupt_or_old_state_json() 
     assert!(state_path.exists());
     assert_eq!(fs::read_to_string(&state_path).unwrap(), broken_state);
 }
+
+#[test]
+fn out_of_range_lighting_bounds_are_rejected_at_deserialize_and_quarantined() {
+    let dir = TempDir::new().unwrap();
+    let store = ProfileStore::open(dir.path()).unwrap();
+    let keep_id = store.active_profile().id;
+    drop(store);
+
+    for (field, value) in [("brightness", 5u8), ("speed", 5u8)] {
+        let bad_id = Uuid::new_v4();
+        let bad_path = dir.path().join("profiles").join(format!("{bad_id}.json"));
+        let brightness = if field == "brightness" { value } else { 3 };
+        let speed = if field == "speed" { value } else { 2 };
+        let bad_json = format!(
+            r##"{{
+                "schema_version": 1,
+                "id": "{bad_id}",
+                "name": "OutOfRange-{field}",
+                "lighting": {{
+                    "effect": "wave",
+                    "brightness": {brightness},
+                    "speed": {speed},
+                    "color_mode": "rainbow",
+                    "color": "#FFFFFF",
+                    "per_key": {{}}
+                }},
+                "layers": {{ "base": {{}}, "fn": {{}} }}
+            }}"##
+        );
+        fs::write(&bad_path, bad_json).unwrap();
+
+        let reopened = ProfileStore::open(dir.path()).unwrap();
+        assert_eq!(reopened.profiles().len(), 1);
+        assert_eq!(reopened.profiles()[0].id, keep_id);
+        assert!(reopened.warnings().iter().any(|w| matches!(
+            w,
+            StorageWarning::QuarantinedCorruptFile { path, reason, .. }
+                if path == &bad_path && reason.contains(field) && reason.contains("out of range")
+        )));
+    }
+}

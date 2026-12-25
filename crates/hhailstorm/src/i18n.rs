@@ -22,13 +22,20 @@ pub struct Strings {
     // Sidebar profiles
     pub profiles_header: &'static str,
     pub profiles_new: &'static str,
+    pub profiles_import: &'static str,
     pub profile_rename: &'static str,
     pub profile_duplicate: &'static str,
+    pub profile_export: &'static str,
     pub profile_move_up: &'static str,
     pub profile_move_down: &'static str,
     pub profile_delete: &'static str,
     pub profile_default_prefix: &'static str,
     pub storage_warnings_header: &'static str,
+    // Profile Bundle dialogs
+    pub bundle_export_dialog_title: &'static str,
+    pub bundle_import_dialog_title: &'static str,
+    pub bundle_file_filter_label: &'static str,
+    pub bundle_import_filter_label: &'static str,
     // Status pill (5-state strict precedence)
     pub status_disconnected: &'static str,
     pub status_permission_denied: &'static str,
@@ -201,6 +208,9 @@ pub struct Strings {
     pub modal_dirty_close_body: &'static str,
     pub modal_dirty_close_save: &'static str,
     pub modal_dirty_close_discard: &'static str,
+    pub modal_dirty_export_title: &'static str,
+    pub modal_dirty_export_body: &'static str,
+    pub modal_dirty_export_save: &'static str,
     // Screen 5: Settings & telemetry cards
     pub card_firmware: &'static str,
     pub card_keyboard: &'static str,
@@ -475,6 +485,56 @@ impl Strings {
         }
     }
 
+    pub const fn imported_suffix(&self) -> &'static str {
+        match self.locale {
+            Locale::PtBr => "importado",
+            Locale::EnUs => "imported",
+        }
+    }
+
+    pub fn bundle_exported_notice(&self, profile_name: &str, file_label: &str) -> String {
+        match self.locale {
+            Locale::PtBr => format!("Perfil '{profile_name}' exportado para {file_label}."),
+            Locale::EnUs => format!("Exported profile '{profile_name}' to {file_label}."),
+        }
+    }
+
+    pub fn bundle_imported_notice(
+        &self,
+        profile_name: &str,
+        reused_macros: usize,
+        created_macros: usize,
+    ) -> String {
+        match self.locale {
+            Locale::PtBr => format!(
+                "Perfil '{profile_name}' importado ({reused_macros} macro(s) reutilizada(s), {created_macros} criada(s))."
+            ),
+            Locale::EnUs => format!(
+                "Imported profile '{profile_name}' ({reused_macros} macro(s) reused, {created_macros} created)."
+            ),
+        }
+    }
+
+    pub fn bundle_import_failed_header(&self, file_label: &str, count: usize) -> String {
+        match self.locale {
+            Locale::PtBr => {
+                format!("Pacote inválido ({file_label}): {count} erro(s). Nada foi alterado.")
+            }
+            Locale::EnUs => {
+                format!("Invalid bundle ({file_label}): {count} error(s). Nothing was modified.")
+            }
+        }
+    }
+
+    pub const fn bundle_io_error_prefix(&self, is_export: bool) -> &'static str {
+        match (self.locale, is_export) {
+            (Locale::PtBr, true) => "Falha ao exportar perfil:",
+            (Locale::PtBr, false) => "Falha ao importar perfil:",
+            (Locale::EnUs, true) => "Failed to export profile:",
+            (Locale::EnUs, false) => "Failed to import profile:",
+        }
+    }
+
     pub fn storage_warning(&self, warning: &StorageWarning) -> String {
         let name_of = |p: &std::path::Path| {
             p.file_name()
@@ -593,13 +653,19 @@ const PT_BR: Strings = Strings {
     nav_settings: "Configurações",
     profiles_header: "Perfis",
     profiles_new: "+ Novo",
+    profiles_import: "Importar",
     profile_rename: "Renomear",
     profile_duplicate: "Duplicar",
+    profile_export: "Exportar",
     profile_move_up: "Mover acima",
     profile_move_down: "Mover abaixo",
     profile_delete: "Excluir",
     profile_default_prefix: "Perfil",
     storage_warnings_header: "Aviso de armazenamento",
+    bundle_export_dialog_title: "Exportar pacote de perfil",
+    bundle_import_dialog_title: "Importar pacote de perfil",
+    bundle_file_filter_label: "Pacote de Perfil (.hhailstorm.json)",
+    bundle_import_filter_label: "Arquivos JSON (.json)",
     status_disconnected: "Desconectado",
     status_permission_denied: "Sem permissão HID",
     status_unknown: "Não verificado",
@@ -758,6 +824,9 @@ const PT_BR: Strings = Strings {
     modal_dirty_close_body: "Existem alterações não salvas. Deseja salvar ou descartar antes de sair?",
     modal_dirty_close_save: "Salvar e sair",
     modal_dirty_close_discard: "Descartar e sair",
+    modal_dirty_export_title: "Salvar alterações antes de exportar?",
+    modal_dirty_export_body: "O perfil ativo possui alterações não salvas. Salve o rascunho antes de exportar o pacote do perfil.",
+    modal_dirty_export_save: "Salvar e exportar",
     card_firmware: "Firmware",
     card_keyboard: "Dispositivo",
     card_renderer: "Renderizador",
@@ -811,13 +880,19 @@ const EN_US: Strings = Strings {
     nav_settings: "Settings",
     profiles_header: "Profiles",
     profiles_new: "+ New",
+    profiles_import: "Import",
     profile_rename: "Rename",
     profile_duplicate: "Duplicate",
+    profile_export: "Export",
     profile_move_up: "Move Up",
     profile_move_down: "Move Down",
     profile_delete: "Delete",
     profile_default_prefix: "Profile",
     storage_warnings_header: "Storage warning",
+    bundle_export_dialog_title: "Export Profile Bundle",
+    bundle_import_dialog_title: "Import Profile Bundle",
+    bundle_file_filter_label: "Profile Bundle (.hhailstorm.json)",
+    bundle_import_filter_label: "JSON files (.json)",
     status_disconnected: "Disconnected",
     status_permission_denied: "HID Permission Needed",
     status_unknown: "Unverified",
@@ -976,6 +1051,9 @@ const EN_US: Strings = Strings {
     modal_dirty_close_body: "There are unsaved changes. Save or discard before exiting?",
     modal_dirty_close_save: "Save & Exit",
     modal_dirty_close_discard: "Discard & Exit",
+    modal_dirty_export_title: "Save changes before exporting?",
+    modal_dirty_export_body: "The active profile has unsaved changes. Save the draft before exporting the profile bundle.",
+    modal_dirty_export_save: "Save & Export",
     card_firmware: "Firmware",
     card_keyboard: "Keyboard",
     card_renderer: "Renderer",

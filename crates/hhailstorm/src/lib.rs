@@ -2,6 +2,7 @@
 
 pub mod app;
 pub mod assets;
+mod bundle_dialog;
 pub mod color_picker;
 pub mod hid_capture;
 pub mod i18n;

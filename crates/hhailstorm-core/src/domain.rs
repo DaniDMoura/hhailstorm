@@ -270,8 +270,7 @@ impl<'de> Deserialize<'de> for PerKeyMap {
 }
 
 /// Complete visual illumination configuration of a Profile.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Lighting {
     pub effect: LightingEffect,
     pub brightness: u8,
@@ -280,6 +279,44 @@ pub struct Lighting {
     pub color: RgbColor,
     #[serde(default)]
     pub per_key: PerKeyMap,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawLighting {
+    effect: LightingEffect,
+    brightness: u8,
+    speed: u8,
+    color_mode: ColorMode,
+    color: RgbColor,
+    #[serde(default)]
+    per_key: PerKeyMap,
+}
+
+impl<'de> Deserialize<'de> for Lighting {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let raw = RawLighting::deserialize(deserializer)?;
+        if raw.brightness > MAX_BRIGHTNESS {
+            return Err(de::Error::custom(format!(
+                "lighting brightness {} out of range (expected 0..={MAX_BRIGHTNESS})",
+                raw.brightness
+            )));
+        }
+        if raw.speed > MAX_SPEED {
+            return Err(de::Error::custom(format!(
+                "lighting speed {} out of range (expected 0..={MAX_SPEED})",
+                raw.speed
+            )));
+        }
+        Ok(Self {
+            effect: raw.effect,
+            brightness: raw.brightness,
+            speed: raw.speed,
+            color_mode: raw.color_mode,
+            color: raw.color,
+            per_key: raw.per_key,
+        })
+    }
 }
 
 impl Lighting {

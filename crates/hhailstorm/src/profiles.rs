@@ -25,6 +25,7 @@ pub fn profile_menu_button_id(index: usize) -> String {
 #[derive(Debug, Clone)]
 pub enum ProfileEvent {
     CreateNew,
+    Import,
     Select(Uuid),
     ToggleMenu(Uuid),
     StartRename(Uuid),
@@ -32,6 +33,7 @@ pub enum ProfileEvent {
     CommitRename,
     CancelRename,
     Duplicate(Uuid),
+    Export(Uuid),
     MoveUp(Uuid),
     MoveDown(Uuid),
     Delete(Uuid),
@@ -41,10 +43,12 @@ pub enum ProfileEvent {
 pub(crate) enum ProfileEffect {
     None,
     CreateNew,
+    Import,
     Select(Uuid),
     StartRename(Uuid),
     CommitRename { id: Uuid, name: String },
     Duplicate(Uuid),
+    Export(Uuid),
     MoveUp(Uuid),
     MoveDown(Uuid),
     Delete(Uuid),
@@ -93,6 +97,10 @@ impl ProfilesUiState {
                 self.close_transient();
                 ProfileEffect::CreateNew
             }
+            ProfileEvent::Import => {
+                self.close_transient();
+                ProfileEffect::Import
+            }
             ProfileEvent::Select(id) => {
                 self.close_transient();
                 ProfileEffect::Select(id)
@@ -127,6 +135,10 @@ impl ProfilesUiState {
             ProfileEvent::Duplicate(id) => {
                 self.close_transient();
                 ProfileEffect::Duplicate(id)
+            }
+            ProfileEvent::Export(id) => {
+                self.close_transient();
+                ProfileEffect::Export(id)
             }
             ProfileEvent::MoveUp(id) => {
                 self.open_menu = None;
@@ -164,20 +176,43 @@ pub(crate) fn next_duplicate_profile_name(
     })
 }
 
+pub(crate) struct ProfilesSectionParams<'a> {
+    pub profiles: &'a [Profile],
+    pub active_id: Uuid,
+    pub active_dirty: bool,
+    pub synced_profile_id: Option<Uuid>,
+    pub locked: bool,
+    pub dialog_open: bool,
+    pub strings: Strings,
+}
+
 pub(crate) fn view_profiles_section<'a>(
     state: &'a ProfilesUiState,
-    profiles: &'a [Profile],
-    active_id: Uuid,
-    active_dirty: bool,
-    synced_profile_id: Option<Uuid>,
-    locked: bool,
-    s: Strings,
+    params: ProfilesSectionParams<'a>,
 ) -> Element<'a, ProfileEvent> {
+    let ProfilesSectionParams {
+        profiles,
+        active_id,
+        active_dirty,
+        synced_profile_id,
+        locked,
+        dialog_open,
+        strings: s,
+    } = params;
+    let can_file_io = !locked && !dialog_open;
+
     let mut new_btn = button(text(s.profiles_new).size(11).font(FONT_UI_MEDIUM))
-        .padding(Padding::from([4, 8]))
+        .padding(Padding::from([4, 7]))
         .style(theme::secondary_button(!locked));
     if !locked {
         new_btn = new_btn.on_press(ProfileEvent::CreateNew);
+    }
+
+    let mut import_btn = button(text(s.profiles_import).size(11).font(FONT_UI_MEDIUM))
+        .padding(Padding::from([4, 7]))
+        .style(theme::secondary_button(can_file_io));
+    if can_file_io {
+        import_btn = import_btn.on_press(ProfileEvent::Import);
     }
 
     let header = row![
@@ -186,7 +221,7 @@ pub(crate) fn view_profiles_section<'a>(
             .font(FONT_UI_SEMIBOLD)
             .color(AG_TEXT_MUTED),
         space::horizontal(),
-        new_btn,
+        row![new_btn, import_btn].spacing(4),
     ]
     .align_y(Alignment::Center)
     .width(Fill);
@@ -298,6 +333,10 @@ pub(crate) fn view_profiles_section<'a>(
                 .width(Fill)
                 .padding(Padding::from([5, 8]))
                 .style(theme::secondary_button(!locked));
+            let mut export_btn = button(text(s.profile_export).size(11).font(FONT_UI))
+                .width(Fill)
+                .padding(Padding::from([5, 8]))
+                .style(theme::secondary_button(can_file_io));
             let mut up_btn = button(text(s.profile_move_up).size(11).font(FONT_UI))
                 .width(Fill)
                 .padding(Padding::from([5, 8]))
@@ -315,6 +354,9 @@ pub(crate) fn view_profiles_section<'a>(
                 rename_btn = rename_btn.on_press(ProfileEvent::StartRename(profile.id));
                 dup_btn = dup_btn.on_press(ProfileEvent::Duplicate(profile.id));
             }
+            if can_file_io {
+                export_btn = export_btn.on_press(ProfileEvent::Export(profile.id));
+            }
             if can_move_up {
                 up_btn = up_btn.on_press(ProfileEvent::MoveUp(profile.id));
             }
@@ -329,6 +371,7 @@ pub(crate) fn view_profiles_section<'a>(
                 column![
                     row![rename_btn, dup_btn].spacing(4).width(Fill),
                     row![up_btn, down_btn].spacing(4).width(Fill),
+                    export_btn,
                     delete_btn,
                 ]
                 .spacing(4)
