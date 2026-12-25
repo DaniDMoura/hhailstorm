@@ -675,3 +675,108 @@ fn import_round_trip_mints_new_profile_uuid_suffixes_collisions_and_deduplicates
         &report2.profile
     );
 }
+
+#[test]
+fn profile_export_filename_truncates_very_long_names() {
+    let long_name = "a".repeat(200);
+    let filename = profile_export_filename(&long_name);
+    let expected = format!("{}.{BUNDLE_FILE_EXTENSION}", "a".repeat(64));
+    assert_eq!(filename, expected);
+}
+
+#[test]
+fn parse_and_validate_bundle_covers_remaining_failure_modes_and_avoids_cascading_dangling_refs() {
+    // Non-object root
+    let err = parse_and_validate_bundle("[]").unwrap_err();
+    assert_eq!(err.0.len(), 1);
+    assert_eq!(err.0[0].path, "$");
+
+    // Missing `$.macros` does not emit cascading dangling macro_id errors
+    let mut missing_macros = valid_bundle_json();
+    missing_macros.as_object_mut().unwrap().remove("macros");
+    let err = expect_validation_err(&missing_macros);
+    let paths: Vec<&str> = err.0.iter().map(|i| i.path.as_str()).collect();
+    assert_eq!(paths, vec!["$.macros"]);
+
+    // Missing required `profile` and `lighting`
+    let missing_profile = serde_json::json!({
+        "schema_version": 1,
+        "kind": "profile",
+        "hardware_id": "4a4c:e987",
+        "app_version": "0.1.0",
+        "exported_at": "2026-12-21T00:00:00Z",
+        "macros": []
+    });
+    let err = expect_validation_err(&missing_profile);
+    assert_eq!(err.0[0].path, "$.profile");
+
+    // Empty macro events, bad enums, bad numeric types, non-UUIDs, blank names, bad combo/standard
+    let mut bad = valid_bundle_json();
+    bad["profile"]["id"] = serde_json::json!("not-a-uuid");
+    bad["profile"]["name"] = serde_json::json!("   ");
+    bad["profile"]["lighting"]["color_mode"] = serde_json::json!("psychedelic");
+    bad["profile"]["lighting"]["brightness"] = serde_json::json!(-1);
+    bad["profile"]["lighting"]["speed"] = serde_json::json!(2.5);
+    bad["profile"]["layers"]["base"]["a"] = serde_json::json!({ "kind": "standard", "usage": 0 });
+    bad["profile"]["layers"]["base"]["b"] = serde_json::json!({ "kind": "standard", "usage": 256 });
+    bad["profile"]["layers"]["base"]["c"] =
+        serde_json::json!({ "kind": "combo", "modifiers": [], "usage": 4 });
+    bad["profile"]["layers"]["base"]["d"] = serde_json::json!({
+        "kind": "combo",
+        "modifiers": ["left_ctrl", "left_ctrl"],
+        "usage": 4
+    });
+    bad["profile"]["layers"]["base"]["e"] =
+        serde_json::json!({ "kind": "media", "action": "warp_drive" });
+    bad["profile"]["layers"]["base"]["f"] =
+        serde_json::json!({ "kind": "mouse", "action": "triple_kick" });
+    bad["macros"][0]["id"] = serde_json::json!("bad-macro-uuid");
+    bad["macros"][0]["name"] = serde_json::json!("");
+    bad["macros"][0]["events"] = serde_json::json!([]);
+    bad["macros"].as_array_mut().unwrap().push(serde_json::json!({
+        "id": Uuid::new_v4().to_string(),
+        "name": "BadInput",
+        "playback_mode": { "kind": "play_once" },
+        "events": [
+            { "input": { "kind": "gamepad", "button": "a" }, "pressed": true, "delay_ms": 0 },
+            { "input": { "kind": "mouse", "button": "thumb_9" }, "pressed": true, "delay_ms": 0 }
+        ]
+    }));
+
+    let err = expect_validation_err(&bad);
+    let paths: Vec<&str> = err.0.iter().map(|i| i.path.as_str()).collect();
+    for expected in [
+        "$.profile.id",
+        "$.profile.name",
+        "$.profile.lighting.color_mode",
+        "$.profile.lighting.brightness",
+        "$.profile.lighting.speed",
+        "$.profile.layers.base.a.usage",
+        "$.profile.layers.base.b.usage",
+        "$.profile.layers.base.c.modifiers",
+        "$.profile.layers.base.d.modifiers",
+        "$.profile.layers.base.e.action",
+        "$.profile.layers.base.f.action",
+        "$.macros[0].id",
+        "$.macros[0].name",
+        "$.macros[0].events",
+        "$.macros[1].events[0].input.kind",
+        "$.macros[1].events[1].input.button",
+    ] {
+        assert!(paths.contains(&expected), "missing {expected} in {paths:?}");
+    }
+}
+
+#[test]
+fn import_missing_file_returns_io_error_without_touching_storage() {
+    let dir = TempDir::new().unwrap();
+    let mut store = ProfileStore::open(dir.path()).unwrap();
+    let before = snapshot_dir_contents(dir.path());
+    let missing = dir.path().join("does-not-exist.hhailstorm.json");
+
+    let err = store
+        .import_profile_bundle(&missing, "importado")
+        .unwrap_err();
+    assert!(matches!(err, BundleImportError::Io { .. }));
+    assert_eq!(snapshot_dir_contents(dir.path()), before);
+}

@@ -35,6 +35,7 @@ pub struct Strings {
     pub bundle_export_dialog_title: &'static str,
     pub bundle_import_dialog_title: &'static str,
     pub bundle_file_filter_label: &'static str,
+    pub bundle_import_filter_label: &'static str,
     // Status pill (5-state strict precedence)
     pub status_disconnected: &'static str,
     pub status_permission_denied: &'static str,
@@ -620,6 +621,7 @@ const PT_BR: Strings = Strings {
     bundle_export_dialog_title: "Exportar pacote de perfil",
     bundle_import_dialog_title: "Importar pacote de perfil",
     bundle_file_filter_label: "Pacote de Perfil (.hhailstorm.json)",
+    bundle_import_filter_label: "Arquivos JSON (.json)",
     status_disconnected: "Desconectado",
     status_permission_denied: "Sem permissão HID",
     status_unknown: "Não verificado",
@@ -804,6 +806,7 @@ const EN_US: Strings = Strings {
     bundle_export_dialog_title: "Export Profile Bundle",
     bundle_import_dialog_title: "Import Profile Bundle",
     bundle_file_filter_label: "Profile Bundle (.hhailstorm.json)",
+    bundle_import_filter_label: "JSON files (.json)",
     status_disconnected: "Disconnected",
     status_permission_denied: "HID Permission Needed",
     status_unknown: "Unverified",

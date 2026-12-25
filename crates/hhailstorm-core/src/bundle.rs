@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::fmt;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -19,7 +19,7 @@ use crate::domain::{
     RgbColor,
 };
 use crate::matrix::PhysicalKey;
-use crate::storage::{SCHEMA_VERSION, StorageError, write_json_atomic};
+use crate::storage::{SCHEMA_VERSION, StorageError};
 
 pub const BUNDLE_SCHEMA_VERSION: u32 = SCHEMA_VERSION;
 pub const BUNDLE_KIND_PROFILE: &str = "profile";
@@ -142,6 +142,8 @@ fn fold_diacritic(ch: char) -> Option<char> {
     }
 }
 
+const MAX_PROFILE_SLUG_LEN: usize = 64;
+
 fn slugify_profile_name(name: &str) -> String {
     let mut slug = String::new();
     let mut last_was_dash = true;
@@ -153,6 +155,9 @@ fn slugify_profile_name(name: &str) -> String {
         } else if !last_was_dash {
             slug.push('-');
             last_was_dash = true;
+        }
+        if slug.len() >= MAX_PROFILE_SLUG_LEN {
+            break;
         }
     }
     while slug.ends_with('-') {
@@ -284,12 +289,16 @@ pub fn parse_and_validate_bundle(raw: &str) -> Result<ProfileBundle, BundleValid
         }
     };
 
-    for (ref_path, macro_id) in macro_refs {
-        if !seen_macro_ids.contains(&macro_id) {
-            issues.push(ValidationIssue::new(
-                ref_path,
-                format!("dangling macro_id reference '{macro_id}' not present in macros array"),
-            ));
+    // Only check dangling macro_id references when `$.macros` was actually present as an array,
+    // avoiding cascading false-positive errors when `$.macros` itself is missing or malformed.
+    if macros.is_some() {
+        for (ref_path, macro_id) in macro_refs {
+            if !seen_macro_ids.contains(&macro_id) {
+                issues.push(ValidationIssue::new(
+                    ref_path,
+                    format!("dangling macro_id reference '{macro_id}' not present in macros array"),
+                ));
+            }
         }
     }
 
@@ -464,6 +473,42 @@ fn validate_strict_hex_color(
     }
 }
 
+fn extract_kind<'a>(
+    obj: &'a Map<String, Value>,
+    path: &str,
+    issues: &mut Vec<ValidationIssue>,
+) -> Option<&'a str> {
+    let kind_path = format!("{path}.kind");
+    match obj.get("kind") {
+        Some(Value::String(k)) => Some(k.as_str()),
+        Some(_) => {
+            issues.push(ValidationIssue::new(kind_path, "expected string"));
+            None
+        }
+        None => {
+            issues.push(ValidationIssue::new(kind_path, "missing required field"));
+            None
+        }
+    }
+}
+
+fn validate_required_enum<T: DeserializeOwned>(
+    obj: &Map<String, Value>,
+    parent_path: &str,
+    field: &str,
+    label: &str,
+    issues: &mut Vec<ValidationIssue>,
+) -> Option<T> {
+    let path = format!("{parent_path}.{field}");
+    match obj.get(field) {
+        Some(v) => validate_serde_enum::<T>(v, &path, label, issues),
+        None => {
+            issues.push(ValidationIssue::new(path, "missing required field"));
+            None
+        }
+    }
+}
+
 fn validate_serde_enum<T: DeserializeOwned>(
     value: &Value,
     path: &str,
@@ -543,21 +588,8 @@ fn validate_lighting(value: &Value, issues: &mut Vec<ValidationIssue>) -> Option
         issues,
     );
 
-    let effect = match obj.get("effect") {
-        Some(v) => validate_serde_enum::<LightingEffect>(
-            v,
-            "$.profile.lighting.effect",
-            "Lighting Effect",
-            issues,
-        ),
-        None => {
-            issues.push(ValidationIssue::new(
-                "$.profile.lighting.effect",
-                "missing required field",
-            ));
-            None
-        }
-    };
+    let effect =
+        validate_required_enum::<LightingEffect>(obj, base, "effect", "Lighting Effect", issues);
     let brightness = validate_bounded_u64(
         obj,
         base,
@@ -569,21 +601,8 @@ fn validate_lighting(value: &Value, issues: &mut Vec<ValidationIssue>) -> Option
     .map(|n| n as u8);
     let speed =
         validate_bounded_u64(obj, base, "speed", 0, u64::from(MAX_SPEED), issues).map(|n| n as u8);
-    let color_mode = match obj.get("color_mode") {
-        Some(v) => validate_serde_enum::<ColorMode>(
-            v,
-            "$.profile.lighting.color_mode",
-            "color mode",
-            issues,
-        ),
-        None => {
-            issues.push(ValidationIssue::new(
-                "$.profile.lighting.color_mode",
-                "missing required field",
-            ));
-            None
-        }
-    };
+    let color_mode =
+        validate_required_enum::<ColorMode>(obj, base, "color_mode", "color mode", issues);
     let color = match obj.get("color") {
         Some(v) => validate_strict_hex_color(v, "$.profile.lighting.color", issues),
         None => {
@@ -745,23 +764,7 @@ fn validate_key_binding(
         issues.push(ValidationIssue::new(path, "expected object"));
         return None;
     };
-    let kind = match obj.get("kind") {
-        Some(Value::String(k)) => k.as_str(),
-        Some(_) => {
-            issues.push(ValidationIssue::new(
-                format!("{path}.kind"),
-                "expected string",
-            ));
-            return None;
-        }
-        None => {
-            issues.push(ValidationIssue::new(
-                format!("{path}.kind"),
-                "missing required field",
-            ));
-            return None;
-        }
-    };
+    let kind = extract_kind(obj, path, issues)?;
 
     match kind {
         "default" => {
@@ -814,40 +817,14 @@ fn validate_key_binding(
         }
         "media" => {
             check_unknown_fields(obj, path, &["kind", "action"], issues);
-            let action = match obj.get("action") {
-                Some(v) => validate_serde_enum::<MediaAction>(
-                    v,
-                    &format!("{path}.action"),
-                    "media action",
-                    issues,
-                ),
-                None => {
-                    issues.push(ValidationIssue::new(
-                        format!("{path}.action"),
-                        "missing required field",
-                    ));
-                    None
-                }
-            };
+            let action =
+                validate_required_enum::<MediaAction>(obj, path, "action", "media action", issues);
             Some(KeyBinding::Media { action: action? })
         }
         "mouse" => {
             check_unknown_fields(obj, path, &["kind", "action"], issues);
-            let action = match obj.get("action") {
-                Some(v) => validate_serde_enum::<MouseAction>(
-                    v,
-                    &format!("{path}.action"),
-                    "mouse action",
-                    issues,
-                ),
-                None => {
-                    issues.push(ValidationIssue::new(
-                        format!("{path}.action"),
-                        "missing required field",
-                    ));
-                    None
-                }
-            };
+            let action =
+                validate_required_enum::<MouseAction>(obj, path, "action", "mouse action", issues);
             Some(KeyBinding::Mouse { action: action? })
         }
         "macro" => {
@@ -1007,23 +984,7 @@ fn validate_playback_mode(
         issues.push(ValidationIssue::new(path, "expected object"));
         return None;
     };
-    let kind = match obj.get("kind") {
-        Some(Value::String(k)) => k.as_str(),
-        Some(_) => {
-            issues.push(ValidationIssue::new(
-                format!("{path}.kind"),
-                "expected string",
-            ));
-            return None;
-        }
-        None => {
-            issues.push(ValidationIssue::new(
-                format!("{path}.kind"),
-                "missing required field",
-            ));
-            return None;
-        }
-    };
+    let kind = extract_kind(obj, path, issues)?;
     match kind {
         "play_once" => {
             check_unknown_fields(obj, path, &["kind"], issues);
@@ -1157,23 +1118,7 @@ fn validate_macro_input(
         issues.push(ValidationIssue::new(path, "expected object"));
         return None;
     };
-    let kind = match obj.get("kind") {
-        Some(Value::String(k)) => k.as_str(),
-        Some(_) => {
-            issues.push(ValidationIssue::new(
-                format!("{path}.kind"),
-                "expected string",
-            ));
-            return None;
-        }
-        None => {
-            issues.push(ValidationIssue::new(
-                format!("{path}.kind"),
-                "missing required field",
-            ));
-            return None;
-        }
-    };
+    let kind = extract_kind(obj, path, issues)?;
     match kind {
         "key" => {
             check_unknown_fields(obj, path, &["kind", "usage"], issues);
@@ -1182,21 +1127,13 @@ fn validate_macro_input(
         }
         "mouse" => {
             check_unknown_fields(obj, path, &["kind", "button"], issues);
-            let button = match obj.get("button") {
-                Some(v) => validate_serde_enum::<MacroMouseButton>(
-                    v,
-                    &format!("{path}.button"),
-                    "mouse button",
-                    issues,
-                ),
-                None => {
-                    issues.push(ValidationIssue::new(
-                        format!("{path}.button"),
-                        "missing required field",
-                    ));
-                    None
-                }
-            };
+            let button = validate_required_enum::<MacroMouseButton>(
+                obj,
+                path,
+                "button",
+                "mouse button",
+                issues,
+            );
             Some(MacroInput::Mouse { button: button? })
         }
         other => {
@@ -1207,20 +1144,6 @@ fn validate_macro_input(
             None
         }
     }
-}
-
-pub(crate) fn write_bundle_atomic(path: &Path, bundle: &ProfileBundle) -> Result<(), StorageError> {
-    write_json_atomic(path, bundle)
-}
-
-pub(crate) fn lookup_profile_for_export(
-    profiles: &[Profile],
-    profile_id: Uuid,
-) -> Result<&Profile, StorageError> {
-    profiles
-        .iter()
-        .find(|p| p.id == profile_id)
-        .ok_or(StorageError::ProfileNotFound(profile_id))
 }
 
 pub(crate) struct PreparedImport {
@@ -1253,7 +1176,8 @@ pub(crate) fn prepare_bundle_import(
         let Some(&bundle_macro) = bundle_macros_by_id.get(&macro_id) else {
             continue;
         };
-        if let Some(local) = existing_macros.get(bundle_macro.id)
+        let existing_match = existing_macros.get(bundle_macro.id);
+        if let Some(local) = existing_match
             && local.playback_mode == bundle_macro.playback_mode
             && local.events == bundle_macro.events
         {
@@ -1263,14 +1187,11 @@ pub(crate) fn prepare_bundle_import(
         }
 
         let new_id = Uuid::new_v4();
-        let name = if existing_macros.get(bundle_macro.id).is_some() {
-            next_suffixed_name(&bundle_macro.name, imported_suffix, |cand| {
-                next_macros.0.values().any(|m| m.name == cand)
-            })
+        let name_exists = |cand: &str| next_macros.0.values().any(|m| m.name == cand);
+        let name = if existing_match.is_some() {
+            next_suffixed_name(&bundle_macro.name, imported_suffix, name_exists)
         } else {
-            resolve_non_colliding_name(&bundle_macro.name, imported_suffix, |cand| {
-                next_macros.0.values().any(|m| m.name == cand)
-            })
+            resolve_non_colliding_name(&bundle_macro.name, imported_suffix, name_exists)
         };
         next_macros.insert(Macro {
             id: new_id,

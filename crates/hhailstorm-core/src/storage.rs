@@ -17,8 +17,7 @@ use uuid::Uuid;
 
 use crate::bundle::{
     BundleImportError, BundleImportReport, ProfileBundle, build_profile_bundle,
-    lookup_profile_for_export, parse_and_validate_bundle, prepare_bundle_import,
-    write_bundle_atomic,
+    parse_and_validate_bundle, prepare_bundle_import,
 };
 use crate::domain::{
     LastApplied, Locale, Macro, MacroError, MacroEvent, MacroLibrary, PlaybackMode, Profile,
@@ -681,9 +680,11 @@ impl ProfileStore {
         path: &Path,
         app_version: &str,
     ) -> Result<ProfileBundle, StorageError> {
-        let profile = lookup_profile_for_export(&self.profiles, profile_id)?;
+        let profile = self
+            .profile(profile_id)
+            .ok_or(StorageError::ProfileNotFound(profile_id))?;
         let bundle = build_profile_bundle(profile, &self.macros, app_version, utc_iso8601_now())?;
-        write_bundle_atomic(path, &bundle)?;
+        write_json_atomic(path, &bundle)?;
         Ok(bundle)
     }
 

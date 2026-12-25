@@ -682,7 +682,7 @@ impl App {
                     self.pending_file_dialog = true;
                     return bundle_dialog::pick_import_bundle_path(
                         s.bundle_import_dialog_title,
-                        s.bundle_file_filter_label,
+                        s.bundle_import_filter_label,
                     );
                 }
             }
@@ -1449,7 +1449,9 @@ impl App {
                 }
             }
             Message::DismissBundleFeedback => {
-                self.bundle_feedback = None;
+                if !self.is_ui_locked() {
+                    self.bundle_feedback = None;
+                }
             }
             Message::WindowCloseRequested(window_id) => {
                 if self.applying || self.closing {
@@ -2184,113 +2186,7 @@ impl App {
         }
 
         if let Some(feedback) = &self.bundle_feedback {
-            let banner = match feedback {
-                BundleFeedback::Exported {
-                    profile_name,
-                    file_label,
-                } => container(
-                    row![
-                        text(s.bundle_exported_notice(profile_name, file_label))
-                            .size(12)
-                            .font(FONT_UI_MEDIUM)
-                            .color(STATUS_SYNCED),
-                        space::horizontal(),
-                        button(text(s.dismiss).size(11))
-                            .padding(Padding::from([4, 9]))
-                            .style(theme::secondary_button(true))
-                            .on_press(Message::DismissBundleFeedback),
-                    ]
-                    .spacing(8)
-                    .align_y(Alignment::Center)
-                    .width(Fill),
-                )
-                .width(Fill)
-                .padding(Padding::from([8, 12]))
-                .style(theme::success_banner_container),
-                BundleFeedback::Imported {
-                    profile_name,
-                    reused_macros,
-                    created_macros,
-                } => container(
-                    row![
-                        text(s.bundle_imported_notice(
-                            profile_name,
-                            *reused_macros,
-                            *created_macros
-                        ))
-                        .size(12)
-                        .font(FONT_UI_MEDIUM)
-                        .color(STATUS_SYNCED),
-                        space::horizontal(),
-                        button(text(s.dismiss).size(11))
-                            .padding(Padding::from([4, 9]))
-                            .style(theme::secondary_button(true))
-                            .on_press(Message::DismissBundleFeedback),
-                    ]
-                    .spacing(8)
-                    .align_y(Alignment::Center)
-                    .width(Fill),
-                )
-                .width(Fill)
-                .padding(Padding::from([8, 12]))
-                .style(theme::success_banner_container),
-                BundleFeedback::ImportValidationFailed { file_label, issues } => {
-                    let mut lines = column![
-                        row![
-                            text(s.bundle_import_failed_header(file_label, issues.len()))
-                                .size(12)
-                                .font(FONT_UI_MEDIUM)
-                                .color(STATUS_ERROR),
-                            space::horizontal(),
-                            button(text(s.dismiss).size(11))
-                                .padding(Padding::from([4, 9]))
-                                .style(theme::secondary_button(true))
-                                .on_press(Message::DismissBundleFeedback),
-                        ]
-                        .spacing(8)
-                        .align_y(Alignment::Center)
-                        .width(Fill),
-                    ]
-                    .spacing(4)
-                    .width(Fill);
-
-                    for issue in issues {
-                        lines = lines.push(
-                            text(format!("• {issue}"))
-                                .size(11)
-                                .font(FONT_MONO)
-                                .color(AG_TEXT_MUTED),
-                        );
-                    }
-
-                    container(lines)
-                        .width(Fill)
-                        .padding(Padding::from([8, 12]))
-                        .style(theme::error_banner_container)
-                }
-                BundleFeedback::IoError { action, message } => {
-                    let prefix = s.bundle_io_error_prefix(*action == BundleAction::Export);
-                    container(
-                        row![
-                            text(format!("{prefix} {message}"))
-                                .size(12)
-                                .color(STATUS_ERROR),
-                            space::horizontal(),
-                            button(text(s.dismiss).size(11))
-                                .padding(Padding::from([4, 9]))
-                                .style(theme::secondary_button(true))
-                                .on_press(Message::DismissBundleFeedback),
-                        ]
-                        .spacing(8)
-                        .align_y(Alignment::Center)
-                        .width(Fill),
-                    )
-                    .width(Fill)
-                    .padding(Padding::from([8, 12]))
-                    .style(theme::error_banner_container)
-                }
-            };
-            stage_col = stage_col.push(banner);
+            stage_col = stage_col.push(view_bundle_feedback_banner(feedback, s));
         }
 
         if !self.storage_warnings.is_empty() {
@@ -2953,6 +2849,94 @@ fn color_picker_preview_mode(ev: &ColorPickerEvent) -> PreviewMode {
         | ColorPickerEvent::DragEnded
         | ColorPickerEvent::HexChanged(_)
         | ColorPickerEvent::SelectPreset(_) => PreviewMode::Immediate,
+    }
+}
+
+fn view_bundle_feedback_banner<'a>(
+    feedback: &'a BundleFeedback,
+    s: Strings,
+) -> Element<'a, Message> {
+    let dismiss_btn = || {
+        button(text(s.dismiss).size(11))
+            .padding(Padding::from([4, 9]))
+            .style(theme::secondary_button(true))
+            .on_press(Message::DismissBundleFeedback)
+    };
+    let single_line = |msg: String, color, style: fn(&Theme) -> container::Style| {
+        container(
+            row![
+                text(msg).size(12).font(FONT_UI_MEDIUM).color(color),
+                space::horizontal(),
+                dismiss_btn(),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center)
+            .width(Fill),
+        )
+        .width(Fill)
+        .padding(Padding::from([8, 12]))
+        .style(style)
+        .into()
+    };
+
+    match feedback {
+        BundleFeedback::Exported {
+            profile_name,
+            file_label,
+        } => single_line(
+            s.bundle_exported_notice(profile_name, file_label),
+            STATUS_SYNCED,
+            theme::success_banner_container,
+        ),
+        BundleFeedback::Imported {
+            profile_name,
+            reused_macros,
+            created_macros,
+        } => single_line(
+            s.bundle_imported_notice(profile_name, *reused_macros, *created_macros),
+            STATUS_SYNCED,
+            theme::success_banner_container,
+        ),
+        BundleFeedback::ImportValidationFailed { file_label, issues } => {
+            let mut issue_lines = column![].spacing(3).width(Fill);
+            for issue in issues {
+                issue_lines = issue_lines.push(
+                    text(format!("• {issue}"))
+                        .size(11)
+                        .font(FONT_MONO)
+                        .color(AG_TEXT_MUTED),
+                );
+            }
+            let header = row![
+                text(s.bundle_import_failed_header(file_label, issues.len()))
+                    .size(12)
+                    .font(FONT_UI_MEDIUM)
+                    .color(STATUS_ERROR),
+                space::horizontal(),
+                dismiss_btn(),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center)
+            .width(Fill);
+
+            container(
+                column![header, container(scrollable(issue_lines)).max_height(140.0),]
+                    .spacing(6)
+                    .width(Fill),
+            )
+            .width(Fill)
+            .padding(Padding::from([8, 12]))
+            .style(theme::error_banner_container)
+            .into()
+        }
+        BundleFeedback::IoError { action, message } => {
+            let prefix = s.bundle_io_error_prefix(*action == BundleAction::Export);
+            single_line(
+                format!("{prefix} {message}"),
+                STATUS_ERROR,
+                theme::error_banner_container,
+            )
+        }
     }
 }
 
