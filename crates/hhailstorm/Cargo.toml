@@ -17,6 +17,7 @@ hhailstorm-hid = { path = "../hhailstorm-hid" }
 iced.workspace = true
 image.workspace = true
 libc.workspace = true
+rfd.workspace = true
 tokio.workspace = true
 uuid.workspace = true
 

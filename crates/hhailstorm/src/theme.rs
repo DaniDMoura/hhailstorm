@@ -156,6 +156,18 @@ pub fn warning_banner_container(_theme: &Theme) -> container::Style {
     }
 }
 
+pub fn success_banner_container(_theme: &Theme) -> container::Style {
+    container::Style {
+        background: Some(with_alpha(STATUS_SYNCED, 0.12).into()),
+        border: Border {
+            color: with_alpha(STATUS_SYNCED, 0.45),
+            width: 1.0,
+            radius: 8.0.into(),
+        },
+        ..Default::default()
+    }
+}
+
 pub fn warn_banner_container(_theme: &Theme) -> container::Style {
     container::Style {
         background: Some(with_alpha(STATUS_WARN, 0.10).into()),

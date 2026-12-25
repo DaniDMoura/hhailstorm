@@ -15,6 +15,11 @@ use serde::{Deserialize, Deserializer, Serialize, de};
 use thiserror::Error;
 use uuid::Uuid;
 
+use crate::bundle::{
+    BundleImportError, BundleImportReport, ProfileBundle, build_profile_bundle,
+    lookup_profile_for_export, parse_and_validate_bundle, prepare_bundle_import,
+    write_bundle_atomic,
+};
 use crate::domain::{
     LastApplied, Locale, Macro, MacroError, MacroEvent, MacroLibrary, PlaybackMode, Profile,
 };
@@ -668,6 +673,55 @@ impl ProfileStore {
         self.save_state()
     }
 
+    /// Exports a persisted Profile and only its referenced Macros as a pretty-printed
+    /// self-contained `.hhailstorm.json` Profile Bundle.
+    pub fn export_profile_bundle(
+        &self,
+        profile_id: Uuid,
+        path: &Path,
+        app_version: &str,
+    ) -> Result<ProfileBundle, StorageError> {
+        let profile = lookup_profile_for_export(&self.profiles, profile_id)?;
+        let bundle = build_profile_bundle(profile, &self.macros, app_version, utc_iso8601_now())?;
+        write_bundle_atomic(path, &bundle)?;
+        Ok(bundle)
+    }
+
+    /// Validates and non-destructively imports a self-contained Profile Bundle,
+    /// leaving host storage untouched if any validation issue is detected.
+    pub fn import_profile_bundle(
+        &mut self,
+        path: &Path,
+        imported_suffix: &str,
+    ) -> Result<BundleImportReport, BundleImportError> {
+        let raw = fs::read_to_string(path).map_err(|source| BundleImportError::Io {
+            path: path.to_path_buf(),
+            source,
+        })?;
+        let bundle = parse_and_validate_bundle(&raw)?;
+        let prepared = prepare_bundle_import(bundle, &self.profiles, &self.macros, imported_suffix);
+
+        let mut next_state = self.state.clone();
+        next_state.profile_order.push(prepared.profile.id);
+
+        // Crash-safe write order: macros.json -> profiles/<new_uuid>.json -> state.json
+        if prepared.macros_changed {
+            self.write_macros_library(&prepared.next_macros)?;
+        }
+        self.write_profile_file(&prepared.profile)?;
+        self.write_state(&next_state)?;
+
+        self.macros = prepared.next_macros;
+        self.profiles.push(prepared.profile.clone());
+        self.state = next_state;
+
+        Ok(BundleImportReport {
+            profile: prepared.profile,
+            reused_macros: prepared.reused_macros,
+            created_macros: prepared.created_macros,
+        })
+    }
+
     pub fn save_state(&self) -> Result<(), StorageError> {
         self.write_state(&self.state)
     }
@@ -1009,7 +1063,7 @@ fn utc_compact_timestamp() -> String {
 
 /// Writes pretty-printed JSON atomically: write temp file in same directory, `sync_all`,
 /// `rename` into place, then `sync_all` parent directory.
-fn write_json_atomic<T: Serialize>(path: &Path, value: &T) -> Result<(), StorageError> {
+pub(crate) fn write_json_atomic<T: Serialize>(path: &Path, value: &T) -> Result<(), StorageError> {
     let mut payload = serde_json::to_string_pretty(value).map_err(|source| StorageError::Json {
         path: path.to_path_buf(),
         source,

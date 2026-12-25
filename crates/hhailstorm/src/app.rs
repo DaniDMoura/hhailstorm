@@ -1,7 +1,9 @@
 //! Main Elm application state, 3-column dark studio shell, and Screens 1–4 (`Iluminação`, `RGB per-key`, `Remapeamento`, `Macros`).
 
 use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
 
+use hhailstorm_core::bundle::{BundleImportError, ValidationIssue, profile_export_filename};
 use hhailstorm_core::domain::{
     ColorMode, Draft, DraftHistory, DraftSnapshot, KeyBinding, Layer, Lighting, LightingEffect,
     Locale, MAX_BRIGHTNESS, MAX_MACRO_EVENTS, MAX_MACRO_SLOTS, MAX_SPEED, Macro, MacroLibrary,
@@ -23,6 +25,7 @@ use iced::{Alignment, Element, Event, Fill, Length, Padding, Subscription, Task,
 use uuid::Uuid;
 
 use crate::assets::{APP_VERSION, STAGE_PHOTO_PNG};
+use crate::bundle_dialog;
 use crate::color_picker::{self, ColorPickerEvent, ColorPickerLabels, ColorPickerState};
 use crate::i18n::Strings;
 use crate::key_bindings::{
@@ -127,10 +130,38 @@ enum PendingProfileSwitch {
     Duplicate(Uuid),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BundleAction {
+    Export,
+    Import,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BundleFeedback {
+    Exported {
+        profile_name: String,
+        file_label: String,
+    },
+    Imported {
+        profile_name: String,
+        reused_macros: usize,
+        created_macros: usize,
+    },
+    ImportValidationFailed {
+        file_label: String,
+        issues: Vec<ValidationIssue>,
+    },
+    IoError {
+        action: BundleAction,
+        message: String,
+    },
+}
+
 #[derive(Debug, Clone)]
 enum ActiveModal {
     ZeroFnApply(ApplyStrategy),
     DirtyProfileSwitch(PendingProfileSwitch),
+    DirtyProfileExport(Uuid),
     DirtyWindowClose(window::Id),
     DirtyMacroSwitch(PendingMacroSwitch),
     DeleteReferencedMacro {
@@ -166,6 +197,13 @@ pub enum Message {
     Profile(ProfileEvent),
     ConfirmProfileSwitchSave,
     ConfirmProfileSwitchDiscard,
+    ConfirmExportSave,
+    ExportDialogFinished {
+        profile_id: Uuid,
+        path: Option<PathBuf>,
+    },
+    ImportDialogFinished(Option<PathBuf>),
+    DismissBundleFeedback,
     WindowCloseRequested(window::Id),
     ConfirmCloseSave,
     ConfirmCloseDiscard,
@@ -206,6 +244,8 @@ pub struct App {
     hardware_lighting: Option<Lighting>,
     preview_revert_lighting: Option<Lighting>,
     active_modal: Option<ActiveModal>,
+    pending_file_dialog: bool,
+    bundle_feedback: Option<BundleFeedback>,
     profiles_ui: ProfilesUiState,
     macros: MacrosState,
     apply_error: Option<String>,
@@ -254,6 +294,8 @@ impl App {
             hardware_lighting: None,
             preview_revert_lighting: None,
             active_modal: None,
+            pending_file_dialog: false,
+            bundle_feedback: None,
             profiles_ui: ProfilesUiState::default(),
             macros,
             apply_error: None,
@@ -346,6 +388,14 @@ impl App {
 
     pub fn is_profile_switch_modal_open(&self) -> bool {
         matches!(self.active_modal, Some(ActiveModal::DirtyProfileSwitch(_)))
+    }
+
+    pub fn is_dirty_export_modal_open(&self) -> bool {
+        matches!(self.active_modal, Some(ActiveModal::DirtyProfileExport(_)))
+    }
+
+    pub fn bundle_feedback(&self) -> Option<&BundleFeedback> {
+        self.bundle_feedback.as_ref()
     }
 
     pub fn is_close_modal_open(&self) -> bool {
@@ -605,11 +655,36 @@ impl App {
         }
     }
 
-    fn update_profiles(&mut self, ev: ProfileEvent) {
+    fn launch_export_dialog(&mut self, profile_id: Uuid) -> Task<Message> {
+        let Some(profile_name) = self.store.profile(profile_id).map(|p| p.name.clone()) else {
+            return Task::none();
+        };
+        let s = Strings::for_locale(self.locale);
+        let suggested = profile_export_filename(&profile_name);
+        self.pending_file_dialog = true;
+        bundle_dialog::pick_export_bundle_path(
+            profile_id,
+            suggested,
+            s.bundle_export_dialog_title,
+            s.bundle_file_filter_label,
+        )
+    }
+
+    fn update_profiles(&mut self, ev: ProfileEvent) -> Task<Message> {
         match self.profiles_ui.update(ev) {
             ProfileEffect::None => {}
             ProfileEffect::CreateNew => {
                 self.request_profile_switch(PendingProfileSwitch::CreateNew);
+            }
+            ProfileEffect::Import => {
+                if !self.pending_file_dialog {
+                    let s = Strings::for_locale(self.locale);
+                    self.pending_file_dialog = true;
+                    return bundle_dialog::pick_import_bundle_path(
+                        s.bundle_import_dialog_title,
+                        s.bundle_file_filter_label,
+                    );
+                }
             }
             ProfileEffect::Select(id) => {
                 self.request_profile_switch(PendingProfileSwitch::Select(id));
@@ -627,7 +702,7 @@ impl App {
             ProfileEffect::CommitRename { id, name } => {
                 let trimmed = name.trim().to_string();
                 if trimmed.is_empty() {
-                    return;
+                    return Task::none();
                 }
                 match self.store.rename_profile(id, &trimmed) {
                     Ok(updated) => {
@@ -641,6 +716,16 @@ impl App {
             }
             ProfileEffect::Duplicate(id) => {
                 self.request_profile_switch(PendingProfileSwitch::Duplicate(id));
+            }
+            ProfileEffect::Export(id) => {
+                if self.pending_file_dialog {
+                    return Task::none();
+                }
+                if id == self.draft.working().id && self.draft.is_dirty() {
+                    self.open_modal(ActiveModal::DirtyProfileExport(id));
+                    return Task::none();
+                }
+                return self.launch_export_dialog(id);
             }
             ProfileEffect::MoveUp(id) => {
                 if let Err(err) = self.store.move_profile_up(id) {
@@ -670,6 +755,7 @@ impl App {
                 }
             }
         }
+        Task::none()
     }
 
     fn apply_draft_undo_redo(&mut self, undo: bool) {
@@ -1275,7 +1361,7 @@ impl App {
             }
             Message::Profile(ev) => {
                 if !self.is_ui_locked() {
-                    self.update_profiles(ev);
+                    return self.update_profiles(ev);
                 }
             }
             Message::ConfirmProfileSwitchSave => {
@@ -1290,6 +1376,80 @@ impl App {
                     let _ = self.discard_draft_and_revert_preview();
                     self.perform_profile_switch(target);
                 }
+            }
+            Message::ConfirmExportSave => {
+                if let Some(ActiveModal::DirtyProfileExport(profile_id)) = self.active_modal.take()
+                    && self.persist_draft()
+                {
+                    return self.launch_export_dialog(profile_id);
+                }
+            }
+            Message::ExportDialogFinished { profile_id, path } => {
+                self.pending_file_dialog = false;
+                if let Some(path) = path
+                    && !self.is_ui_locked()
+                {
+                    match self
+                        .store
+                        .export_profile_bundle(profile_id, &path, APP_VERSION)
+                    {
+                        Ok(bundle) => {
+                            self.bundle_feedback = Some(BundleFeedback::Exported {
+                                profile_name: bundle.profile.name,
+                                file_label: bundle_file_label(&path),
+                            });
+                        }
+                        Err(err) => {
+                            self.bundle_feedback = Some(BundleFeedback::IoError {
+                                action: BundleAction::Export,
+                                message: err.to_string(),
+                            });
+                        }
+                    }
+                }
+            }
+            Message::ImportDialogFinished(path) => {
+                self.pending_file_dialog = false;
+                if let Some(path) = path
+                    && !self.is_ui_locked()
+                {
+                    let s = Strings::for_locale(self.locale);
+                    match self.store.import_profile_bundle(&path, s.imported_suffix()) {
+                        Ok(report) => {
+                            if self.macros.selected_id().is_none() && !self.macros.is_new_unsaved()
+                            {
+                                self.macros.select_first_or_clear(self.store.macros());
+                            }
+                            self.refresh_stage_state();
+                            self.bundle_feedback = Some(BundleFeedback::Imported {
+                                profile_name: report.profile.name,
+                                reused_macros: report.reused_macros,
+                                created_macros: report.created_macros,
+                            });
+                        }
+                        Err(BundleImportError::Validation(err)) => {
+                            self.bundle_feedback = Some(BundleFeedback::ImportValidationFailed {
+                                file_label: bundle_file_label(&path),
+                                issues: err.0,
+                            });
+                        }
+                        Err(BundleImportError::Io { source, .. }) => {
+                            self.bundle_feedback = Some(BundleFeedback::IoError {
+                                action: BundleAction::Import,
+                                message: source.to_string(),
+                            });
+                        }
+                        Err(BundleImportError::Storage(err)) => {
+                            self.bundle_feedback = Some(BundleFeedback::IoError {
+                                action: BundleAction::Import,
+                                message: err.to_string(),
+                            });
+                        }
+                    }
+                }
+            }
+            Message::DismissBundleFeedback => {
+                self.bundle_feedback = None;
             }
             Message::WindowCloseRequested(window_id) => {
                 if self.applying || self.closing {
@@ -1697,6 +1857,28 @@ impl App {
                     .height(Fill)
                     .into()
             }
+            Some(ActiveModal::DirtyProfileExport(_)) => stack![
+                base,
+                opaque(confirm_modal(
+                    s.modal_dirty_export_title,
+                    s.modal_dirty_export_body.to_string(),
+                    vec![
+                        modal_button(
+                            s.modal_cancel,
+                            ModalButtonKind::Secondary,
+                            Message::CancelModal,
+                        ),
+                        modal_button(
+                            s.modal_dirty_export_save,
+                            ModalButtonKind::Primary,
+                            Message::ConfirmExportSave,
+                        ),
+                    ],
+                ))
+            ]
+            .width(Fill)
+            .height(Fill)
+            .into(),
             Some(ActiveModal::DirtyWindowClose(_)) => {
                 stack![base, opaque(self.view_window_close_modal(s))]
                     .width(Fill)
@@ -1843,12 +2025,15 @@ impl App {
 
         let profiles_section = profiles::view_profiles_section(
             &self.profiles_ui,
-            self.store.profiles(),
-            self.draft.working().id,
-            self.draft.is_dirty(),
-            self.synced_profile_id(),
-            self.applying,
-            s,
+            profiles::ProfilesSectionParams {
+                profiles: self.store.profiles(),
+                active_id: self.draft.working().id,
+                active_dirty: self.draft.is_dirty(),
+                synced_profile_id: self.synced_profile_id(),
+                locked: self.applying,
+                dialog_open: self.pending_file_dialog,
+                strings: s,
+            },
         )
         .map(Message::Profile);
 
@@ -1995,6 +2180,116 @@ impl App {
             .width(Fill)
             .padding(Padding::from([8, 12]))
             .style(theme::error_banner_container);
+            stage_col = stage_col.push(banner);
+        }
+
+        if let Some(feedback) = &self.bundle_feedback {
+            let banner = match feedback {
+                BundleFeedback::Exported {
+                    profile_name,
+                    file_label,
+                } => container(
+                    row![
+                        text(s.bundle_exported_notice(profile_name, file_label))
+                            .size(12)
+                            .font(FONT_UI_MEDIUM)
+                            .color(STATUS_SYNCED),
+                        space::horizontal(),
+                        button(text(s.dismiss).size(11))
+                            .padding(Padding::from([4, 9]))
+                            .style(theme::secondary_button(true))
+                            .on_press(Message::DismissBundleFeedback),
+                    ]
+                    .spacing(8)
+                    .align_y(Alignment::Center)
+                    .width(Fill),
+                )
+                .width(Fill)
+                .padding(Padding::from([8, 12]))
+                .style(theme::success_banner_container),
+                BundleFeedback::Imported {
+                    profile_name,
+                    reused_macros,
+                    created_macros,
+                } => container(
+                    row![
+                        text(s.bundle_imported_notice(
+                            profile_name,
+                            *reused_macros,
+                            *created_macros
+                        ))
+                        .size(12)
+                        .font(FONT_UI_MEDIUM)
+                        .color(STATUS_SYNCED),
+                        space::horizontal(),
+                        button(text(s.dismiss).size(11))
+                            .padding(Padding::from([4, 9]))
+                            .style(theme::secondary_button(true))
+                            .on_press(Message::DismissBundleFeedback),
+                    ]
+                    .spacing(8)
+                    .align_y(Alignment::Center)
+                    .width(Fill),
+                )
+                .width(Fill)
+                .padding(Padding::from([8, 12]))
+                .style(theme::success_banner_container),
+                BundleFeedback::ImportValidationFailed { file_label, issues } => {
+                    let mut lines = column![
+                        row![
+                            text(s.bundle_import_failed_header(file_label, issues.len()))
+                                .size(12)
+                                .font(FONT_UI_MEDIUM)
+                                .color(STATUS_ERROR),
+                            space::horizontal(),
+                            button(text(s.dismiss).size(11))
+                                .padding(Padding::from([4, 9]))
+                                .style(theme::secondary_button(true))
+                                .on_press(Message::DismissBundleFeedback),
+                        ]
+                        .spacing(8)
+                        .align_y(Alignment::Center)
+                        .width(Fill),
+                    ]
+                    .spacing(4)
+                    .width(Fill);
+
+                    for issue in issues {
+                        lines = lines.push(
+                            text(format!("• {issue}"))
+                                .size(11)
+                                .font(FONT_MONO)
+                                .color(AG_TEXT_MUTED),
+                        );
+                    }
+
+                    container(lines)
+                        .width(Fill)
+                        .padding(Padding::from([8, 12]))
+                        .style(theme::error_banner_container)
+                }
+                BundleFeedback::IoError { action, message } => {
+                    let prefix = s.bundle_io_error_prefix(*action == BundleAction::Export);
+                    container(
+                        row![
+                            text(format!("{prefix} {message}"))
+                                .size(12)
+                                .color(STATUS_ERROR),
+                            space::horizontal(),
+                            button(text(s.dismiss).size(11))
+                                .padding(Padding::from([4, 9]))
+                                .style(theme::secondary_button(true))
+                                .on_press(Message::DismissBundleFeedback),
+                        ]
+                        .spacing(8)
+                        .align_y(Alignment::Center)
+                        .width(Fill),
+                    )
+                    .width(Fill)
+                    .padding(Padding::from([8, 12]))
+                    .style(theme::error_banner_container)
+                }
+            };
             stage_col = stage_col.push(banner);
         }
 
@@ -2659,6 +2954,12 @@ fn color_picker_preview_mode(ev: &ColorPickerEvent) -> PreviewMode {
         | ColorPickerEvent::HexChanged(_)
         | ColorPickerEvent::SelectPreset(_) => PreviewMode::Immediate,
     }
+}
+
+fn bundle_file_label(path: &Path) -> String {
+    path.file_name()
+        .and_then(|n| n.to_str())
+        .map_or_else(|| path.display().to_string(), ToString::to_string)
 }
 
 fn empty_selection_keys() -> &'static std::collections::BTreeSet<PhysicalKey> {
