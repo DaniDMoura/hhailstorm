@@ -4,6 +4,8 @@
 //! `ui.point_at(pt)` updates the simulator's cursor position without emitting
 //! `Event::Mouse(CursorMoved)`, while `ui.simulate([CursorMoved])` does not move
 //! the simulator cursor. Use [`click_at`] and [`drag_across`] so both stay in sync.
+//!
+//! `Simulator::find("...")` matches exact text-widget content, not substrings.
 
 use std::time::Duration;
 

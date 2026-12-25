@@ -367,6 +367,38 @@ pub fn pack_profile_macros(
     })
 }
 
+/// Complete packet sequence for a software Factory Reset (`0x07` + 20× `0x18` + 50× `0x19`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FactoryResetPackets {
+    pub lighting: VerifiedReport,
+    pub layer_bindings: [VerifiedReport; LAYER_TOTAL_PACKETS],
+    pub macro_clears: Vec<VerifiedReport>,
+}
+
+/// Encodes the complete verified software **Factory Reset** sequence:
+/// `0x07` (`Wave`) + 20× `0x18` (Base + FN factory layers) + 50× `0x19` (all 10 Macro Slots cleared).
+pub fn encode_factory_reset(epoch_ms_low16: u16) -> FactoryResetPackets {
+    let lighting = encode_lighting(&Lighting::factory_default(), epoch_ms_low16);
+    let layer_bindings =
+        encode_layer_bindings(&ProfileLayers::default()).expect("factory layers are valid");
+    let mut macro_clears = Vec::with_capacity(MACRO_TOTAL_PACKETS);
+    for slot in 0..MAX_MACRO_SLOTS {
+        macro_clears.extend(
+            encode_macro_clear_slot(slot as u8).expect("slot index in 0..MAX_MACRO_SLOTS is valid"),
+        );
+    }
+    FactoryResetPackets {
+        lighting,
+        layer_bindings,
+        macro_clears,
+    }
+}
+
+/// Matches a verified `0x19` Macro ACK reply (`r.len() > 1 && r[1] == 0x19`).
+pub const fn is_macro_ack(report: &[u8]) -> bool {
+    report.len() > 1 && report[1] == Opcode::Macro.wire_byte()
+}
+
 fn chunk_macro_block(
     slot: u8,
     block: &[u8; MACRO_BLOCK_LEN],

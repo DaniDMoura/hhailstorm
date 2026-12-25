@@ -33,6 +33,13 @@ jobs:
       - name: Cache Cargo artifacts
         uses: Swatinem/rust-cache@v2
 
+      - name: Check UI test consolidation
+        run: |
+          if grep -rn --exclude-dir=ui "iced_test" crates/hhailstorm/tests/; then
+            echo "error: add iced_test::Simulator suites as submodules under crates/hhailstorm/tests/ui/" >&2
+            exit 1
+          fi
+
       - name: Check formatting
         run: cargo fmt --all -- --check
 

@@ -1,6 +1,7 @@
 //! Normalized (`0.0..=1.0`) 69-key ABNT2 photo-overlay stage geometry, reusable Variant A
 //! interactive overlay canvas, and automatic `tiny-skia` CPU fallback renderer.
 
+use std::cell::Cell;
 use std::collections::BTreeSet;
 
 use hhailstorm_core::domain::{Lighting, LightingEffect, PerKeyMap, RgbColor};
@@ -440,6 +441,9 @@ pub enum StageEvent {
     DragEnded,
     BackgroundClicked,
     StageClicked,
+    RendererDetected {
+        is_tiny_skia: bool,
+    },
 }
 
 /// Variant A `2px` left category bar accent categories (`docs/design/ui-spec.md` §1.2).
@@ -570,6 +574,8 @@ pub struct StageCanvasState {
     active_drag: Option<(DragMode, PhysicalKey)>,
     last_hovered: Option<PhysicalKey>,
     shift_held: bool,
+    observed_is_tiny_skia: Cell<Option<bool>>,
+    reported_is_tiny_skia: Option<bool>,
 }
 
 pub struct StageCanvas<'a> {
@@ -592,6 +598,18 @@ impl canvas::Program<StageEvent> for StageCanvas<'_> {
         bounds: Rectangle,
         cursor: mouse::Cursor,
     ) -> Option<Action<StageEvent>> {
+        if let Event::Window(iced::window::Event::RedrawRequested(_)) = event {
+            if let Some(is_tiny_skia) = state.observed_is_tiny_skia.get()
+                && state.reported_is_tiny_skia != Some(is_tiny_skia)
+            {
+                state.reported_is_tiny_skia = Some(is_tiny_skia);
+                return Some(Action::publish(StageEvent::RendererDetected {
+                    is_tiny_skia,
+                }));
+            }
+            return None;
+        }
+
         if let Event::Keyboard(iced::keyboard::Event::ModifiersChanged(mods)) = event {
             state.shift_held = mods.shift();
             return None;
@@ -766,7 +784,9 @@ impl canvas::Program<StageEvent> for StageCanvas<'_> {
         let tf = StageTransform::fit(local_bounds);
 
         // 1. Automatic tiny-skia CPU fallback when `Renderer::Secondary` is active.
-        if matches!(renderer, iced::Renderer::Secondary(_)) {
+        let is_tiny_skia = matches!(renderer, iced::Renderer::Secondary(_));
+        state.observed_is_tiny_skia.set(Some(is_tiny_skia));
+        if is_tiny_skia {
             frame.fill_rectangle(Point::ORIGIN, bounds.size(), AG_STAGE);
             frame.draw_image(tf.photo_rect, self.photo_handle);
 

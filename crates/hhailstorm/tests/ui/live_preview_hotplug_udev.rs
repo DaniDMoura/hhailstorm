@@ -1,8 +1,6 @@
-mod common;
-
 use std::time::Duration;
 
-use common::{click_and_apply, pump_until, simulator_for};
+use super::common::{click_and_apply, pump_until, simulator_for};
 use hhailstorm::app::{App, Message};
 use hhailstorm_core::domain::{LightingEffect, Locale, SyncState};
 use hhailstorm_core::protocol::Opcode;

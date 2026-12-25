@@ -10,6 +10,7 @@ pub mod macros;
 pub mod per_key;
 pub mod platform;
 pub mod profiles;
+pub mod settings;
 pub mod stage;
 pub mod stage_shader;
 pub mod theme;

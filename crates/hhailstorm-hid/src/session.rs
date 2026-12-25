@@ -8,7 +8,7 @@ use hhailstorm_core::domain::{Lighting, LightingEffect, MacroLibrary, Profile};
 use hhailstorm_core::protocol::{
     EffectsCapabilities, FirmwareInfo, Opcode, VerifiedReport, encode_effects_query,
     encode_firmware_query, encode_layer_bindings, encode_lighting, encode_per_key_rgb,
-    pack_profile_macros, parse_effects_reply, parse_firmware_reply,
+    is_macro_ack, pack_profile_macros, parse_effects_reply, parse_firmware_reply,
 };
 
 use crate::transport::{Clock, DeviceInfo, HidError, HidTransport, MAX_READ_TIMEOUT};
@@ -143,6 +143,15 @@ impl<T: HidTransport, C: Clock> KeyboardSession<T, C> {
         result
     }
 
+    /// Writes the complete verified software **Factory Reset** baseline to the **Keyboard**:
+    /// `0x07` (`Wave`) → 30 ms sleep → 20× `0x18` (Base + FN factory layers, 10 ms pacing)
+    /// → mandatory input drain → 50× `0x19` zero-clears for all 10 **Macro Slots** with
+    /// 4-retry `100 ms` `r[1] == 0x19` ACK validation.
+    pub fn factory_reset(&mut self) -> Result<(), HidError> {
+        let factory = Profile::factory_default("Factory");
+        self.apply_profile(&factory, &MacroLibrary::default())
+    }
+
     fn write_macro_report(&mut self, report: &VerifiedReport) -> Result<(), HidError> {
         for _attempt in 0..MACRO_ACK_MAX_ATTEMPTS {
             self.transport.drain_input()?;
@@ -161,7 +170,7 @@ impl<T: HidTransport, C: Clock> KeyboardSession<T, C> {
                 let Some(raw) = self.transport.read_report(remaining)? else {
                     break;
                 };
-                if raw[1] == Opcode::Macro.wire_byte() {
+                if is_macro_ack(&raw) {
                     return Ok(());
                 }
             }

@@ -180,6 +180,30 @@ pub fn recessed_card_container(_theme: &Theme) -> container::Style {
     }
 }
 
+pub fn settings_well(_theme: &Theme) -> container::Style {
+    container::Style {
+        background: Some(AG_INPUT.into()),
+        border: Border {
+            color: AG_BORDER,
+            width: 1.0,
+            radius: 6.0.into(),
+        },
+        ..Default::default()
+    }
+}
+
+pub fn udev_ok_card(_theme: &Theme) -> container::Style {
+    container::Style {
+        background: Some(with_alpha(STATUS_SYNCED, 0.10).into()),
+        border: Border {
+            color: with_alpha(STATUS_SYNCED, 0.35),
+            width: 1.0,
+            radius: 8.0.into(),
+        },
+        ..Default::default()
+    }
+}
+
 pub fn modal_backdrop(_theme: &Theme) -> container::Style {
     container::Style {
         background: Some(with_alpha(AG_STAGE, 0.78).into()),
