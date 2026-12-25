@@ -234,6 +234,10 @@ impl MacrosState {
         self.recorder.active
     }
 
+    pub(crate) fn is_renaming(&self) -> bool {
+        self.rename.is_some()
+    }
+
     pub fn delay_mode(&self) -> RecordingDelayMode {
         self.recorder.delay_mode
     }
@@ -784,18 +788,28 @@ fn next_default_macro_name(library: &MacroLibrary) -> String {
     "Macro".to_string()
 }
 
-pub(crate) fn next_duplicate_name(base_name: &str, suffix: &str, library: &MacroLibrary) -> String {
+pub(crate) fn next_duplicate_label(
+    base_name: &str,
+    suffix: &str,
+    mut exists: impl FnMut(&str) -> bool,
+) -> String {
     let first = format!("{base_name} ({suffix})");
-    if !library.0.values().any(|m| m.name == first) {
+    if !exists(&first) {
         return first;
     }
     for n in 2usize.. {
         let candidate = format!("{base_name} ({suffix} {n})");
-        if !library.0.values().any(|m| m.name == candidate) {
+        if !exists(&candidate) {
             return candidate;
         }
     }
     first
+}
+
+pub(crate) fn next_duplicate_name(base_name: &str, suffix: &str, library: &MacroLibrary) -> String {
+    next_duplicate_label(base_name, suffix, |candidate| {
+        library.0.values().any(|m| m.name == candidate)
+    })
 }
 
 fn short_macro_label(macro_id: Uuid, working: Option<&Macro>, library: &MacroLibrary) -> String {

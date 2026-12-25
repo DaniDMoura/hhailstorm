@@ -6,6 +6,7 @@ use hhailstorm_core::domain::{
     Layer, LightingEffect, Locale, MacroMouseButton, MediaAction, MouseAction,
 };
 use hhailstorm_core::hid_keys::HidKeyCategory;
+use hhailstorm_core::storage::StorageWarning;
 
 use crate::per_key::{PerKeyTool, QuickZone};
 
@@ -20,6 +21,14 @@ pub struct Strings {
     pub nav_settings: &'static str,
     // Sidebar profiles
     pub profiles_header: &'static str,
+    pub profiles_new: &'static str,
+    pub profile_rename: &'static str,
+    pub profile_duplicate: &'static str,
+    pub profile_move_up: &'static str,
+    pub profile_move_down: &'static str,
+    pub profile_delete: &'static str,
+    pub profile_default_prefix: &'static str,
+    pub storage_warnings_header: &'static str,
     // Status pill (5-state strict precedence)
     pub status_disconnected: &'static str,
     pub status_permission_denied: &'static str,
@@ -183,6 +192,15 @@ pub struct Strings {
     pub modal_dirty_macro_discard: &'static str,
     pub modal_delete_macro_title: &'static str,
     pub modal_delete_macro_confirm: &'static str,
+    // Dirty Profile switch & window close modals
+    pub modal_dirty_profile_title: &'static str,
+    pub modal_dirty_profile_body: &'static str,
+    pub modal_dirty_profile_save: &'static str,
+    pub modal_dirty_profile_discard: &'static str,
+    pub modal_dirty_close_title: &'static str,
+    pub modal_dirty_close_body: &'static str,
+    pub modal_dirty_close_save: &'static str,
+    pub modal_dirty_close_discard: &'static str,
 }
 
 impl Strings {
@@ -412,6 +430,114 @@ impl Strings {
             Locale::EnUs => "copy",
         }
     }
+
+    pub fn storage_warning(&self, warning: &StorageWarning) -> String {
+        let name_of = |p: &std::path::Path| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .map_or_else(|| p.display().to_string(), ToString::to_string)
+        };
+        match (self.locale, warning) {
+            (
+                Locale::PtBr,
+                StorageWarning::Migrated {
+                    path,
+                    from_version,
+                    to_version,
+                    backup_path,
+                },
+            ) => format!(
+                "Migrado {} de v{from_version} para v{to_version} (cópia em {}).",
+                name_of(path),
+                name_of(backup_path)
+            ),
+            (
+                Locale::EnUs,
+                StorageWarning::Migrated {
+                    path,
+                    from_version,
+                    to_version,
+                    backup_path,
+                },
+            ) => format!(
+                "Migrated {} from v{from_version} to v{to_version} (saved {}).",
+                name_of(path),
+                name_of(backup_path)
+            ),
+            (
+                Locale::PtBr,
+                StorageWarning::UnsupportedSchemaVersion {
+                    path,
+                    found,
+                    supported,
+                },
+            ) => format!(
+                "Perfil ignorado ({}): schema v{found} mais recente que o suportado (v{supported}); arquivo preservado.",
+                name_of(path)
+            ),
+            (
+                Locale::EnUs,
+                StorageWarning::UnsupportedSchemaVersion {
+                    path,
+                    found,
+                    supported,
+                },
+            ) => format!(
+                "Skipped {}: schema v{found} is newer than supported (v{supported}); file left untouched.",
+                name_of(path)
+            ),
+            (
+                Locale::PtBr,
+                StorageWarning::QuarantinedCorruptFile {
+                    path,
+                    quarantine_path,
+                    ..
+                },
+            ) => format!(
+                "Arquivo JSON corrompido ({}) movido para {}.",
+                name_of(path),
+                name_of(quarantine_path)
+            ),
+            (
+                Locale::EnUs,
+                StorageWarning::QuarantinedCorruptFile {
+                    path,
+                    quarantine_path,
+                    ..
+                },
+            ) => format!(
+                "Corrupt JSON file ({}) quarantined as {}.",
+                name_of(path),
+                name_of(quarantine_path)
+            ),
+            (Locale::PtBr, StorageWarning::RepairedActiveProfile { .. }) => {
+                "Perfil ativo ausente; restaurado para o primeiro perfil válido.".to_string()
+            }
+            (Locale::EnUs, StorageWarning::RepairedActiveProfile { .. }) => {
+                "Missing active profile; fell back to first valid profile.".to_string()
+            }
+            (
+                Locale::PtBr,
+                StorageWarning::RepairedDanglingMacroRefs {
+                    profile_name,
+                    reverted_count,
+                    ..
+                },
+            ) => format!(
+                "{reverted_count} tecla(s) com referência a macro ausente no perfil '{profile_name}' foram restauradas para Padrão."
+            ),
+            (
+                Locale::EnUs,
+                StorageWarning::RepairedDanglingMacroRefs {
+                    profile_name,
+                    reverted_count,
+                    ..
+                },
+            ) => format!(
+                "Reverted {reverted_count} key(s) referencing missing macros in profile '{profile_name}' to Default."
+            ),
+        }
+    }
 }
 
 const PT_BR: Strings = Strings {
@@ -422,6 +548,14 @@ const PT_BR: Strings = Strings {
     nav_macros: "Macros",
     nav_settings: "Configurações",
     profiles_header: "Perfis",
+    profiles_new: "+ Novo",
+    profile_rename: "Renomear",
+    profile_duplicate: "Duplicar",
+    profile_move_up: "Mover acima",
+    profile_move_down: "Mover abaixo",
+    profile_delete: "Excluir",
+    profile_default_prefix: "Perfil",
+    storage_warnings_header: "Aviso de armazenamento",
     status_disconnected: "Desconectado",
     status_permission_denied: "Sem permissão HID",
     status_unknown: "Não verificado",
@@ -572,6 +706,14 @@ const PT_BR: Strings = Strings {
     modal_dirty_macro_discard: "Descartar",
     modal_delete_macro_title: "Excluir macro em uso?",
     modal_delete_macro_confirm: "Excluir e restaurar teclas",
+    modal_dirty_profile_title: "Alterações não salvas no perfil",
+    modal_dirty_profile_body: "O perfil atual possui alterações não salvas. Deseja salvar ou descartar antes de trocar?",
+    modal_dirty_profile_save: "Salvar e trocar",
+    modal_dirty_profile_discard: "Descartar e trocar",
+    modal_dirty_close_title: "Alterações não salvas",
+    modal_dirty_close_body: "Existem alterações não salvas. Deseja salvar ou descartar antes de sair?",
+    modal_dirty_close_save: "Salvar e sair",
+    modal_dirty_close_discard: "Descartar e sair",
 };
 
 const EN_US: Strings = Strings {
@@ -582,6 +724,14 @@ const EN_US: Strings = Strings {
     nav_macros: "Macros",
     nav_settings: "Settings",
     profiles_header: "Profiles",
+    profiles_new: "+ New",
+    profile_rename: "Rename",
+    profile_duplicate: "Duplicate",
+    profile_move_up: "Move Up",
+    profile_move_down: "Move Down",
+    profile_delete: "Delete",
+    profile_default_prefix: "Profile",
+    storage_warnings_header: "Storage warning",
     status_disconnected: "Disconnected",
     status_permission_denied: "HID Permission Needed",
     status_unknown: "Unverified",
@@ -732,4 +882,12 @@ const EN_US: Strings = Strings {
     modal_dirty_macro_discard: "Discard",
     modal_delete_macro_title: "Delete referenced macro?",
     modal_delete_macro_confirm: "Delete & Reset Keys",
+    modal_dirty_profile_title: "Unsaved profile changes",
+    modal_dirty_profile_body: "The active profile has unsaved changes. Save or discard before switching?",
+    modal_dirty_profile_save: "Save & Switch",
+    modal_dirty_profile_discard: "Discard & Switch",
+    modal_dirty_close_title: "Unsaved changes",
+    modal_dirty_close_body: "There are unsaved changes. Save or discard before exiting?",
+    modal_dirty_close_save: "Save & Exit",
+    modal_dirty_close_discard: "Discard & Exit",
 };

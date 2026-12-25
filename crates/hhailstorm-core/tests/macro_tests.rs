@@ -8,7 +8,7 @@ use hhailstorm_core::matrix::PhysicalKey;
 use hhailstorm_core::protocol::{
     MACRO_PACKETS_PER_SLOT, Opcode, encode_macro_clear_slot, encode_macro_slot, pack_profile_macros,
 };
-use hhailstorm_core::storage::{ProfileStore, StorageError};
+use hhailstorm_core::storage::{ProfileStore, StorageWarning};
 use tempfile::TempDir;
 use uuid::Uuid;
 
@@ -423,7 +423,7 @@ fn macros_json_persists_keyed_by_uuid_and_delete_atomically_reverts_affected_pro
         KeyBinding::Default
     );
 
-    // Malformed macros.json (0 events) fails at load time
+    // Malformed macros.json (0 events) is rejected at load time, quarantined, and dangling refs repaired
     let bad_id = Uuid::new_v4();
     fs::write(
         dir.path().join("macros.json"),
@@ -441,6 +441,11 @@ fn macros_json_persists_keyed_by_uuid_and_delete_atomically_reverts_affected_pro
         ),
     )
     .unwrap();
-    let err = ProfileStore::open(dir.path()).unwrap_err();
-    assert!(matches!(err, StorageError::Json { .. }), "got {err:?}");
+    let recovered = ProfileStore::open(dir.path()).unwrap();
+    assert!(recovered.macros().is_empty());
+    assert!(recovered.warnings().iter().any(|w| matches!(
+        w,
+        StorageWarning::QuarantinedCorruptFile { path, reason, .. }
+            if path.ends_with("macros.json") && reason.contains("at least 1 Macro Event")
+    )));
 }

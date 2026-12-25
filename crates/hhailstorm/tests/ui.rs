@@ -7,5 +7,6 @@ mod ui {
     pub mod lighting_e2e;
     pub mod macros;
     pub mod per_key_e2e;
+    pub mod profiles;
     pub mod stage;
 }
