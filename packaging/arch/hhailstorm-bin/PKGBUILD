@@ -17,7 +17,7 @@ options=('!debug')
 install=hhailstorm.install
 source=("hhailstorm-v$pkgver-x86_64-unknown-linux-gnu.tar.gz::$url/releases/download/v$pkgver/hhailstorm-v$pkgver-x86_64-unknown-linux-gnu.tar.gz")
 # Update from the GitHub Release SHA256SUMS file or `updpkgsums` when bumping pkgver.
-sha256sums=('SKIP')
+sha256sums=('401b32cf9e5f01427eb0932976e9176438f3dc8f4f1bab7b33f4290f8c527223')
 
 package() {
   cd "$srcdir/hhailstorm-v$pkgver-x86_64-unknown-linux-gnu"
