@@ -1,6 +1,32 @@
 # Third-Party Licenses
 
 `hhailstorm` is licensed under the MIT License (see `LICENSE`).
+This repository embeds third-party font software under the SIL Open Font License, Version 1.1,
+and links permissive third-party Rust crates verified via `deny.toml`.
+
+## Third-Party Rust Crates
+
+Direct runtime dependencies (see `Cargo.lock` for exact resolved versions):
+
+- **bytemuck** — `Zlib OR Apache-2.0 OR MIT` (https://github.com/Lokathor/bytemuck)
+- **hidapi** — `MIT` (https://github.com/ruabmbua/hidapi-rs)
+- **iced** — `MIT` (https://github.com/iced-rs/iced)
+- **image** — `MIT OR Apache-2.0` (https://github.com/image-rs/image)
+- **libc** — `MIT OR Apache-2.0` (https://github.com/rust-lang/libc)
+- **rfd** — `MIT` (https://github.com/PolyMeilex/rfd)
+- **serde** — `MIT OR Apache-2.0` (https://github.com/serde-rs/serde)
+- **serde_json** — `MIT OR Apache-2.0` (https://github.com/serde-rs/json)
+- **thiserror** — `MIT OR Apache-2.0` (https://github.com/dtolnay/thiserror)
+- **tokio** — `MIT` (https://github.com/tokio-rs/tokio)
+- **uuid** — `Apache-2.0 OR MIT` (https://github.com/uuid-rs/uuid)
+
+All transitive Rust crate dependencies use strictly permissive licenses
+(`MIT`, `Apache-2.0`, `Apache-2.0 WITH LLVM-exception`, `BSD-2-Clause`, `BSD-3-Clause`,
+`ISC`, `Zlib`, `Unicode-3.0`, `BSL-1.0`, `CDLA-Permissive-2.0`, `CC0-1.0`, `NCSA`)
+and are continuously enforced via `deny.toml` (`cargo deny check licenses advisories bans`).
+
+## Bundled Fonts
+
 This repository embeds the following third-party font software under the SIL Open Font License, Version 1.1:
 
 - **Inter** (`assets/fonts/Inter-Variable.ttf`)

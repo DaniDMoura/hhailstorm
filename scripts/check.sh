@@ -7,9 +7,19 @@ if grep -rn --exclude-dir=ui "iced_test" crates/hhailstorm/tests/; then
 fi
 
 cargo fmt --all -- --check
-cargo clippy --workspace --all-targets -- -D warnings
+cargo clippy --workspace --all-targets --all-features -- -D warnings
 
 ./scripts/check-glossary.sh
+
+diff -u packaging/linux/69-husky-hailstorm.rules <(cargo run --quiet --package hhailstorm -- --print-udev-rule)
+
+if command -v desktop-file-validate >/dev/null 2>&1; then
+    desktop-file-validate packaging/linux/io.github.danidmoura.hhailstorm.desktop
+else
+    echo "note: desktop-file-validate not installed locally (enforced in CI)"
+fi
+
+cargo test -p hhailstorm-hid --features hardware-tests --no-run
 
 ICED_BACKEND=tiny-skia ICED_TEST_BACKEND=tiny-skia cargo test --workspace
 

@@ -1,8 +1,19 @@
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use hhailstorm::assets::APP_ID;
 use hhailstorm::platform::SingleInstanceLock;
-use hhailstorm_hid::transport::UDEV_RULE;
+use hhailstorm_hid::transport::{UDEV_RULE, UDEV_RULE_FILENAME};
+use image::{GenericImageView, ImageFormat};
 use tempfile::TempDir;
+
+fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .expect("resolve repository root")
+}
 
 #[test]
 fn print_udev_rule_prints_canonical_rule_and_exits_zero_without_gui_or_lock_conflict() {
@@ -35,4 +46,145 @@ fn print_udev_rule_prints_canonical_rule_and_exits_zero_without_gui_or_lock_conf
         "SUBSYSTEM==\"hidraw\", ATTRS{idVendor}==\"4a4c\", ATTRS{idProduct}==\"e987\", MODE=\"0660\", TAG+=\"uaccess\"\n"
     );
     assert_eq!(stdout.trim_end(), UDEV_RULE);
+}
+
+#[test]
+fn packaged_udev_rule_matches_cli_output_byte_for_byte() {
+    let rule_path = repo_root().join("packaging/linux").join(UDEV_RULE_FILENAME);
+    let rule_bytes = fs::read(&rule_path)
+        .unwrap_or_else(|e| panic!("failed to read {}: {e}", rule_path.display()));
+
+    let output = Command::new(env!("CARGO_BIN_EXE_hhailstorm"))
+        .arg("--print-udev-rule")
+        .env_remove("DISPLAY")
+        .env_remove("WAYLAND_DISPLAY")
+        .output()
+        .expect("spawn hhailstorm --print-udev-rule");
+
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(
+        rule_bytes,
+        output.stdout,
+        "{} must match `hhailstorm --print-udev-rule` byte-for-byte",
+        rule_path.display()
+    );
+}
+
+#[test]
+fn desktop_entry_declares_reverse_dns_identity() {
+    let desktop_path = repo_root()
+        .join("packaging/linux")
+        .join(format!("{APP_ID}.desktop"));
+    let content = fs::read_to_string(&desktop_path)
+        .unwrap_or_else(|e| panic!("failed to read {}: {e}", desktop_path.display()));
+
+    for expected in [
+        "Type=Application",
+        "Exec=hhailstorm",
+        &format!("Icon={APP_ID}"),
+        &format!("StartupWMClass={APP_ID}"),
+    ] {
+        assert!(
+            content.lines().any(|line| line == expected),
+            "expected line `{expected}` in {}",
+            desktop_path.display()
+        );
+    }
+}
+
+#[test]
+fn hicolor_icons_exist_and_decode_to_exact_dimensions() {
+    let hicolor = repo_root().join("packaging/linux/icons/hicolor");
+    for size in [32u32, 48, 64, 128, 256, 512] {
+        let icon_path = hicolor
+            .join(format!("{size}x{size}/apps"))
+            .join(format!("{APP_ID}.png"));
+        let bytes = fs::read(&icon_path)
+            .unwrap_or_else(|e| panic!("failed to read {}: {e}", icon_path.display()));
+        let img = image::load_from_memory_with_format(&bytes, ImageFormat::Png)
+            .unwrap_or_else(|e| panic!("failed to decode PNG {}: {e}", icon_path.display()));
+        assert_eq!(
+            img.dimensions(),
+            (size, size),
+            "unexpected icon dimensions for {}",
+            icon_path.display()
+        );
+    }
+
+    let svg_path = hicolor.join("scalable/apps").join(format!("{APP_ID}.svg"));
+    let svg = fs::read_to_string(&svg_path)
+        .unwrap_or_else(|e| panic!("failed to read {}: {e}", svg_path.display()));
+    assert!(!svg.trim().is_empty(), "scalable SVG must be non-empty");
+    assert!(svg.contains("<svg"), "scalable SVG must contain <svg>");
+}
+
+#[test]
+fn arch_aur_packaging_files_match_install_and_udev_contracts() {
+    let root = repo_root();
+    let src_dir = root.join("packaging/arch/hhailstorm");
+    let bin_dir = root.join("packaging/arch/hhailstorm-bin");
+
+    let src_install =
+        fs::read_to_string(src_dir.join("hhailstorm.install")).expect("read source .install");
+    let bin_install =
+        fs::read_to_string(bin_dir.join("hhailstorm.install")).expect("read bin .install");
+
+    assert_eq!(
+        src_install, bin_install,
+        "hhailstorm.install must stay identical across source and bin AUR packages"
+    );
+    for required in [
+        "if [ -d /run/udev ]",
+        "udevadm control --reload-rules",
+        "udevadm trigger --subsystem-match=hidraw",
+    ] {
+        assert!(
+            src_install.contains(required),
+            "hhailstorm.install missing `{required}`"
+        );
+    }
+
+    for pkgbuild_path in [src_dir.join("PKGBUILD"), bin_dir.join("PKGBUILD")] {
+        let pkgbuild = fs::read_to_string(&pkgbuild_path)
+            .unwrap_or_else(|e| panic!("failed to read {}: {e}", pkgbuild_path.display()));
+        for required in [
+            "/usr/lib/udev/rules.d/69-husky-hailstorm.rules",
+            "io.github.danidmoura.hhailstorm.desktop",
+            "hicolor",
+            "LICENSE",
+            "THIRD_PARTY_LICENSES.md",
+            "install=hhailstorm.install",
+        ] {
+            assert!(
+                pkgbuild.contains(required),
+                "{} missing `{required}`",
+                pkgbuild_path.display()
+            );
+        }
+    }
+}
+
+#[test]
+fn third_party_licenses_documents_fonts_and_permissive_crates() {
+    let licenses_path = repo_root().join("THIRD_PARTY_LICENSES.md");
+    let content = fs::read_to_string(&licenses_path)
+        .unwrap_or_else(|e| panic!("failed to read {}: {e}", licenses_path.display()));
+
+    for required in [
+        "SIL OPEN FONT LICENSE Version 1.1",
+        "Inter",
+        "Spline Sans Mono",
+        "Third-Party Rust Crates",
+        "iced",
+        "hidapi",
+        "tokio",
+        "serde",
+        "image",
+        "rfd",
+    ] {
+        assert!(
+            content.contains(required),
+            "THIRD_PARTY_LICENSES.md missing `{required}`"
+        );
+    }
 }
