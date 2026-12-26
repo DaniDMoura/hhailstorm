@@ -2,39 +2,50 @@
 //!
 //! Matches `docs/design/ui-spec.md` §1 and §4.
 
-#![allow(clippy::disallowed_methods)]
-
 use iced::widget::{button, container, scrollable, slider, text_input, toggler};
 use iced::{Border, Color, Font, Shadow, Theme, Vector, font, theme};
 
-// Surface ramp
-pub const AG_STAGE: Color = Color::from_rgb(5.0 / 255.0, 5.0 / 255.0, 7.0 / 255.0); // #050507
-pub const AG_INPUT: Color = Color::from_rgb(8.0 / 255.0, 8.0 / 255.0, 10.0 / 255.0); // #08080A
-pub const AG_SHELL: Color = Color::from_rgb(13.0 / 255.0, 13.0 / 255.0, 16.0 / 255.0); // #0D0D10
-pub const AG_CARD: Color = Color::from_rgb(19.0 / 255.0, 19.0 / 255.0, 22.0 / 255.0); // #131316
-pub const AG_ELEVATED: Color = Color::from_rgb(26.0 / 255.0, 27.0 / 255.0, 32.0 / 255.0); // #1A1B20
-pub const AG_HOVER: Color = Color::from_rgb(32.0 / 255.0, 33.0 / 255.0, 39.0 / 255.0); // #202127
+#[allow(clippy::disallowed_methods)]
+mod palette {
+    use iced::Color;
 
-// Borders & hairlines
-pub const AG_BORDER: Color = Color::from_rgb(38.0 / 255.0, 39.0 / 255.0, 45.0 / 255.0); // #26272D
-pub const AG_BORDER_STRONG: Color = Color::from_rgb(53.0 / 255.0, 54.0 / 255.0, 63.0 / 255.0); // #35363F
+    // Surface ramp
+    pub const AG_STAGE: Color = Color::from_rgb(5.0 / 255.0, 5.0 / 255.0, 7.0 / 255.0); // #050507
+    pub const AG_INPUT: Color = Color::from_rgb(8.0 / 255.0, 8.0 / 255.0, 10.0 / 255.0); // #08080A
+    pub const AG_SHELL: Color = Color::from_rgb(13.0 / 255.0, 13.0 / 255.0, 16.0 / 255.0); // #0D0D10
+    pub const AG_CARD: Color = Color::from_rgb(19.0 / 255.0, 19.0 / 255.0, 22.0 / 255.0); // #131316
+    pub const AG_ELEVATED: Color = Color::from_rgb(26.0 / 255.0, 27.0 / 255.0, 32.0 / 255.0); // #1A1B20
+    pub const AG_HOVER: Color = Color::from_rgb(32.0 / 255.0, 33.0 / 255.0, 39.0 / 255.0); // #202127
 
-// Ink & primary
-pub const AG_TEXT: Color = Color::from_rgb(242.0 / 255.0, 242.0 / 255.0, 244.0 / 255.0); // #F2F2F4
-pub const AG_TEXT_SOFT: Color = Color::from_rgb(200.0 / 255.0, 202.0 / 255.0, 210.0 / 255.0); // #C8CAD2
-pub const AG_TEXT_MUTED: Color = Color::from_rgb(138.0 / 255.0, 140.0 / 255.0, 148.0 / 255.0); // #8A8C94
-pub const AG_PRIMARY: Color = Color::WHITE; // #FFFFFF
-pub const AG_ON_PRIMARY: Color = AG_INPUT; // #08080A
+    // Borders & hairlines
+    pub const AG_BORDER: Color = Color::from_rgb(38.0 / 255.0, 39.0 / 255.0, 45.0 / 255.0); // #26272D
+    pub const AG_BORDER_STRONG: Color = Color::from_rgb(53.0 / 255.0, 54.0 / 255.0, 63.0 / 255.0); // #35363F
 
-// Status indicators
-pub const STATUS_SYNCED: Color = Color::from_rgb(52.0 / 255.0, 211.0 / 255.0, 153.0 / 255.0); // #34D399
-pub const STATUS_WARN: Color = Color::from_rgb(251.0 / 255.0, 191.0 / 255.0, 36.0 / 255.0); // #FBBF24
-pub const STATUS_ERROR: Color = Color::from_rgb(248.0 / 255.0, 113.0 / 255.0, 113.0 / 255.0); // #F87171
+    // Ink & primary
+    pub const AG_TEXT: Color = Color::from_rgb(242.0 / 255.0, 242.0 / 255.0, 244.0 / 255.0); // #F2F2F4
+    pub const AG_TEXT_SOFT: Color = Color::from_rgb(200.0 / 255.0, 202.0 / 255.0, 210.0 / 255.0); // #C8CAD2
+    pub const AG_TEXT_MUTED: Color = Color::from_rgb(138.0 / 255.0, 140.0 / 255.0, 148.0 / 255.0); // #8A8C94
+    pub const AG_PRIMARY: Color = Color::WHITE; // #FFFFFF
+    pub(super) const AG_PRIMARY_HOVER: Color =
+        Color::from_rgb(230.0 / 255.0, 230.0 / 255.0, 235.0 / 255.0); // #E6E6EB
+    pub const AG_ON_PRIMARY: Color = AG_INPUT; // #08080A
 
-// Variant A Key Binding badge category accents (ui-spec.md §1.2)
-pub const BADGE_COMBO: Color = Color::from_rgb(167.0 / 255.0, 139.0 / 255.0, 250.0 / 255.0); // #A78BFA
-pub const BADGE_MEDIA: Color = Color::from_rgb(56.0 / 255.0, 189.0 / 255.0, 248.0 / 255.0); // #38BDF8
-pub const BADGE_MOUSE: Color = Color::from_rgb(45.0 / 255.0, 212.0 / 255.0, 191.0 / 255.0); // #2DD4BF
+    // Status indicators
+    pub const STATUS_SYNCED: Color = Color::from_rgb(52.0 / 255.0, 211.0 / 255.0, 153.0 / 255.0); // #34D399
+    pub const STATUS_WARN: Color = Color::from_rgb(251.0 / 255.0, 191.0 / 255.0, 36.0 / 255.0); // #FBBF24
+    pub const STATUS_ERROR: Color = Color::from_rgb(248.0 / 255.0, 113.0 / 255.0, 113.0 / 255.0); // #F87171
+
+    // Variant A Key Binding badge category accents (ui-spec.md §1.2)
+    pub const BADGE_COMBO: Color = Color::from_rgb(167.0 / 255.0, 139.0 / 255.0, 250.0 / 255.0); // #A78BFA
+    pub const BADGE_MEDIA: Color = Color::from_rgb(56.0 / 255.0, 189.0 / 255.0, 248.0 / 255.0); // #38BDF8
+    pub const BADGE_MOUSE: Color = Color::from_rgb(45.0 / 255.0, 212.0 / 255.0, 191.0 / 255.0); // #2DD4BF
+}
+
+pub use palette::{
+    AG_BORDER, AG_BORDER_STRONG, AG_CARD, AG_ELEVATED, AG_HOVER, AG_INPUT, AG_ON_PRIMARY,
+    AG_PRIMARY, AG_SHELL, AG_STAGE, AG_TEXT, AG_TEXT_MUTED, AG_TEXT_SOFT, BADGE_COMBO, BADGE_MEDIA,
+    BADGE_MOUSE, STATUS_ERROR, STATUS_SYNCED, STATUS_WARN,
+};
 
 pub const FONT_UI: Font = Font::with_name("Inter");
 pub const FONT_UI_MEDIUM: Font = Font {
@@ -518,7 +529,7 @@ pub fn primary_button(enabled: bool) -> impl Fn(&Theme, button::Status) -> butto
         let bg = if !enabled {
             AG_ELEVATED
         } else if matches!(status, button::Status::Hovered) {
-            Color::from_rgb(230.0 / 255.0, 230.0 / 255.0, 235.0 / 255.0)
+            palette::AG_PRIMARY_HOVER
         } else {
             AG_PRIMARY
         };
@@ -648,7 +659,7 @@ fn tonal_text_input(
             icon: AG_TEXT_MUTED,
             placeholder: AG_TEXT_MUTED,
             value: AG_TEXT,
-            selection: Color::from_rgba(56.0 / 255.0, 189.0 / 255.0, 248.0 / 255.0, 0.35),
+            selection: with_alpha(BADGE_MEDIA, 0.35),
         }
     }
 }
