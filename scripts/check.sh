@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+if [ "${CI:-}" != "true" ]; then
+    export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-2}"
+fi
+
 if grep -rn --exclude-dir=ui "iced_test" crates/hhailstorm/tests/; then
     echo "error: add iced_test::Simulator suites as submodules under crates/hhailstorm/tests/ui/" >&2
     exit 1

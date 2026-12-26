@@ -34,7 +34,7 @@ impl std::error::Error for LockError {}
 /// Holds an exclusive non-blocking advisory `flock` until dropped.
 #[derive(Debug)]
 pub struct SingleInstanceLock {
-    _file: File,
+    file: File,
     path: PathBuf,
 }
 
@@ -79,7 +79,7 @@ impl SingleInstanceLock {
 
         match try_flock_exclusive(&file) {
             Ok(()) => Ok(Self {
-                _file: file,
+                file,
                 path: path.to_path_buf(),
             }),
             Err(err) if err.kind() == ErrorKind::WouldBlock => {
@@ -97,6 +97,14 @@ impl SingleInstanceLock {
     }
 }
 
+impl Drop for SingleInstanceLock {
+    fn drop(&mut self) {
+        // Explicit `LOCK_UN` releases the lock immediately even if a concurrent thread is in a
+        // `fork()`/`exec()` window before `O_CLOEXEC` closes the inherited descriptor.
+        unlock_flock(&self.file);
+    }
+}
+
 #[allow(unsafe_code)]
 fn current_uid() -> u32 {
     // SAFETY: `libc::getuid` is a thread-safe syscall with no preconditions or pointer arguments.
@@ -111,5 +119,13 @@ fn try_flock_exclusive(file: &File) -> io::Result<()> {
         Ok(())
     } else {
         Err(io::Error::last_os_error())
+    }
+}
+
+#[allow(unsafe_code)]
+fn unlock_flock(file: &File) {
+    // SAFETY: `file.as_raw_fd()` is a valid open file descriptor owned by `SingleInstanceLock`.
+    unsafe {
+        let _ = libc::flock(file.as_raw_fd(), libc::LOCK_UN);
     }
 }
