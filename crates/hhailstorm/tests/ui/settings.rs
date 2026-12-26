@@ -21,8 +21,8 @@ use iced_test::selector::id as widget_id;
 use tempfile::TempDir;
 
 use super::common::{
-    click_and_apply, click_at, click_id_and_apply, pump_until, setup_connected_app_with_store,
-    simulator_for,
+    DEFAULT_SIZE, click_and_apply, click_at, click_id_and_apply, pump_until, scroll_inspector,
+    setup_connected_app_with_store, simulator_for,
 };
 
 #[test]
@@ -608,10 +608,7 @@ fn factory_reset_is_confirmation_gated_writes_exact_baseline_preserves_storage_a
 
 fn click_factory_reset(app: &mut App) {
     let mut ui = simulator_for(app);
-    ui.point_at(iced::Point::new(1160.0, 410.0));
-    ui.simulate([iced::Event::Mouse(iced::mouse::Event::WheelScrolled {
-        delta: iced::mouse::ScrollDelta::Pixels { x: 0.0, y: -200.0 },
-    })]);
+    scroll_inspector(&mut ui, DEFAULT_SIZE, -200.0);
     ui.click("Reset de Fábrica")
         .unwrap_or_else(|e| panic!("failed to click \"Reset de Fábrica\": {e:?}"));
     let msgs: Vec<Message> = ui.into_messages().collect();

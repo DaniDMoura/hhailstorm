@@ -3,7 +3,9 @@
 
 use hhailstorm::app::{Message, Screen};
 use hhailstorm::macros::MACRO_MOUSE_CAPTURE_ID;
-use hhailstorm::settings::{SETTINGS_COPY_PATH_ID, SETTINGS_COPY_UDEV_ID, SETTINGS_RECHECK_ID};
+use hhailstorm::settings::{
+    SETTINGS_COPY_PATH_ID, SETTINGS_COPY_UDEV_ID, SETTINGS_LIVE_PREVIEW_ID, SETTINGS_RECHECK_ID,
+};
 use hhailstorm::theme::{
     AG_BORDER, AG_BORDER_STRONG, AG_CARD, AG_ELEVATED, AG_HOVER, AG_INPUT, STATUS_ERROR,
     STATUS_SYNCED, STATUS_WARN,
@@ -20,8 +22,8 @@ use uuid::Uuid;
 
 use crate::ui::common::{
     DEFAULT_SIZE, MIN_SIZE, assert_no_border_color_along_rect, capture_rgba, click_and_apply,
-    color_to_rgb8, has_color_in_rect, pixel_close, pump_until, sample_rgba,
-    setup_connected_app_with_store, simulator_for_size,
+    color_to_rgb8, has_color_in_rect, inspector_rect, pixel_close, pump_until, sample_rgba,
+    scroll_inspector, setup_connected_app_with_store, simulator_for_size,
 };
 
 fn build_macro_app() -> (
@@ -108,7 +110,7 @@ fn macros_cards_rows_nested_controls_and_composer_use_three_level_tonal_contrast
 
         // Library row bounds inside Inspector (Alpha is selected directly above Renomear;
         // Beta is unselected and unique to the library list).
-        let inspector_x = size.width - 14.0 - 20.0 - 376.0;
+        let inspector_x = inspector_rect(size).x;
         let rename_bounds = widget_bounds_or_panic(&mut ui, "Renomear");
         let beta_bounds = widget_bounds_or_panic(&mut ui, "Beta");
         assert!(rename_bounds.x >= inspector_x);
@@ -320,6 +322,14 @@ fn macro_mouse_capture_box_is_borderless_and_shifts_fill_on_hover_and_press() {
         ui.simulate([Event::Mouse(mouse::Event::ButtonReleased(
             mouse::Button::Left,
         ))]);
+        // 5. Right and Middle clicks inside bounds also capture press+release events.
+        for btn in [mouse::Button::Right, mouse::Button::Middle] {
+            ui.point_at(center);
+            ui.simulate([
+                Event::Mouse(mouse::Event::ButtonPressed(btn)),
+                Event::Mouse(mouse::Event::ButtonReleased(btn)),
+            ]);
+        }
         let msgs: Vec<Message> = ui.into_messages().collect();
         for msg in msgs {
             let _ = app.update(msg);
@@ -347,16 +357,29 @@ fn macro_mouse_capture_box_is_borderless_and_shifts_fill_on_hover_and_press() {
     }
     let events = &app.macros().working().unwrap().events;
     assert_eq!(events.len(), before);
-    // Two iterations (1360x820 + 1120x680) appended 2x (Left down, Left up) onto Alpha's 2 initial events.
-    assert_eq!(events.len(), 6);
-    assert_eq!(
-        events[2].input,
-        MacroInput::Mouse {
-            button: MacroMouseButton::Left
-        }
-    );
-    assert!(events[2].pressed);
-    assert!(!events[3].pressed);
+    // Two iterations (1360x820 + 1120x680) appended Left/Right/Middle press+release (6 events each)
+    // onto Alpha's 2 initial events.
+    assert_eq!(events.len(), 14);
+    for (idx, expected_btn) in [
+        (2, MacroMouseButton::Left),
+        (4, MacroMouseButton::Right),
+        (6, MacroMouseButton::Middle),
+    ] {
+        assert_eq!(
+            events[idx].input,
+            MacroInput::Mouse {
+                button: expected_btn
+            }
+        );
+        assert!(events[idx].pressed);
+        assert_eq!(
+            events[idx + 1].input,
+            MacroInput::Mouse {
+                button: expected_btn
+            }
+        );
+        assert!(!events[idx + 1].pressed);
+    }
 
     app.hardware().shutdown();
 }
@@ -389,13 +412,6 @@ fn assert_no_full_width_horizontal_rule(
     }
 }
 
-fn scroll_inspector_by(ui: &mut iced_test::Simulator<'_, Message>, size: iced::Size, dy: f32) {
-    ui.point_at(Point::new(size.width - 200.0, size.height * 0.5));
-    ui.simulate([Event::Mouse(mouse::Event::WheelScrolled {
-        delta: mouse::ScrollDelta::Pixels { x: 0.0, y: dy },
-    })]);
-}
-
 #[test]
 fn settings_uses_level_three_contrast_no_section_dividers_and_borderless_udev_states() {
     let (dir, mut app, observer, _clock) = setup_connected_app_with_store(0x4502, |_| {});
@@ -403,11 +419,12 @@ fn settings_uses_level_three_contrast_no_section_dividers_and_borderless_udev_st
 
     let config_path_str = dir.path().display().to_string();
 
-    // 1. Connected state: borderless udev OK card, nested Re-check/Show buttons, no dividers.
+    // 1. Connected state: borderless udev OK card, nested Re-check/Show buttons, no dividers,
+    //    and borderless secondary cards (Live Preview, Language, Renderer, About).
     for size in [DEFAULT_SIZE, MIN_SIZE] {
         let mut ui = simulator_for_size(&app, size);
         let ctx = format!("Settings Connected @ {}x{}", size.width, size.height);
-        let inspector_x = size.width - 14.0 - 20.0 - 376.0;
+        let inspector_x = inspector_rect(size).x;
 
         let recheck_bounds = ui
             .find(widget_id(SETTINGS_RECHECK_ID))
@@ -460,6 +477,109 @@ fn settings_uses_level_three_contrast_no_section_dividers_and_borderless_udev_st
             3,
             &format!("{ctx} connected udev card borderless"),
         );
+
+        // Secondary cards: Live Preview, Language, Renderer, About (borderless #08080A / #1A1B20).
+        scroll_inspector(&mut ui, size, -260.0);
+        let live_preview_bounds = ui
+            .find(widget_id(SETTINGS_LIVE_PREVIEW_ID))
+            .expect("Live Preview toggle inside Inspector")
+            .visible_bounds()
+            .expect("Live Preview toggle visible");
+        let pt_btn_bounds = widget_bounds_or_panic(&mut ui, "Português (BR)");
+        let en_btn_bounds = widget_bounds_or_panic(&mut ui, "English (US)");
+        let mid_img = capture_rgba(&mut ui);
+
+        let live_preview_sample = Point::new(
+            inspector_x + 26.0,
+            live_preview_bounds.y + live_preview_bounds.height * 0.5,
+        );
+        assert!(
+            pixel_close(
+                sample_rgba(&mid_img, live_preview_sample),
+                color_to_rgb8(AG_INPUT),
+                3
+            ),
+            "{ctx} Live Preview card fill expected #08080A at {live_preview_sample:?}, got rgba{:?}",
+            sample_rgba(&mid_img, live_preview_sample)
+        );
+        assert_no_border_color_along_rect(
+            &mid_img,
+            Rectangle::new(
+                Point::new(inspector_x + 20.0, live_preview_bounds.y - 16.0),
+                iced::Size::new(336.0, live_preview_bounds.height + 32.0),
+            ),
+            &[AG_BORDER, AG_BORDER_STRONG],
+            3,
+            &format!("{ctx} Live Preview card borderless"),
+        );
+        assert_sample_around_rect_background(
+            &mid_img,
+            pt_btn_bounds,
+            AG_ELEVATED,
+            3,
+            &format!("{ctx} Language selected button fill (#1A1B20)"),
+        );
+        assert_sample_around_rect_background(
+            &mid_img,
+            en_btn_bounds,
+            AG_INPUT,
+            3,
+            &format!("{ctx} Language unselected button fill (#08080A)"),
+        );
+        assert_no_border_color_along_rect(
+            &mid_img,
+            Rectangle::new(
+                Point::new(inspector_x + 20.0, pt_btn_bounds.y - 8.0),
+                iced::Size::new(336.0, pt_btn_bounds.height + 16.0),
+            ),
+            &[AG_BORDER, AG_BORDER_STRONG],
+            3,
+            &format!("{ctx} Language segmented buttons borderless"),
+        );
+
+        scroll_inspector(&mut ui, size, -500.0);
+        let renderer_bounds = widget_bounds_or_panic(&mut ui, "tiny-skia (CPU fallback)");
+        let about_bounds = widget_bounds_or_panic(&mut ui, "Sobre");
+        let bot_img = capture_rgba(&mut ui);
+
+        let renderer_card_rect = Rectangle::new(
+            Point::new(inspector_x + 20.0, renderer_bounds.y - 12.0),
+            iced::Size::new(336.0, renderer_bounds.height + 24.0),
+        );
+        assert_no_border_color_along_rect(
+            &bot_img,
+            renderer_card_rect,
+            &[AG_BORDER, AG_BORDER_STRONG],
+            3,
+            &format!("{ctx} Renderer card borderless"),
+        );
+        let renderer_sample = Point::new(inspector_x + 26.0, renderer_bounds.y + 4.0);
+        assert!(
+            pixel_close(
+                sample_rgba(&bot_img, renderer_sample),
+                color_to_rgb8(AG_INPUT),
+                3
+            ),
+            "{ctx} Renderer card fill expected #08080A, got rgba{:?}",
+            sample_rgba(&bot_img, renderer_sample)
+        );
+        assert_sample_around_rect_background(
+            &bot_img,
+            about_bounds,
+            AG_INPUT,
+            3,
+            &format!("{ctx} About card fill (#08080A)"),
+        );
+        assert_no_border_color_along_rect(
+            &bot_img,
+            Rectangle::new(
+                Point::new(inspector_x + 20.0, about_bounds.y - 12.0),
+                iced::Size::new(336.0, 140.0),
+            ),
+            &[AG_BORDER, AG_BORDER_STRONG],
+            3,
+            &format!("{ctx} About card borderless"),
+        );
     }
 
     // 2. Disconnected state: nested Re-check/Copy Path buttons, #131316 path well,
@@ -476,7 +596,7 @@ fn settings_uses_level_three_contrast_no_section_dividers_and_borderless_udev_st
     for size in [DEFAULT_SIZE, MIN_SIZE] {
         let mut ui = simulator_for_size(&app, size);
         let ctx = format!("Settings Disconnected @ {}x{}", size.width, size.height);
-        let inspector_x = size.width - 14.0 - 20.0 - 376.0;
+        let inspector_x = inspector_rect(size).x;
 
         // Top viewport: Re-check (#1A1B20) inside Disconnected #08080A udev card.
         let recheck_bounds = ui
@@ -494,7 +614,7 @@ fn settings_uses_level_three_contrast_no_section_dividers_and_borderless_udev_st
         );
 
         // Scroll to bottom to inspect Config Directory well, Copy Path, divider absence, and disabled Factory Reset.
-        scroll_inspector_by(&mut ui, size, -500.0);
+        scroll_inspector(&mut ui, size, -500.0);
         let copy_path_bounds = ui
             .find(widget_id(SETTINGS_COPY_PATH_ID))
             .unwrap()
@@ -555,7 +675,7 @@ fn settings_uses_level_three_contrast_no_section_dividers_and_borderless_udev_st
     for size in [DEFAULT_SIZE, MIN_SIZE] {
         let mut ui = simulator_for_size(&app, size);
         let ctx = format!("Settings EACCES @ {}x{}", size.width, size.height);
-        let inspector_x = size.width - 14.0 - 20.0 - 376.0;
+        let inspector_x = inspector_rect(size).x;
 
         let recheck_bounds = ui
             .find(widget_id(SETTINGS_RECHECK_ID))

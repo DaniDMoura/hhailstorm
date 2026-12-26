@@ -19,19 +19,19 @@ No two touching surfaces share a color hex across any screen, sidebar, or modal:
 - **Level 0 (Obsidian panel):** `ag-stage` (`#050507`) wraps both the **Keyboard** stage and the floating right Inspector.
 - **Level 1 (Floating Inspector, top header pills, telemetry cards, confirmation modals):** `ag-card` (`#131316`).
 - **Level 2 (Direct cards, effect tiles, segmented buttons, footer `Discard`/`Save`, and controls inside Level-1 Inspector or modal):** `ag-input` (`#08080A`) at rest, `ag-elevated` (`#1A1B20`) when selected, `ag-hover` (`#202127`) on hover; disabled buttons use dimmed `#08080A` (`~50%` opacity) with muted text and no hover fill change.
-- **Level 3 (Controls nested inside a `#08080A` card — e.g., color picker `Edit` & `HEX` input, `Fill All`, search inputs/dropdown rows, macro rows/delays, Settings wells & `Copy`/`Re-check`):** `ag-card` (`#131316`) for nested wells, text inputs, and unselected rows; `ag-elevated` (`#1A1B20`) for nested action buttons (`#202127` on hover).
+- **Level 3 (Controls nested inside a `#08080A` card — e.g., color picker `Edit` & `HEX` input, `Fill All`, search inputs/dropdown rows, macro rows/delays, Settings wells & `Copy`/`Re-check`):** `ag-card` (`#131316`) for nested wells, text inputs, and unselected rows; `ag-elevated` (`#1A1B20`) for nested action buttons (`#202127` on hover); disabled nested controls use dimmed `#1A1B20` (for action/capture/danger buttons) or dimmed `#131316` (for unselected rows/tiles/segmented buttons) at `~50%` opacity so they stay distinct from their `#08080A` parent card.
 - **Sidebar (`#0D0D10`):** `+ New`, `Import`, and the open `···` **Profile** menu card use `ag-card` (`#131316`, `#202127` hover); menu actions inside the open `#131316` menu drop to `ag-input` (`#08080A`, `#202127` hover).
 
 | Token | Hex / RGBA | Usage |
 | :--- | :--- | :--- |
 | `ag-stage` | `#050507` | Level-0 unified obsidian panel and **Keyboard** stage backdrop |
-| `ag-input` | `#08080A` | Level-2 recessed cards, tiles, inputs, inactive buttons; sidebar menu actions; pill fills |
+| `ag-input` | `#08080A` | Level-2 recessed cards, tiles, inputs, inactive buttons; sidebar menu actions |
 | `ag-shell` | `#0D0D10` | Window background and left sidebar rail |
 | `ag-card` | `#131316` | Level-1 floating Inspector, header pills, telemetry cards, modals; Level-3 nested wells/inputs/unselected rows; sidebar `+ New`/`Import`/menu card |
 | `ag-elevated` | `#1A1B20` | Active nav item, selected tiles/segmented options, Level-3 nested action buttons |
 | `ag-hover` | `#202127` | Hover fill for interactive rows/buttons, single sidebar divider |
 | `ag-border` | `#26272D` | Unfilled slider track only (no panel/button/input resting borders) |
-| `ag-border-strong` | `#35363F` | Subtle focus ring on focused text inputs and dark scrollbar thumb |
+| `ag-border-strong` | `#35363F` | Subtle focus ring on focused text inputs |
 | `ag-text` | `#F2F2F4` | Primary text, active icons, filled slider progress |
 | `ag-text-muted` | `#8A8C94` | Secondary labels, inactive tabs, muted telemetry |
 | `ag-primary` | `#FFFFFF` | Primary CTA fill (`Aplicar no Teclado` / `Apply to Keyboard`), active switch track, active swatch `2px` ring |
@@ -44,6 +44,8 @@ No two touching surfaces share a color hex across any screen, sidebar, or modal:
 1. Interactive **Keyboard** stage key hover and selection outlines over keycaps.
 2. A `2px` white (`#FFFFFF`) selection ring on the active color swatch (unselected swatches have `0px` border).
 3. Text input validation/focus feedback (`1px` red `#F87171` outline when invalid and subtle `#35363F` focus ring when focused; borderless at rest).
+
+*(Internal widget indicators — such as the slider handle's `2px #08080A` cutout and the SV/Hue picker reticle/thumb — are widget geometry rather than chrome borders.)*
 
 ### 1.2 Variant A Stage Pill Accents (`2px` Left Category Bar)
 
@@ -85,7 +87,7 @@ v1 ships a zero-crate compile-time string catalog (`enum Locale { PtBr, EnUs }`)
 
 ---
 
-## 3. Window Geometry, Shared 3-Column Shell & Global Ergonomics
+## 3. Window Geometry, Shared 2-Column Shell & Global Ergonomics
 
 ### 3.1 Responsive Layout (`iced 0.14.0`)
 
@@ -101,7 +103,7 @@ All 5 screens share a unified borderless 2-column shell (`Sidebar` + unified `Ob
   4. **`Perfis` / `Profiles` section** (replacing Stitch's `Memória Interna` / `Slot 01`): header with borderless `#131316` `+ Novo` and `Importar` buttons, borderless dark-scrollable list of unlimited host-owned **Profiles** showing active selection, subtle dirty dot when **Draft** has unsaved edits, subtle green dot on whichever **Profile** is currently `Synced` in this session, and a `···` / right-click menu card (`#131316` outer surface, `#08080A` actions inside: `Renomear`, `Duplicar`, `Exportar`, `Mover acima/abaixo`, `Excluir` — disabled when only 1 **Profile** remains).
 - **Unified Obsidian Panel (`ag-stage` `#050507`, `rounded-xl` `16px`, `0px` border, `20px` internal padding and column gap):** Wraps two children side by side across all 5 screens:
   - **Left fluid Keyboard Stage** containing vertically:
-    1. **Top status bar:** Left borderless rounded-rectangle (`7px` radius) **Sync State** pill with `Spline Sans Mono` label tinted to match its status dot (5-state precedence; clicking when `EACCES` jumps to udev section); right borderless rounded-rectangle (`7px` radius) hardware pill showing muted `65% ABNT2` · `69 teclas`/`keys` separated by subtle dots and the active **Profile** name (plus dirty dot when **Draft** is modified) in primary ink (`#F2F2F4`).
+    1. **Top status bar:** Left borderless rounded-rectangle (`7px` radius) **Sync State** pill with `Spline Sans Mono` label tinted to match its status dot (5-state precedence; clicking when `EACCES` jumps to udev section); right borderless rounded-rectangle (`7px` radius) hardware pill showing muted `65% ABNT2` · `69 teclas`/`keys` separated by subtle dots, the active **Profile** name in primary ink (`#F2F2F4`), and a `STATUS_WARN` (`#FBBF24`) dirty dot when **Draft** is modified (matching the sidebar).
     2. **Unified inline banner slot** (collapsed when empty; non-blocking, borderless): hosts at most the highest-priority actionable banners stacked cleanly — (a) `EACCES` udev setup banner with `Copiar comando` (`69-husky-hailstorm.rules`) + `Verificar novamente`, (b) **Apply** failure banner with `Tentar novamente`, (c) storage/quarantine warnings from [ADR-0003](../adr/0003-xdg-multi-file-json-storage-and-profile-bundles.md), and (d) passive `"Modo Personalizado inativo"` callout on `RGB per-key`.
     3. **Interactive 69-key photo-overlay stage** (`StageTransform::fit`, `assets/husky-hailstorm-stage.png`, `2080×1170` embedded PNG, soft elliptical studio glow `#F2F2F4 @ 6%`).
     4. **4-card telemetry footer** (`grid-cols-4`, borderless `ag-card` `#131316`, `rounded-lg`, screen-specific metrics).

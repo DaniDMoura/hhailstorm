@@ -21,6 +21,7 @@ pub const AG_BORDER_STRONG: Color = Color::from_rgb(53.0 / 255.0, 54.0 / 255.0, 
 
 // Ink & primary
 pub const AG_TEXT: Color = Color::from_rgb(242.0 / 255.0, 242.0 / 255.0, 244.0 / 255.0); // #F2F2F4
+pub const AG_TEXT_SOFT: Color = Color::from_rgb(200.0 / 255.0, 202.0 / 255.0, 210.0 / 255.0); // #C8CAD2
 pub const AG_TEXT_MUTED: Color = Color::from_rgb(138.0 / 255.0, 140.0 / 255.0, 148.0 / 255.0); // #8A8C94
 pub const AG_PRIMARY: Color = Color::WHITE; // #FFFFFF
 pub const AG_ON_PRIMARY: Color = AG_INPUT; // #08080A
@@ -383,7 +384,7 @@ pub fn nested_capture_button(
     capturing: bool,
     disabled: bool,
 ) -> impl Fn(&Theme, button::Status) -> button::Style {
-    tonal_capture_button(AG_ELEVATED, AG_CARD, capturing, disabled)
+    tonal_capture_button(AG_ELEVATED, AG_ELEVATED, capturing, disabled)
 }
 pub fn divider_rule(_theme: &Theme) -> container::Style {
     container::Style {
@@ -457,13 +458,7 @@ pub fn effect_tile_button(
     selected: bool,
     disabled: bool,
 ) -> impl Fn(&Theme, button::Status) -> button::Style {
-    tonal_selectable_button(
-        AG_INPUT,
-        8.0,
-        Color::from_rgb(200.0 / 255.0, 202.0 / 255.0, 210.0 / 255.0),
-        selected,
-        disabled,
-    )
+    tonal_selectable_button(AG_INPUT, 8.0, AG_TEXT_SOFT, selected, disabled)
 }
 
 /// Level-3 borderless selectable row/tile nested inside a `#08080A` card (`#131316` / `#1A1B20`).
@@ -471,13 +466,15 @@ pub fn nested_tile_button(
     selected: bool,
     disabled: bool,
 ) -> impl Fn(&Theme, button::Status) -> button::Style {
-    tonal_selectable_button(
-        AG_CARD,
-        8.0,
-        Color::from_rgb(200.0 / 255.0, 202.0 / 255.0, 210.0 / 255.0),
-        selected,
-        disabled,
-    )
+    tonal_selectable_button(AG_CARD, 8.0, AG_TEXT_SOFT, selected, disabled)
+}
+
+/// Level-3 borderless row/action button nested inside a `#08080A` card (`#131316` / `#1A1B20`).
+pub fn nested_row_button(
+    selected: bool,
+    disabled: bool,
+) -> impl Fn(&Theme, button::Status) -> button::Style {
+    tonal_selectable_button(AG_CARD, 6.0, AG_TEXT, selected, disabled)
 }
 
 pub fn segmented_button(
@@ -687,7 +684,7 @@ pub fn dark_scrollable(_theme: &Theme, status: scrollable::Status) -> scrollable
     let scroller_color = if is_active {
         with_alpha(AG_TEXT_MUTED, 0.55)
     } else {
-        with_alpha(AG_BORDER_STRONG, 0.55)
+        with_alpha(AG_TEXT_MUTED, 0.28)
     };
     let rail = scrollable::Rail {
         background: None,

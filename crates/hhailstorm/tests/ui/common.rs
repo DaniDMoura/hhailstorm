@@ -34,6 +34,20 @@ pub const MIN_SIZE: Size = Size::new(1120.0, 680.0);
 /// `iced_test::Simulator::snapshot` hardcodes `scale_factor = 2.0`.
 pub const SNAPSHOT_SCALE: f32 = 2.0;
 
+pub fn inspector_rect(size: Size) -> Rectangle {
+    Rectangle::new(
+        Point::new(size.width - 14.0 - 20.0 - 376.0, 34.0),
+        Size::new(376.0, size.height - 68.0),
+    )
+}
+
+pub fn scroll_inspector(ui: &mut Simulator<'_, Message>, size: Size, dy: f32) {
+    ui.point_at(Point::new(size.width - 200.0, size.height * 0.5));
+    ui.simulate([Event::Mouse(mouse::Event::WheelScrolled {
+        delta: mouse::ScrollDelta::Pixels { x: 0.0, y: dy },
+    })]);
+}
+
 pub fn test_settings() -> Settings {
     Settings {
         default_font: FONT_UI,

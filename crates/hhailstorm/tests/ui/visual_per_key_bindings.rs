@@ -20,16 +20,9 @@ use uuid::Uuid;
 
 use crate::ui::common::{
     DEFAULT_SIZE, MIN_SIZE, assert_no_border_color_along_rect, assert_pixel_rgb, capture_rgba,
-    color_to_rgb8, has_color_in_rect, pixel_close, sample_rgba, setup_connected_app_with_store,
-    simulator_for_size, stage_key_point,
+    color_to_rgb8, has_color_in_rect, inspector_rect, pixel_close, sample_rgba, scroll_inspector,
+    setup_connected_app_with_store, simulator_for_size, stage_key_point,
 };
-
-fn scroll_inspector(ui: &mut iced_test::Simulator<'_, Message>, size: Size, dy: f32) {
-    ui.point_at(Point::new(size.width - 200.0, size.height * 0.5));
-    ui.simulate([Event::Mouse(mouse::Event::WheelScrolled {
-        delta: mouse::ScrollDelta::Pixels { x: 0.0, y: dy },
-    })]);
-}
 
 #[test]
 fn per_key_rgb_selection_card_fill_all_and_expanded_picker_use_borderless_tonal_levels() {
@@ -45,12 +38,10 @@ fn per_key_rgb_selection_card_fill_all_and_expanded_picker_use_borderless_tonal_
             .expect("Borracha tool button")
             .visible_bounds()
             .expect("Borracha visible");
+        let inspector_x = inspector_rect(size).x;
         // Locate `Pintar` left of `Borracha` (avoids matching the bottom `Ferramenta` telemetry card).
         let paint_btn_rect = Rectangle::new(
-            Point::new(
-                size.width - 14.0 - 20.0 - 376.0 + 20.0,
-                erase_bounds.y - 8.0,
-            ),
+            Point::new(inspector_x + 20.0, erase_bounds.y - 8.0),
             Size::new(108.0, erase_bounds.height + 16.0),
         );
         let arrows_bounds = ui
@@ -59,10 +50,7 @@ fn per_key_rgb_selection_card_fill_all_and_expanded_picker_use_borderless_tonal_
             .visible_bounds()
             .expect("Setas visible");
         // Locate `WASD` left of `Setas` (avoids matching the bottom `Seleção` telemetry card).
-        let wasd_sample = Point::new(
-            size.width - 14.0 - 20.0 - 376.0 + 24.0,
-            arrows_bounds.y + 4.0,
-        );
+        let wasd_sample = Point::new(inspector_x + 24.0, arrows_bounds.y + 4.0);
         let fill_all_bounds = ui
             .find("Aplicar em Tudo")
             .expect("Fill All button")
@@ -187,7 +175,7 @@ fn per_key_rgb_selection_card_fill_all_and_expanded_picker_use_borderless_tonal_
 
         // Verify Per-Key scrollable does NOT draw default iced light-gray rail/border
         // along the right edge of the Inspector body.
-        let scrollbar_x = size.width - 14.0 - 20.0 - 20.0 - 4.0;
+        let scrollbar_x = inspector_rect(size).x + 376.0 - 20.0 - 4.0;
         let rail_sample = sample_rgba(&scrolled_img, Point::new(scrollbar_x, size.height * 0.5));
         assert!(
             rail_sample[0] < 100 && rail_sample[1] < 100 && rail_sample[2] < 100,
@@ -366,7 +354,7 @@ fn key_bindings_dropdown_fn_card_and_macro_card_use_borderless_three_level_tonal
         );
     }
 
-    // Fn category card (#08080A) with nested Assign Fn button (#1A1B20)
+    // Fn category card (#08080A) with nested Assign Fn button: #131316 unselected, #1A1B20 selected
     let _ = app.update(Message::KeyBindings(KeyBindingsEvent::SelectCategory(
         BindingCategoryTab::Fn,
     )));
@@ -378,7 +366,7 @@ fn key_bindings_dropdown_fn_card_and_macro_card_use_borderless_three_level_tonal
             .visible_bounds()
             .expect("Atribuir Fn visible");
         let img = capture_rgba(&mut ui);
-        let ctx = format!("kb-fn @ {}x{}", size.width, size.height);
+        let ctx = format!("kb-fn-unselected @ {}x{}", size.width, size.height);
         assert_pixel_rgb(
             &img,
             Point::new(fn_cta.x - 10.0, fn_cta.y - 12.0),
@@ -389,9 +377,27 @@ fn key_bindings_dropdown_fn_card_and_macro_card_use_borderless_three_level_tonal
         assert_pixel_rgb(
             &img,
             Point::new(fn_cta.x - 6.0, fn_cta.y + 4.0),
+            AG_CARD,
+            2,
+            &format!("{ctx} Atribuir Fn unselected Level-3 (#131316)"),
+        );
+    }
+    let _ = app.update(Message::KeyBindings(KeyBindingsEvent::AssignFn));
+    for size in [DEFAULT_SIZE, MIN_SIZE] {
+        let mut ui = simulator_for_size(&app, size);
+        let fn_cta = ui
+            .find("Atribuir Fn")
+            .expect("Atribuir Fn button")
+            .visible_bounds()
+            .expect("Atribuir Fn visible");
+        let img = capture_rgba(&mut ui);
+        let ctx = format!("kb-fn-selected @ {}x{}", size.width, size.height);
+        assert_pixel_rgb(
+            &img,
+            Point::new(fn_cta.x - 6.0, fn_cta.y + 4.0),
             AG_ELEVATED,
             2,
-            &format!("{ctx} Atribuir Fn Level-3 (#1A1B20)"),
+            &format!("{ctx} Atribuir Fn selected Level-3 (#1A1B20)"),
         );
     }
 
@@ -455,6 +461,27 @@ fn variant_a_pill_rect(stage_bounds: Rectangle, key: PhysicalKey) -> Rectangle {
         ),
         Size::new(pill_w, pill_h),
     )
+}
+
+fn has_ag_border_strong_top_edge(
+    img: &image::RgbaImage,
+    pill: Rectangle,
+    x_fracs: &[f32],
+    tol: u8,
+) -> bool {
+    let target = color_to_rgb8(AG_BORDER_STRONG);
+    // Distinct from neutral gray anti-aliasing across keycap boundaries:
+    // a real 1px AG_BORDER_STRONG (#35363F) stroke has cool blue-gray chroma (B - R >= 6).
+    for &x_frac in x_fracs {
+        let x = pill.x + pill.width * x_frac;
+        for dy in [-0.5_f32, 0.0, 0.5] {
+            let px = sample_rgba(img, Point::new(x, pill.y + dy));
+            if pixel_close(px, target, tol) && px[2].saturating_sub(px[0]) >= 6 {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 fn fn_locked_pill_rect(stage_bounds: Rectangle, key: PhysicalKey) -> Rectangle {
@@ -539,19 +566,8 @@ fn stage_badges_and_fn_locked_chips_drop_border_while_hover_and_selection_keep_s
                 "{ctx} {name}: expected Badge overlay, got {ov:?}"
             );
             let pill = variant_a_pill_rect(stage_bounds, key);
-            let target = color_to_rgb8(AG_BORDER_STRONG);
-            let mut found_border = false;
-            for x_frac in [0.35_f32, 0.5, 0.65, 0.8] {
-                let x = pill.x + pill.width * x_frac;
-                for dy in [-0.5_f32, 0.0, 0.5] {
-                    let px = sample_rgba(&base_img, Point::new(x, pill.y + dy));
-                    if pixel_close(px, target, 4) && px[2].saturating_sub(px[0]) >= 6 {
-                        found_border = true;
-                    }
-                }
-            }
             assert!(
-                !found_border,
+                !has_ag_border_strong_top_edge(&base_img, pill, &[0.35, 0.5, 0.65, 0.8], 4),
                 "{ctx} {name}: Variant A pill top edge must NOT draw AG_BORDER_STRONG (#35363F) stroke (pill={pill:?})"
             );
 
@@ -628,11 +644,18 @@ fn stage_badges_and_fn_locked_chips_drop_border_while_hover_and_selection_keep_s
         let _ = app.update(Message::StageEvent(StageEvent::HoverChanged(None)));
     }
 
-    // Switch to FN Layer and verify firmware-reserved lock chip on Num1 drops its border stroke
-    // while retaining its semi-opaque obsidian fill.
+    // Switch to FN Layer, keep programmable key W selected with the key picker dropdown open,
+    // and verify both the firmware-reserved lock chip on Num1 (borderless, obsidian fill) and
+    // the open key picker dropdown (#131316 search input inside #08080A card) simultaneously.
     let _ = app.update(Message::KeyBindings(KeyBindingsEvent::SelectLayer(
         Layer::Fn,
     )));
+    let _ = app.update(Message::StageEvent(StageEvent::KeyClicked {
+        key: PhysicalKey::W,
+        shift: false,
+        right_button: false,
+    }));
+    let _ = app.update(Message::KeyBindings(KeyBindingsEvent::ToggleKeyDropdown));
     for size in [DEFAULT_SIZE, MIN_SIZE] {
         let mut ui = simulator_for_size(&app, size);
         let stage_bounds = ui
@@ -640,31 +663,38 @@ fn stage_badges_and_fn_locked_chips_drop_border_while_hover_and_selection_keep_s
             .expect("stage canvas")
             .visible_bounds()
             .expect("stage unclipped");
+        let search_bounds = ui
+            .find(widget_id(KEY_SEARCH_INPUT_ID))
+            .expect("open key picker search input on FN Layer")
+            .visible_bounds()
+            .expect("search input visible");
         let img = capture_rgba(&mut ui);
         let ctx = format!("stage-fn @ {}x{}", size.width, size.height);
 
         let pill = fn_locked_pill_rect(stage_bounds, PhysicalKey::Num1);
-        let target = color_to_rgb8(AG_BORDER_STRONG);
-        // Distinct from neutral gray anti-aliasing across the veiled keycap boundary:
-        // a real 1px AG_BORDER_STRONG (#35363F) stroke has cool blue-gray chroma (B - R >= 6).
-        let mut found_border = false;
-        for x_frac in [0.3_f32, 0.5, 0.7] {
-            let x = pill.x + pill.width * x_frac;
-            for dy in [-0.5_f32, 0.0, 0.5] {
-                let px = sample_rgba(&img, Point::new(x, pill.y + dy));
-                if pixel_close(px, target, 6) && px[2].saturating_sub(px[0]) >= 6 {
-                    found_border = true;
-                }
-            }
-        }
         assert!(
-            !found_border,
+            !has_ag_border_strong_top_edge(&img, pill, &[0.3, 0.5, 0.7], 6),
             "{ctx}: FN locked chip on Num1 must NOT draw AG_BORDER_STRONG (#35363F) stroke (pill={pill:?})"
         );
         let inside = sample_rgba(&img, Point::new(pill.x + pill.width * 0.5, pill.y + 3.0));
         assert!(
             inside[0] < 60 && inside[1] < 60 && inside[2] < 65,
             "{ctx}: FN locked chip must keep semi-opaque obsidian fill, got rgba{inside:?}"
+        );
+
+        assert_pixel_rgb(
+            &img,
+            Point::new(search_bounds.x - 4.0, search_bounds.y + 4.0),
+            AG_INPUT,
+            2,
+            &format!("{ctx} FN Layer open dropdown card gutter (#08080A)"),
+        );
+        assert_pixel_rgb(
+            &img,
+            Point::new(search_bounds.x + 6.0, search_bounds.y + 4.0),
+            AG_CARD,
+            2,
+            &format!("{ctx} FN Layer open dropdown search input Level-3 (#131316)"),
         );
     }
 }
