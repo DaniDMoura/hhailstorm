@@ -12,4 +12,5 @@ mod ui {
     pub mod profiles;
     pub mod settings;
     pub mod stage;
+    pub mod visual_shell_lighting;
 }

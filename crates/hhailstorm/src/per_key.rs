@@ -5,7 +5,7 @@
 use hhailstorm_core::domain::{Lighting, MAX_BRIGHTNESS, PRESET_COLORS, RgbColor};
 use hhailstorm_core::matrix::{PHYSICAL_KEY_COUNT, PhysicalKey};
 use iced::widget::{button, column, container, row, scrollable, slider, space, text};
-use iced::{Alignment, Element, Fill, Length, Padding};
+use iced::{Alignment, Element, Fill, Padding};
 
 use crate::app::{Message, telemetry_card};
 use crate::color_picker::{self, ColorPickerLabels, ColorPickerState};
@@ -287,23 +287,9 @@ pub fn view_inspector<'a>(
     .spacing(14)
     .width(Fill);
 
-    let inspector_col = column![
-        header,
-        scrollable(body).height(Fill),
-        container(space::horizontal())
-            .width(Fill)
-            .height(1)
-            .style(theme::divider_rule),
-        footer,
-    ]
-    .spacing(14)
-    .height(Fill);
-
-    container(inspector_col)
-        .width(Length::Fixed(376.0))
+    column![header, scrollable(body).height(Fill), footer]
+        .spacing(14)
         .height(Fill)
-        .padding(20)
-        .style(theme::inspector_panel)
         .into()
 }
 

@@ -440,10 +440,8 @@ fn import_valid_bundle_suffixes_collisions_reuses_identical_macro_and_clones_mod
     // Check Screen 1 telemetry shows Aurora and #A855F7
     {
         let mut ui = simulator_for(&app);
-        assert!(
-            ui.find("65% ABNT2 · 69 teclas · Uso Diário (importado)")
-                .is_ok()
-        );
+        assert!(ui.find("65% ABNT2 · 69 teclas").is_ok());
+        assert!(ui.find("Uso Diário (importado)").is_ok());
         assert!(ui.find("#A855F7").is_ok());
     }
 

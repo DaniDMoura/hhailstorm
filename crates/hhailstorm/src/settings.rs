@@ -8,7 +8,7 @@ use hhailstorm_core::domain::{Locale, SyncState};
 use hhailstorm_core::protocol::{PRODUCT_ID, VENDOR_ID};
 use hhailstorm_hid::transport::{HardwareConnection, udev_setup_command};
 use iced::widget::{Id, button, column, container, row, scrollable, space, text, toggler};
-use iced::{Alignment, Element, Fill, Length, Padding};
+use iced::{Alignment, Element, Fill, Padding};
 
 use crate::app::{Message, telemetry_card};
 use crate::assets::{APP_REPOSITORY, APP_VERSION};
@@ -155,15 +155,9 @@ pub fn view_inspector<'a>(s: Strings, data: SettingsViewData<'a>) -> Element<'a,
     .spacing(14)
     .width(Fill);
 
-    let inspector_col = column![header, scrollable(body).height(Fill)]
+    column![header, scrollable(body).height(Fill)]
         .spacing(14)
-        .height(Fill);
-
-    container(inspector_col)
-        .width(Length::Fixed(376.0))
         .height(Fill)
-        .padding(20)
-        .style(theme::inspector_panel)
         .into()
 }
 

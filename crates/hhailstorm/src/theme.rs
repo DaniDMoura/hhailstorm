@@ -4,8 +4,8 @@
 
 #![allow(clippy::disallowed_methods)]
 
-use iced::widget::{button, container, slider, text_input, toggler};
-use iced::{Border, Color, Font, Shadow, Theme, font, theme};
+use iced::widget::{button, container, scrollable, slider, text_input, toggler};
+use iced::{Border, Color, Font, Shadow, Theme, Vector, font, theme};
 
 // Surface ramp
 pub const AG_STAGE: Color = Color::from_rgb(5.0 / 255.0, 5.0 / 255.0, 7.0 / 255.0); // #050507
@@ -72,8 +72,8 @@ pub fn stage_panel(_theme: &Theme) -> container::Style {
     container::Style {
         background: Some(AG_STAGE.into()),
         border: Border {
-            color: AG_BORDER,
-            width: 1.0,
+            color: Color::TRANSPARENT,
+            width: 0.0,
             radius: 16.0.into(),
         },
         ..Default::default()
@@ -82,10 +82,10 @@ pub fn stage_panel(_theme: &Theme) -> container::Style {
 
 pub fn inspector_panel(_theme: &Theme) -> container::Style {
     container::Style {
-        background: Some(AG_SHELL.into()),
+        background: Some(AG_CARD.into()),
         border: Border {
-            color: AG_BORDER,
-            width: 1.0,
+            color: Color::TRANSPARENT,
+            width: 0.0,
             radius: 16.0.into(),
         },
         ..Default::default()
@@ -106,7 +106,7 @@ pub fn card_container(_theme: &Theme) -> container::Style {
 
 pub fn inspector_card_container(_theme: &Theme) -> container::Style {
     container::Style {
-        background: Some(AG_CARD.into()),
+        background: Some(AG_INPUT.into()),
         border: Border {
             color: Color::TRANSPARENT,
             width: 0.0,
@@ -120,9 +120,9 @@ pub fn pill_container(_theme: &Theme) -> container::Style {
     container::Style {
         background: Some(AG_CARD.into()),
         border: Border {
-            color: AG_BORDER,
-            width: 1.0,
-            radius: 9999.0.into(),
+            color: Color::TRANSPARENT,
+            width: 0.0,
+            radius: 7.0.into(),
         },
         ..Default::default()
     }
@@ -136,8 +136,8 @@ pub fn error_banner_container(_theme: &Theme) -> container::Style {
     container::Style {
         background: Some(with_alpha(STATUS_ERROR, 0.12).into()),
         border: Border {
-            color: with_alpha(STATUS_ERROR, 0.45),
-            width: 1.0,
+            color: Color::TRANSPARENT,
+            width: 0.0,
             radius: 8.0.into(),
         },
         ..Default::default()
@@ -148,8 +148,8 @@ pub fn warning_banner_container(_theme: &Theme) -> container::Style {
     container::Style {
         background: Some(with_alpha(STATUS_WARN, 0.12).into()),
         border: Border {
-            color: with_alpha(STATUS_WARN, 0.45),
-            width: 1.0,
+            color: Color::TRANSPARENT,
+            width: 0.0,
             radius: 8.0.into(),
         },
         ..Default::default()
@@ -160,8 +160,8 @@ pub fn success_banner_container(_theme: &Theme) -> container::Style {
     container::Style {
         background: Some(with_alpha(STATUS_SYNCED, 0.12).into()),
         border: Border {
-            color: with_alpha(STATUS_SYNCED, 0.45),
-            width: 1.0,
+            color: Color::TRANSPARENT,
+            width: 0.0,
             radius: 8.0.into(),
         },
         ..Default::default()
@@ -172,8 +172,8 @@ pub fn warn_banner_container(_theme: &Theme) -> container::Style {
     container::Style {
         background: Some(with_alpha(STATUS_WARN, 0.10).into()),
         border: Border {
-            color: with_alpha(STATUS_WARN, 0.40),
-            width: 1.0,
+            color: Color::TRANSPARENT,
+            width: 0.0,
             radius: 8.0.into(),
         },
         ..Default::default()
@@ -182,10 +182,22 @@ pub fn warn_banner_container(_theme: &Theme) -> container::Style {
 
 pub fn recessed_card_container(_theme: &Theme) -> container::Style {
     container::Style {
+        background: Some(AG_INPUT.into()),
+        border: Border {
+            color: Color::TRANSPARENT,
+            width: 0.0,
+            radius: 8.0.into(),
+        },
+        ..Default::default()
+    }
+}
+
+pub fn sidebar_menu_card(_theme: &Theme) -> container::Style {
+    container::Style {
         background: Some(AG_CARD.into()),
         border: Border {
-            color: AG_BORDER,
-            width: 1.0,
+            color: Color::TRANSPARENT,
+            width: 0.0,
             radius: 8.0.into(),
         },
         ..Default::default()
@@ -194,10 +206,10 @@ pub fn recessed_card_container(_theme: &Theme) -> container::Style {
 
 pub fn settings_well(_theme: &Theme) -> container::Style {
     container::Style {
-        background: Some(AG_INPUT.into()),
+        background: Some(AG_CARD.into()),
         border: Border {
-            color: AG_BORDER,
-            width: 1.0,
+            color: Color::TRANSPARENT,
+            width: 0.0,
             radius: 6.0.into(),
         },
         ..Default::default()
@@ -208,8 +220,8 @@ pub fn udev_ok_card(_theme: &Theme) -> container::Style {
     container::Style {
         background: Some(with_alpha(STATUS_SYNCED, 0.10).into()),
         border: Border {
-            color: with_alpha(STATUS_SYNCED, 0.35),
-            width: 1.0,
+            color: Color::TRANSPARENT,
+            width: 0.0,
             radius: 8.0.into(),
         },
         ..Default::default()
@@ -225,11 +237,16 @@ pub fn modal_backdrop(_theme: &Theme) -> container::Style {
 
 pub fn modal_card(_theme: &Theme) -> container::Style {
     container::Style {
-        background: Some(AG_SHELL.into()),
+        background: Some(AG_CARD.into()),
         border: Border {
-            color: AG_BORDER_STRONG,
-            width: 1.0,
+            color: Color::TRANSPARENT,
+            width: 0.0,
             radius: 12.0.into(),
+        },
+        shadow: Shadow {
+            color: with_alpha(Color::BLACK, 0.72),
+            offset: Vector::new(0.0, 12.0),
+            blur_radius: 28.0,
         },
         ..Default::default()
     }
@@ -239,8 +256,8 @@ pub fn trigger_chip_container(_theme: &Theme) -> container::Style {
     container::Style {
         background: Some(with_alpha(STATUS_WARN, 0.14).into()),
         border: Border {
-            color: with_alpha(STATUS_WARN, 0.45),
-            width: 1.0,
+            color: Color::TRANSPARENT,
+            width: 0.0,
             radius: 4.0.into(),
         },
         ..Default::default()
@@ -251,8 +268,8 @@ pub fn recording_bar_container(_theme: &Theme) -> container::Style {
     container::Style {
         background: Some(with_alpha(STATUS_ERROR, 0.08).into()),
         border: Border {
-            color: with_alpha(STATUS_ERROR, 0.40),
-            width: 1.0,
+            color: Color::TRANSPARENT,
+            width: 0.0,
             radius: 8.0.into(),
         },
         ..Default::default()
@@ -262,7 +279,7 @@ pub fn recording_bar_container(_theme: &Theme) -> container::Style {
 pub fn danger_button(enabled: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_theme, status| {
         let bg = if !enabled {
-            AG_INPUT
+            with_alpha(AG_INPUT, 0.50)
         } else if matches!(status, button::Status::Hovered | button::Status::Pressed) {
             with_alpha(STATUS_ERROR, 0.24)
         } else {
@@ -272,12 +289,8 @@ pub fn danger_button(enabled: bool) -> impl Fn(&Theme, button::Status) -> button
             background: Some(bg.into()),
             text_color: if enabled { STATUS_ERROR } else { AG_TEXT_MUTED },
             border: Border {
-                color: if enabled {
-                    with_alpha(STATUS_ERROR, 0.45)
-                } else {
-                    AG_BORDER
-                },
-                width: 1.0,
+                color: Color::TRANSPARENT,
+                width: 0.0,
                 radius: 6.0.into(),
             },
             shadow: Shadow::default(),
@@ -294,11 +307,11 @@ pub fn capture_button(
         let bg = if capturing {
             with_alpha(BADGE_MEDIA, 0.18)
         } else if disabled {
-            AG_INPUT
+            with_alpha(AG_INPUT, 0.50)
         } else if matches!(status, button::Status::Hovered | button::Status::Pressed) {
             AG_HOVER
         } else {
-            AG_CARD
+            AG_INPUT
         };
         button::Style {
             background: Some(bg.into()),
@@ -310,12 +323,8 @@ pub fn capture_button(
                 AG_TEXT
             },
             border: Border {
-                color: if capturing {
-                    BADGE_MEDIA
-                } else {
-                    AG_BORDER_STRONG
-                },
-                width: 1.0,
+                color: Color::TRANSPARENT,
+                width: 0.0,
                 radius: 6.0.into(),
             },
             shadow: Shadow::default(),
@@ -361,15 +370,12 @@ pub fn effect_tile_button(
     move |_theme, status| {
         let bg = if selected {
             AG_ELEVATED
-        } else if !disabled && matches!(status, button::Status::Hovered | button::Status::Pressed) {
+        } else if disabled {
+            with_alpha(AG_INPUT, 0.50)
+        } else if matches!(status, button::Status::Hovered | button::Status::Pressed) {
             AG_HOVER
         } else {
-            AG_CARD
-        };
-        let border_color = if selected {
-            AG_BORDER_STRONG
-        } else {
-            Color::TRANSPARENT
+            AG_INPUT
         };
         button::Style {
             background: Some(bg.into()),
@@ -381,8 +387,8 @@ pub fn effect_tile_button(
                 Color::from_rgb(200.0 / 255.0, 202.0 / 255.0, 210.0 / 255.0)
             },
             border: Border {
-                color: border_color,
-                width: if selected { 1.0 } else { 0.0 },
+                color: Color::TRANSPARENT,
+                width: 0.0,
                 radius: 8.0.into(),
             },
             shadow: Shadow::default(),
@@ -398,7 +404,9 @@ pub fn segmented_button(
     move |_theme, status| {
         let bg = if selected {
             AG_ELEVATED
-        } else if !disabled && matches!(status, button::Status::Hovered | button::Status::Pressed) {
+        } else if disabled {
+            with_alpha(AG_INPUT, 0.50)
+        } else if matches!(status, button::Status::Hovered | button::Status::Pressed) {
             AG_HOVER
         } else {
             AG_INPUT
@@ -407,12 +415,8 @@ pub fn segmented_button(
             background: Some(bg.into()),
             text_color: if selected { AG_TEXT } else { AG_TEXT_MUTED },
             border: Border {
-                color: if selected {
-                    AG_BORDER_STRONG
-                } else {
-                    AG_BORDER
-                },
-                width: 1.0,
+                color: Color::TRANSPARENT,
+                width: 0.0,
                 radius: 6.0.into(),
             },
             shadow: Shadow::default(),
@@ -432,9 +436,9 @@ pub fn swatch_button(
             color: if selected {
                 AG_PRIMARY
             } else {
-                AG_BORDER_STRONG
+                Color::TRANSPARENT
             },
-            width: if selected { 2.0 } else { 1.0 },
+            width: if selected { 2.0 } else { 0.0 },
             radius: 4.0.into(),
         },
         shadow: Shadow::default(),
@@ -469,27 +473,42 @@ pub fn primary_button(enabled: bool) -> impl Fn(&Theme, button::Status) -> butto
     }
 }
 
-pub fn secondary_button(enabled: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
+fn tonal_button(rest: Color, enabled: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_theme, status| {
         let bg = if !enabled {
-            AG_INPUT
+            with_alpha(rest, 0.50)
         } else if matches!(status, button::Status::Hovered | button::Status::Pressed) {
             AG_HOVER
         } else {
-            AG_CARD
+            rest
         };
         button::Style {
             background: Some(bg.into()),
             text_color: if enabled { AG_TEXT } else { AG_TEXT_MUTED },
             border: Border {
-                color: AG_BORDER,
-                width: 1.0,
+                color: Color::TRANSPARENT,
+                width: 0.0,
                 radius: 6.0.into(),
             },
             shadow: Shadow::default(),
             snap: true,
         }
     }
+}
+
+/// Level-2 borderless button directly inside `#131316` Inspector, modal, or sidebar menu card.
+pub fn secondary_button(enabled: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
+    tonal_button(AG_INPUT, enabled)
+}
+
+/// Level-3 borderless action button nested inside a `#08080A` card (`#1A1B20` rest, `#202127` hover).
+pub fn nested_button(enabled: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
+    tonal_button(AG_ELEVATED, enabled)
+}
+
+/// Borderless button sitting directly on the `#0D0D10` sidebar (`#131316` rest, `#202127` hover).
+pub fn sidebar_button(enabled: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
+    tonal_button(AG_CARD, enabled)
 }
 
 pub fn discrete_slider(_theme: &Theme, _status: slider::Status) -> slider::Style {
@@ -525,8 +544,8 @@ pub fn pill_toggler(_theme: &Theme, status: toggler::Status) -> toggler::Style {
         } else {
             AG_ELEVATED.into()
         },
-        background_border_width: 1.0,
-        background_border_color: if is_toggled { AG_PRIMARY } else { AG_BORDER },
+        background_border_width: 0.0,
+        background_border_color: Color::TRANSPARENT,
         foreground: if is_toggled {
             AG_ON_PRIMARY.into()
         } else {
@@ -540,20 +559,23 @@ pub fn pill_toggler(_theme: &Theme, status: toggler::Status) -> toggler::Style {
     }
 }
 
-pub fn hex_text_input(valid: bool) -> impl Fn(&Theme, text_input::Status) -> text_input::Style {
+fn tonal_text_input(
+    background: Color,
+    valid: bool,
+) -> impl Fn(&Theme, text_input::Status) -> text_input::Style {
     move |_theme, status| {
-        let border_color = if !valid {
-            STATUS_ERROR
+        let (border_color, border_width) = if !valid {
+            (STATUS_ERROR, 1.0)
         } else if matches!(status, text_input::Status::Focused { .. }) {
-            AG_BORDER_STRONG
+            (AG_BORDER_STRONG, 1.0)
         } else {
-            AG_BORDER
+            (Color::TRANSPARENT, 0.0)
         };
         text_input::Style {
-            background: AG_INPUT.into(),
+            background: background.into(),
             border: Border {
                 color: border_color,
-                width: 1.0,
+                width: border_width,
                 radius: 6.0.into(),
             },
             icon: AG_TEXT_MUTED,
@@ -561,5 +583,72 @@ pub fn hex_text_input(valid: bool) -> impl Fn(&Theme, text_input::Status) -> tex
             value: AG_TEXT,
             selection: Color::from_rgba(56.0 / 255.0, 189.0 / 255.0, 248.0 / 255.0, 0.35),
         }
+    }
+}
+
+/// Level-2 text input (`#08080A` fill), borderless at rest with red invalid / subtle focus ring.
+pub fn hex_text_input(valid: bool) -> impl Fn(&Theme, text_input::Status) -> text_input::Style {
+    tonal_text_input(AG_INPUT, valid)
+}
+
+/// Level-3 text input nested inside a `#08080A` card (`#131316` fill), borderless at rest.
+pub fn nested_text_input(valid: bool) -> impl Fn(&Theme, text_input::Status) -> text_input::Style {
+    tonal_text_input(AG_CARD, valid)
+}
+
+/// Shared borderless dark scrollbar (transparent rail, zero border, subtle hover thumb).
+pub fn dark_scrollable(_theme: &Theme, status: scrollable::Status) -> scrollable::Style {
+    let is_active = matches!(
+        status,
+        scrollable::Status::Hovered {
+            is_vertical_scrollbar_hovered: true,
+            ..
+        } | scrollable::Status::Hovered {
+            is_horizontal_scrollbar_hovered: true,
+            ..
+        } | scrollable::Status::Dragged {
+            is_vertical_scrollbar_dragged: true,
+            ..
+        } | scrollable::Status::Dragged {
+            is_horizontal_scrollbar_dragged: true,
+            ..
+        }
+    );
+    let scroller_color = if is_active {
+        with_alpha(AG_TEXT_MUTED, 0.55)
+    } else {
+        with_alpha(AG_BORDER_STRONG, 0.55)
+    };
+    let rail = scrollable::Rail {
+        background: None,
+        border: Border {
+            color: Color::TRANSPARENT,
+            width: 0.0,
+            radius: 0.0.into(),
+        },
+        scroller: scrollable::Scroller {
+            background: scroller_color.into(),
+            border: Border {
+                color: Color::TRANSPARENT,
+                width: 0.0,
+                radius: 4.0.into(),
+            },
+        },
+    };
+    scrollable::Style {
+        container: container::Style::default(),
+        vertical_rail: rail,
+        horizontal_rail: rail,
+        gap: None,
+        auto_scroll: scrollable::AutoScroll {
+            background: AG_CARD.into(),
+            border: Border {
+                color: Color::TRANSPARENT,
+                width: 0.0,
+                radius: 8.0.into(),
+            },
+            shadow: Shadow::default(),
+            icon: AG_TEXT_MUTED,
+        },
     }
 }

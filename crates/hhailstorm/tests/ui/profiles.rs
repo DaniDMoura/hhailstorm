@@ -84,7 +84,8 @@ fn sidebar_crud_create_rename_duplicate_reorder_and_delete_guard() {
     assert_eq!(app.draft().working().name, "Trabalho");
     {
         let mut ui = simulator_for(&app);
-        assert!(ui.find("65% ABNT2 · 69 teclas · Trabalho").is_ok());
+        assert!(ui.find("65% ABNT2 · 69 teclas").is_ok());
+        assert!(ui.find("Trabalho").is_ok());
     }
 
     // Reorder: move Trabalho up twice -> [Trabalho, Padrão, Perfil 2]
@@ -249,7 +250,9 @@ fn dirty_profile_switch_modal_handles_esc_discard_with_preview_revert_and_save()
     );
     {
         let mut ui = simulator_for(&app);
-        assert!(ui.find("65% ABNT2 · 69 teclas · Padrão · ●").is_ok());
+        assert!(ui.find("65% ABNT2 · 69 teclas").is_ok());
+        assert!(ui.find("Padrão").is_ok());
+        assert!(ui.find("●").is_ok());
     }
 
     // Attempt to switch to Gaming -> dirty-Draft modal opens

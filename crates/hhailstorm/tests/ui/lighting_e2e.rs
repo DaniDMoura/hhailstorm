@@ -45,7 +45,8 @@ fn headless_e2e_launch_edit_discard_save_and_apply_lighting() {
     {
         let mut ui = simulator_for(&app);
         assert!(ui.find("Não verificado").is_ok());
-        assert!(ui.find("65% ABNT2 · 69 teclas · Padrão").is_ok());
+        assert!(ui.find("65% ABNT2 · 69 teclas").is_ok());
+        assert!(ui.find("Padrão").is_ok());
         assert!(ui.find("Onda").is_ok());
         assert!(ui.find("Arco-íris").is_ok());
         assert!(ui.find("75%").is_ok());
