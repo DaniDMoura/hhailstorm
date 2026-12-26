@@ -145,20 +145,17 @@ pub fn view_inspector<'a>(s: Strings, data: SettingsViewData<'a>) -> Element<'a,
     let preferences_section = view_app_preferences(s, &data);
     let maintenance_section = view_maintenance_and_about(s, &data);
 
-    let body = column![
-        hardware_section,
-        divider(),
-        preferences_section,
-        divider(),
-        maintenance_section,
+    let body = column![hardware_section, preferences_section, maintenance_section]
+        .spacing(18)
+        .width(Fill);
+
+    column![
+        header,
+        scrollable(body).height(Fill).style(theme::dark_scrollable),
     ]
     .spacing(14)
-    .width(Fill);
-
-    column![header, scrollable(body).height(Fill)]
-        .spacing(14)
-        .height(Fill)
-        .into()
+    .height(Fill)
+    .into()
 }
 
 fn view_hardware_diagnostics<'a>(s: Strings, data: &SettingsViewData<'a>) -> Element<'a, Message> {
@@ -254,7 +251,7 @@ fn view_udev_card<'a>(s: Strings, data: &SettingsViewData<'a>) -> Element<'a, Me
             .id(Id::new(SETTINGS_RECHECK_ID)),
     )
     .padding(Padding::from([5, 10]))
-    .style(theme::secondary_button(!data.locked));
+    .style(theme::nested_button(!data.locked));
     if !data.locked {
         recheck_btn = recheck_btn.on_press(Message::RecheckHardware);
     }
@@ -289,7 +286,7 @@ fn view_udev_card<'a>(s: Strings, data: &SettingsViewData<'a>) -> Element<'a, Me
         };
         let toggle_btn = button(text(toggle_label).size(11).font(FONT_UI_MEDIUM))
             .padding(Padding::from([4, 8]))
-            .style(theme::secondary_button(true))
+            .style(theme::nested_button(true))
             .on_press(Message::ToggleUdevDetails);
         card_col = card_col.push(toggle_btn);
     }
@@ -305,7 +302,7 @@ fn view_udev_card<'a>(s: Strings, data: &SettingsViewData<'a>) -> Element<'a, Me
                 .id(Id::new(SETTINGS_COPY_UDEV_ID)),
         )
         .padding(Padding::from([5, 10]))
-        .style(theme::secondary_button(true))
+        .style(theme::nested_button(true))
         .on_press(Message::CopyUdevCommand);
 
         let cmd_well = container(text(cmd_text).size(10).font(FONT_MONO).color(AG_TEXT_MUTED))
@@ -405,7 +402,7 @@ fn view_app_preferences<'a>(s: Strings, data: &SettingsViewData<'a>) -> Element<
             .id(Id::new(SETTINGS_COPY_PATH_ID)),
     )
     .padding(Padding::from([5, 10]))
-    .style(theme::secondary_button(true))
+    .style(theme::nested_button(true))
     .on_press(Message::CopyConfigPath);
 
     let config_dir_card = container(
@@ -472,7 +469,7 @@ fn view_maintenance_and_about<'a>(s: Strings, data: &SettingsViewData<'a>) -> El
     let mut reset_btn = button(text(reset_label).size(12).font(FONT_UI_MEDIUM))
         .width(Fill)
         .padding(Padding::from([9, 12]))
-        .style(theme::danger_button(data.can_factory_reset));
+        .style(theme::nested_danger_button(data.can_factory_reset));
     if data.can_factory_reset {
         reset_btn = reset_btn.on_press(Message::RequestFactoryReset);
     }
@@ -550,12 +547,4 @@ fn diagnostic_stacked_row<'a>(label: &'static str, value: String) -> Element<'a,
     .spacing(2)
     .width(Fill)
     .into()
-}
-
-fn divider<'a>() -> Element<'a, Message> {
-    container(space::horizontal())
-        .width(Fill)
-        .height(1)
-        .style(theme::divider_rule)
-        .into()
 }
