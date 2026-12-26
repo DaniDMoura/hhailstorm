@@ -10,31 +10,46 @@
 
 ## 1. Visual System & Theme (`hailstorm-antigravity` Dark-Only)
 
-v1 ships **strictly dark-only** (no light theme toggle; `DESIGN.md`'s light *Hailstorm Monochrome* palette is deferred to post-v1). Relative to the Stitch HTML exports (`#131315` / `#08080A` / `#141417`), surface tokens are intentionally darkened into a deeper obsidian ramp with borderless recessed cards and quieter hairline dividers so the illuminated white **Keyboard** remains the focal point.
+v1 ships **strictly dark-only** (no light theme toggle; `DESIGN.md`'s light *Hailstorm Monochrome* palette is deferred to post-v1). Relative to the Stitch HTML exports (`#131315` / `#08080A` / `#141417`), surface tokens are intentionally darkened into a deeper obsidian ramp with a **borderless 3-level tonal surface system** so the illuminated white **Keyboard** remains the focal point.
 
-### 1.1 Color Tokens
+### 1.1 Color Tokens & 3-Level Tonal Ladder
+
+No two touching surfaces share a color hex across any screen, sidebar, or modal:
+
+- **Level 0 (Obsidian panel):** `ag-stage` (`#050507`) wraps both the **Keyboard** stage and the floating right Inspector.
+- **Level 1 (Floating Inspector, top header pills, telemetry cards, confirmation modals):** `ag-card` (`#131316`).
+- **Level 2 (Direct cards, effect tiles, segmented buttons, footer `Discard`/`Save`, and controls inside Level-1 Inspector or modal):** `ag-input` (`#08080A`) at rest, `ag-elevated` (`#1A1B20`) when selected, `ag-hover` (`#202127`) on hover; disabled buttons use dimmed `#08080A` (`~50%` opacity) with muted text and no hover fill change.
+- **Level 3 (Controls nested inside a `#08080A` card — e.g., color picker `Edit` & `HEX` input, `Fill All`, search inputs/dropdown rows, macro rows/delays, Settings wells & `Copy`/`Re-check`):** `ag-card` (`#131316`) for nested wells, text inputs, and unselected rows; `ag-elevated` (`#1A1B20`) for nested action buttons (`#202127` on hover); disabled nested controls use dimmed `#1A1B20` (for action/capture/danger buttons) or dimmed `#131316` (for unselected rows/tiles/segmented buttons) at `~50%` opacity so they stay distinct from their `#08080A` parent card.
+- **Sidebar (`#0D0D10`):** `+ New`, `Import`, and the open `···` **Profile** menu card use `ag-card` (`#131316`, `#202127` hover); menu actions inside the open `#131316` menu drop to `ag-input` (`#08080A`, `#202127` hover).
 
 | Token | Hex / RGBA | Usage |
 | :--- | :--- | :--- |
-| `ag-stage` | `#050507` | Main **Keyboard** stage panel backdrop |
-| `ag-input` | `#08080A` | Recessed input wells, inactive buttons, pill fills |
-| `ag-shell` | `#0D0D10` | Window background, left sidebar, right inspector rail |
-| `ag-card` | `#131316` | Borderless recessed cards, header pills, telemetry footer cards |
-| `ag-elevated` | `#1A1B20` | Active nav item, selected segmented option, active list item |
-| `ag-hover` | `#202127` | Hover fill for interactive rows/buttons, subtle sidebar divider |
-| `ag-border` | `#26272D` | Quiet structural hairlines, slider track fill |
-| `ag-border-strong` | `#35363F` | Obsidian **Key Binding** pill border, focused input border |
+| `ag-stage` | `#050507` | Level-0 unified obsidian panel and **Keyboard** stage backdrop |
+| `ag-input` | `#08080A` | Level-2 recessed cards, tiles, inputs, inactive buttons; sidebar menu actions |
+| `ag-shell` | `#0D0D10` | Window background and left sidebar rail |
+| `ag-card` | `#131316` | Level-1 floating Inspector, header pills, telemetry cards, modals; Level-3 nested wells/inputs/unselected rows; sidebar `+ New`/`Import`/menu card |
+| `ag-elevated` | `#1A1B20` | Active nav item, selected tiles/segmented options, Level-3 nested action buttons |
+| `ag-hover` | `#202127` | Hover fill for interactive rows/buttons, single sidebar divider |
+| `ag-border` | `#26272D` | Unfilled slider track only (no panel/button/input resting borders) |
+| `ag-border-strong` | `#35363F` | Subtle focus ring on focused text inputs |
 | `ag-text` | `#F2F2F4` | Primary text, active icons, filled slider progress |
 | `ag-text-muted` | `#8A8C94` | Secondary labels, inactive tabs, muted telemetry |
-| `ag-primary` | `#FFFFFF` | Primary CTA fill (`Aplicar no Teclado` / `Apply to Keyboard`), active switch track |
+| `ag-primary` | `#FFFFFF` | Primary CTA fill (`Aplicar no Teclado` / `Apply to Keyboard`), active switch track, active swatch `2px` ring |
 | `ag-on-primary` | `#08080A` | Primary CTA foreground, active switch knob |
-| `status-synced` | `#34D399` | `Synced` dot & label |
-| `status-out-of-sync` | `#FBBF24` | `OutOfSync` / `Unknown` dot & warning banners |
-| `status-error` | `#F87171` | `Disconnected` / `EACCES` / **Apply** failure / destructive confirmations |
+| `status-synced` | `#34D399` | `Synced` dot & monospace label |
+| `status-out-of-sync` | `#FBBF24` | `OutOfSync` / `Unknown` dot, monospace label & warning banners |
+| `status-error` | `#F87171` | `Disconnected` / `EACCES` / **Apply** failure / destructive confirmations / invalid input outline |
+
+**Borderless Chrome & Strict Functional Stroke Exceptions:** All chrome outlines are removed from panels, cards, pills, buttons, wells, banners, chips, toggle tracks, scrollbars (transparent rail, `0px` border, subtle hover thumb), confirmation modals (soft dark drop shadow replacing `1px` border), color picker SV/Hue canvases, unselected swatches, Variant A **Key Binding** pills, **FN Layer** lock chips, and the **Macro** mouse capture box. Strokes are retained strictly for three functional indicators:
+1. Interactive **Keyboard** stage key hover and selection outlines over keycaps.
+2. A `2px` white (`#FFFFFF`) selection ring on the active color swatch (unselected swatches have `0px` border).
+3. Text input validation/focus feedback (`1px` red `#F87171` outline when invalid and subtle `#35363F` focus ring when focused; borderless at rest).
+
+*(Internal widget indicators — such as the slider handle's `2px #08080A` cutout and the SV/Hue picker reticle/thumb — are widget geometry rather than chrome borders.)*
 
 ### 1.2 Variant A Stage Pill Accents (`2px` Left Category Bar)
 
-All non-default **Key Binding** badges render as lower-half obsidian pills (`rgba(8, 8, 10, 0.88)` fill, `1px #35363F` border, `2px` left category bar, monospace short label) leaving stock top ABNT2 keycap legends legible:
+All non-default **Key Binding** badges render as borderless lower-half obsidian pills (`rgba(8, 8, 10, 0.88)` fill, `2px` left category bar, monospace short label) leaving stock top ABNT2 keycap legends legible:
 
 | **Key Binding** Category | Accent Hex | Visual Role |
 | :--- | :--- | :--- |
@@ -51,8 +66,8 @@ All non-default **Key Binding** badges render as lower-half obsidian pills (`rgb
 
 - **Bundled fonts (`include_bytes!`, `OFL-1.1`):** `Inter` (`400`, `500`, `600`) for UI labels/headings and `Spline Sans Mono` (`400`, `500`, `tabular-nums`) for keycodes, hex colors, delays, firmware strings, and telemetry values.
 - **Type scale:** `headline-md` `16/22` (600), `title-md` `14/20` (500), `body-md` / `label-lg` `13/18`, `body-sm` / `label-sm` `12/16`, `mono-sm` `12/14`.
-- **Corner radii:** `sm: 4px` (pills/swatches), `DEFAULT: 6px` (buttons/inputs), `md: 8px` (nav items/cards), `lg: 12px` (telemetry cards/modals), `xl: 16px` (stage & inspector containers), `full: 9999px` (toggles/dots).
-- **Spacing rhythm:** `4px / 8px` base grid; `12px`–`16px` outer shell padding and column gaps; `20px`–`24px` inspector padding.
+- **Corner radii:** `sm: 4px` (swatches/chips), `DEFAULT: 6px` (buttons/inputs), `6–8px` (top header pills, `7px` rounded rectangles), `md: 8px` (nav items/cards), `lg: 12px` (telemetry cards/modals), `xl: 16px` (unified obsidian panel & floating Inspector), `full: 9999px` (toggles/dots).
+- **Spacing rhythm:** `4px / 8px` base grid; `14px` outer window shell padding and sidebar gap; `20px` internal padding & column gap inside the unified obsidian panel; `20px` floating Inspector padding.
 
 ---
 
@@ -72,28 +87,30 @@ v1 ships a zero-crate compile-time string catalog (`enum Locale { PtBr, EnUs }`)
 
 ---
 
-## 3. Window Geometry, Shared 3-Column Shell & Global Ergonomics
+## 3. Window Geometry, Shared 2-Column Shell & Global Ergonomics
 
 ### 3.1 Responsive Layout (`iced 0.14.0`)
 
-All 5 screens share the unified 3-column Stitch shell (`Sidebar` + `Stage` + `Inspector`) so the **Keyboard** and **Sync State** stay anchored everywhere:
+All 5 screens share a unified borderless 2-column shell (`Sidebar` + unified `Obsidian Panel` wrapping the fluid **Keyboard** stage and floating right Inspector) so the **Keyboard** and **Sync State** stay anchored everywhere:
 
 - **Default window size:** `1360 × 820` (`app_id: io.github.danidmoura.hhailstorm`)
 - **Minimum window size:** `1120 × 680`
-- **Left Sidebar:** Fixed responsive width (`220px` at `< 1320px`, scaling smoothly up to `250px`). Contains:
+- **Outer window padding:** `14px` on `ag-shell` (`#0D0D10`), with a `14px` gap between the sidebar and the obsidian panel.
+- **Left Sidebar (`240px` fixed on `#0D0D10`):** Contains:
   1. App title (`Husky Hailstorm`) + semantic version (`vX.Y.Z`).
   2. 5 section navigation buttons.
-  3. Subtle `1px` `#202127` divider.
-  4. **`Perfis` / `Profiles` section** (replacing Stitch's `Memória Interna` / `Slot 01`): header with `+ Novo` and `Importar` buttons, scrollable list of unlimited host-owned **Profiles** showing active selection, subtle dirty dot when **Draft** has unsaved edits, subtle green dot on whichever **Profile** is currently `Synced` in this session, and a `···` / right-click menu (`Renomear`, `Duplicar`, `Exportar`, `Mover acima/abaixo`, `Excluir` — disabled when only 1 **Profile** remains).
-- **Center Keyboard Stage (`ag-stage` `#050507`, `rounded-xl`):** Fluid (`flex-1`), containing vertically:
-  1. **Top status bar:** Left **Sync State** status pill (5-state precedence; clicking when `EACCES` jumps to udev section or expands banner) and right uniform hardware pill: `65% ABNT2 · 69 teclas · <Active Profile>` (with a subtle dirty dot when **Draft** is modified).
-  2. **Unified inline banner slot** (collapsed when empty; non-blocking): hosts at most the highest-priority actionable banners stacked cleanly — (a) `EACCES` udev setup banner with `Copiar comando` (`69-husky-hailstorm.rules`) + `Verificar novamente`, (b) **Apply** failure banner with `Tentar novamente`, (c) storage/quarantine warnings from [ADR-0003](../adr/0003-xdg-multi-file-json-storage-and-profile-bundles.md), and (d) passive `"Modo Personalizado inativo"` callout on `RGB per-key`.
-  3. **Interactive 69-key photo-overlay stage** (`StageTransform::fit`, `assets/husky-hailstorm-stage.png`, `2080×1170` embedded PNG, soft elliptical studio glow `#F2F2F4 @ 6%`).
-  4. **4-card telemetry footer** (`grid-cols-4`, `ag-card` `#131316`, `rounded-lg`, screen-specific metrics).
-- **Right Inspector Rail (`ag-shell` `#0D0D10`, `rounded-xl`):** Fixed responsive width (`360px` at `< 1320px`, up to `400px`). Vertically structured as:
-  - Pinned section header.
-  - Vertically scrollable control body (`scrollable` with unobtrusive dark scrollbar).
-  - Pinned **3-action footer** on Screens 1–4 (`Descartar`, `Salvar`, white primary `Aplicar no Teclado`). **Omitted on Screen 5 (`Configurações`)**, where controls are immediate app preferences or confirmation-gated **Factory Reset**.
+  3. Single subtle `1px` `#202127` divider between navigation and **Profiles**.
+  4. **`Perfis` / `Profiles` section** (replacing Stitch's `Memória Interna` / `Slot 01`): header with borderless `#131316` `+ Novo` and `Importar` buttons, borderless dark-scrollable list of unlimited host-owned **Profiles** showing active selection, subtle dirty dot when **Draft** has unsaved edits, subtle green dot on whichever **Profile** is currently `Synced` in this session, and a `···` / right-click menu card (`#131316` outer surface, `#08080A` actions inside: `Renomear`, `Duplicar`, `Exportar`, `Mover acima/abaixo`, `Excluir` — disabled when only 1 **Profile** remains).
+- **Unified Obsidian Panel (`ag-stage` `#050507`, `rounded-xl` `16px`, `0px` border, `20px` internal padding and column gap):** Wraps two children side by side across all 5 screens:
+  - **Left fluid Keyboard Stage** containing vertically:
+    1. **Top status bar:** Left borderless rounded-rectangle (`7px` radius) **Sync State** pill with `Spline Sans Mono` label tinted to match its status dot (5-state precedence; clicking when `EACCES` jumps to udev section); right borderless rounded-rectangle (`7px` radius) hardware pill showing muted `65% ABNT2` · `69 teclas`/`keys` separated by subtle dots, the active **Profile** name in primary ink (`#F2F2F4`), and a `STATUS_WARN` (`#FBBF24`) dirty dot when **Draft** is modified (matching the sidebar).
+    2. **Unified inline banner slot** (collapsed when empty; non-blocking, borderless): hosts at most the highest-priority actionable banners stacked cleanly — (a) `EACCES` udev setup banner with `Copiar comando` (`69-husky-hailstorm.rules`) + `Verificar novamente`, (b) **Apply** failure banner with `Tentar novamente`, (c) storage/quarantine warnings from [ADR-0003](../adr/0003-xdg-multi-file-json-storage-and-profile-bundles.md), and (d) passive `"Modo Personalizado inativo"` callout on `RGB per-key`.
+    3. **Interactive 69-key photo-overlay stage** (`StageTransform::fit`, `assets/husky-hailstorm-stage.png`, `2080×1170` embedded PNG, soft elliptical studio glow `#F2F2F4 @ 6%`).
+    4. **4-card telemetry footer** (`grid-cols-4`, borderless `ag-card` `#131316`, `rounded-lg`, screen-specific metrics).
+  - **Right Floating Inspector Card (`376px` fixed, `ag-card` `#131316`, `rounded-xl` `16px`, `0px` border, `20px` padding):** Centralized in the app shell across all 5 screens and vertically structured with whitespace separation (no internal horizontal divider rules above the footer or between **Settings** sections):
+    - Pinned section header.
+    - Vertically scrollable control body (shared borderless dark scrollbar: transparent rail, `0px` border, subtle hover thumb).
+    - Pinned **3-action footer** on Screens 1–4 (`Descartar`, `Salvar`, white primary `Aplicar no Teclado`; disabled actions use dimmed `#08080A` `~50%` fill with muted text and no hover change). **Omitted on Screen 5 (`Configurações`)**, where controls are immediate app preferences or confirmation-gated **Factory Reset**.
 
 ### 3.2 Keyboard Shortcuts & Draft Undo/Redo
 
@@ -104,7 +121,7 @@ All 5 screens share the unified 3-column Stitch shell (`Sidebar` + `Stage` + `In
 
 ### 3.3 Confirmation Modals & Guardrails
 
-All blocking guardrails use centered dark obsidian modals (`ag-shell` card with `ag-border-strong` border over a dimmed backdrop):
+All blocking guardrails use centered borderless dark obsidian modal cards (`ag-card` `#131316`, `rounded-lg` `12px`, soft dark drop shadow over a dimmed backdrop):
 
 1. **Dirty Profile switch:** `Salvar e trocar` / `Descartar e trocar` (reverts **Live Preview** LEDs if active) / `Cancelar`.
 2. **Dirty Macro switch:** `Salvar macro` / `Descartar` / `Cancelar`.
@@ -123,13 +140,13 @@ All blocking guardrails use centered dark obsidian modals (`ag-shell` card with 
    - `wgpu` primary backend executes the WGSL Multiply + crevice-luminance underglow shader (`smoothstep(0.84, 0.30, lum)`, 2-rect SDF union for ISO `Enter`).
    - Automatic `tiny-skia` CPU fallback (`matches!(renderer, iced::Renderer::Secondary(_))`) draws `Canvas::Frame::draw_image` + dual-layer `SrcOver` key polygons with no user action required.
 2. **Inline Collapsible HSV/Hex Color Picker** (shared by `Iluminação` and `RGB per-key`):
-   - Collapsed row displays color preview swatch, `#RRGGBB` monospace readout, and `Alterar` / `Edit` toggle button.
-   - Clicking `Alterar` (or the swatch) expands an inline panel directly beneath the row containing: a 2D Saturation/Value canvas square, horizontal Hue bar, and validated editable `#RRGGBB` text input.
+   - Collapsed row (`#08080A` Level-2 card) displays color preview swatch, `#RRGGBB` monospace readout, and Level-3 `Alterar` / `Edit` toggle button (`#1A1B20`).
+   - Clicking `Alterar` (or the swatch) expands a borderless inline panel (`#08080A` Level-2 card) directly beneath the row containing: a borderless 2D Saturation/Value canvas square, borderless horizontal Hue bar, and validated editable `#RRGGBB` text input (`#131316` Level-3 fill, borderless at rest, `1px` red `#F87171` outline when invalid, subtle `#35363F` focus ring when focused).
    - Default state: **collapsed** on `Iluminação`; **expanded by default** (or session-remembered) on `RGB per-key`.
    - Dragging SV/Hue emits debounced (`~80–100 ms`) **Live Preview** updates when connected; discrete swatch clicks emit immediately.
-   - Below the row sit **6 curated preset swatches**: Pure White (`#FFFFFF`), Ice Cyan (`#38BDF8`), Electric Indigo (`#6366F1`), Violet (`#A855F7`), Coral Red (`#F43F5E`), and Amber (`#F59E0B`).
+   - Below the row sit **6 curated preset swatches**: Pure White (`#FFFFFF`), Ice Cyan (`#38BDF8`), Electric Indigo (`#6366F1`), Violet (`#A855F7`), Coral Red (`#F43F5E`), and Amber (`#F59E0B`). Unselected swatches render borderless; the active swatch keeps a `2px` white selection ring.
 3. **Discrete 5-Step Sliders (`0..=4`)**: `3px` flat track (`#26272D` unfilled, `#F2F2F4` filled) + `12px` `#F2F2F4` circular thumb with `2px #08080A` border, snapping to integer firmware steps (`0..=4`).
-4. **Pill Toggle Switches (`36 × 20px`)**: `#FFFFFF` track / `#08080A` knob when ON; `#1A1B20` track / `#8A8C94` knob when OFF.
+4. **Pill Toggle Switches (`36 × 20px`, borderless track)**: `#FFFFFF` track / `#08080A` knob when ON; `#1A1B20` track / `#8A8C94` knob when OFF.
 
 ---
 
@@ -254,7 +271,7 @@ All blocking guardrails use centered dark obsidian modals (`ag-shell` card with 
 4. **Recording Bar (visible when `Gravar` is active):**
    - Recording indicator + `N / 62 eventos` counter + `Parar gravação` button (auto-stops cleanly at `62 / 62`).
    - Delay mode toggle: `Atraso real` (`Real Timing`) vs `Atraso fixo` (`Fixed Delay`, default `20 ms`).
-   - **Dedicated bordered Mouse Capture Box** (`"Clique aqui para gravar cliques do mouse — Esq / Dir / Meio"`): keyboard key down/up events capture window-wide while recording, whereas Left/Right/Middle mouse clicks capture **only inside this box** so clicking `Parar gravação` or scrolling never records an accidental click.
+   - **Dedicated borderless Mouse Capture Box** (`"Clique aqui para gravar cliques do mouse — Esq / Dir / Meio"`): keyboard key down/up events capture window-wide while recording, whereas Left/Right/Middle mouse clicks capture **only inside this box** (communicating idle, hovered, and pressed states via tonal fill shifts rather than a border stroke) so clicking `Parar gravação` or scrolling never records an accidental click.
 5. **Recorded Sequence (`Sequência Gravada` / `Event Sequence`, `N / 62 eventos`):**
    - Scrollable list of **Macro Events** (`01 · ↓ Key · 25 ms`, `02 · ↑ Key · 0 ms`, `03 · ↓ Mouse Left · 15 ms`).
    - Each row supports inline post-event delay editing (`0..=9999 ms`, clamped), move up/down, and delete.

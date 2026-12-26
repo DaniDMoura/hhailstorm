@@ -871,7 +871,7 @@ fn view_key_combo_section<'a>(
             .size(12)
             .font(FONT_UI)
             .padding(Padding::from([7, 10]))
-            .style(theme::hex_text_input(true));
+            .style(theme::nested_text_input(true));
 
         let matches = search_hid_keys(&state.search_query);
         let mut results_col = column![].spacing(6).width(Fill);
@@ -904,7 +904,7 @@ fn view_key_combo_section<'a>(
                     )
                     .width(Fill)
                     .padding(Padding::from([5, 8]))
-                    .style(theme::effect_tile_button(selected, false))
+                    .style(theme::nested_row_button(selected, false))
                     .on_press(KeyBindingsEvent::PickStandardUsage(entry.usage));
                     r = r.push(btn);
                 }
@@ -918,7 +918,9 @@ fn view_key_combo_section<'a>(
         let dropdown_well = container(
             column![
                 search_input,
-                scrollable(results_col).height(Length::Fixed(180.0)),
+                scrollable(results_col)
+                    .height(Length::Fixed(180.0))
+                    .style(theme::dark_scrollable),
             ]
             .spacing(8)
             .width(Fill),
@@ -1007,13 +1009,13 @@ fn view_fn_section<'a>(
     s: Strings,
     locked: bool,
 ) -> Element<'a, KeyBindingsEvent> {
-    let is_fn = matches!(binding, KeyBinding::Fn);
     let disabled = locked || active_layer == Layer::Fn;
+    let is_fn = matches!(binding, KeyBinding::Fn);
 
     let mut btn = button(text(s.kb_fn_assign_cta).size(12).font(FONT_UI_MEDIUM))
         .width(Fill)
         .padding(Padding::from([9, 12]))
-        .style(theme::segmented_button(is_fn, disabled));
+        .style(theme::nested_row_button(is_fn, disabled));
     if !disabled {
         btn = btn.on_press(KeyBindingsEvent::AssignFn);
     }
@@ -1128,6 +1130,7 @@ fn view_macro_section<'a>(
             .style(theme::recessed_card_container),
         );
     } else {
+        let mut rows_col = column![].spacing(6).width(Fill);
         for m in macros.ordered() {
             let selected = matches!(binding, KeyBinding::Macro { macro_id } if *macro_id == m.id);
             let disabled = locked || !can_bind;
@@ -1147,12 +1150,18 @@ fn view_macro_section<'a>(
             )
             .width(Fill)
             .padding(Padding::from([8, 10]))
-            .style(theme::effect_tile_button(selected, disabled));
+            .style(theme::nested_row_button(selected, disabled));
             if !disabled {
                 btn = btn.on_press(KeyBindingsEvent::PickMacro(m.id));
             }
-            col = col.push(btn);
+            rows_col = rows_col.push(btn);
         }
+        col = col.push(
+            container(rows_col)
+                .width(Fill)
+                .padding(8)
+                .style(theme::recessed_card_container),
+        );
     }
 
     col.into()

@@ -7,19 +7,19 @@ use hhailstorm_core::domain::{
 use hhailstorm_core::hid_keys::{hid_usage_label, search_hid_keys};
 use iced::alignment;
 use iced::mouse;
-use iced::widget::canvas::{self, Action, Event, Frame, Geometry, Stroke, Text};
+use iced::widget::canvas::{self, Action, Event, Frame, Geometry, Text};
 use iced::widget::{
     Canvas, Id, button, column, container, row, scrollable, space, text, text_input,
 };
-use iced::{Alignment, Color, Element, Fill, Length, Padding, Point, Rectangle, Size};
+use iced::{Alignment, Element, Fill, Length, Padding, Point, Rectangle};
 use uuid::Uuid;
 
 use super::{AddEventKind, MacrosEvent, MacrosState, PlaybackModeChoice, RecordingDelayMode};
 use crate::i18n::Strings;
 use crate::stage::rounded_rect_path;
 use crate::theme::{
-    self, AG_BORDER_STRONG, AG_INPUT, AG_TEXT, AG_TEXT_MUTED, FONT_MONO, FONT_UI, FONT_UI_MEDIUM,
-    FONT_UI_SEMIBOLD, STATUS_ERROR, STATUS_WARN,
+    self, AG_TEXT, AG_TEXT_MUTED, FONT_MONO, FONT_UI, FONT_UI_MEDIUM, FONT_UI_SEMIBOLD,
+    STATUS_ERROR, STATUS_WARN,
 };
 
 pub const MACRO_MOUSE_CAPTURE_ID: &str = "macro-mouse-capture-box";
@@ -170,16 +170,16 @@ fn view_library_section<'a>(
                     .size(12)
                     .font(FONT_UI)
                     .padding(Padding::from([5, 8]))
-                    .style(theme::hex_text_input(valid));
+                    .style(theme::nested_text_input(valid));
 
                 let ok_btn = button(text("✓").size(11).font(FONT_MONO))
                     .padding(Padding::from([5, 8]))
-                    .style(theme::secondary_button(valid))
+                    .style(theme::nested_button(valid))
                     .on_press(MacrosEvent::CommitRename);
 
                 let cancel_btn = button(text("×").size(11).font(FONT_MONO))
                     .padding(Padding::from([5, 8]))
-                    .style(theme::secondary_button(true))
+                    .style(theme::nested_button(true))
                     .on_press(MacrosEvent::CancelRename);
 
                 row![input, ok_btn, cancel_btn]
@@ -210,22 +210,22 @@ fn view_library_section<'a>(
                 let mut select_btn = button(select_row)
                     .width(Fill)
                     .padding(Padding::from([7, 9]))
-                    .style(theme::effect_tile_button(is_selected, locked));
+                    .style(theme::nested_tile_button(is_selected, locked));
                 if !locked {
                     select_btn = select_btn.on_press(MacrosEvent::SelectMacro(id));
                 }
 
                 let mut rename_btn = button(text(s.mac_rename).size(10).font(FONT_UI))
                     .padding(Padding::from([4, 6]))
-                    .style(theme::secondary_button(!locked));
+                    .style(theme::nested_button(!locked));
                 let mut dup_btn = button(text(s.mac_duplicate).size(10).font(FONT_UI))
                     .padding(Padding::from([4, 6]))
-                    .style(theme::secondary_button(
+                    .style(theme::nested_button(
                         !locked && !state.is_new_unsaved_id(id),
                     ));
                 let mut del_btn = button(text(s.mac_delete).size(10).font(FONT_UI))
                     .padding(Padding::from([4, 6]))
-                    .style(theme::danger_button(!locked));
+                    .style(theme::nested_danger_button(!locked));
 
                 if !locked {
                     rename_btn = rename_btn.on_press(MacrosEvent::StartRename(id));
@@ -253,10 +253,14 @@ fn view_library_section<'a>(
             .size(12)
             .font(FONT_UI_MEDIUM)
             .color(AG_TEXT_MUTED),
-        container(scrollable(rows).height(Length::Fixed(82.0)))
-            .width(Fill)
-            .padding(8)
-            .style(theme::recessed_card_container),
+        container(
+            scrollable(rows)
+                .height(Length::Fixed(82.0))
+                .style(theme::dark_scrollable),
+        )
+        .width(Fill)
+        .padding(8)
+        .style(theme::recessed_card_container),
     ]
     .spacing(6)
     .width(Fill)
@@ -311,7 +315,7 @@ fn view_triggers_card<'a>(
                 };
                 let mut unbind_btn = button(text("×").size(11).font(FONT_MONO).color(STATUS_WARN))
                     .padding(Padding::from([1, 5]))
-                    .style(theme::secondary_button(!locked));
+                    .style(theme::nested_button(!locked));
                 if !locked {
                     unbind_btn = unbind_btn.on_press(MacrosEvent::UnbindTriggerKey(layer, key));
                 }
@@ -343,13 +347,13 @@ fn view_triggers_card<'a>(
 
     let mut base_btn = button(text(s.kb_layer_base_short).size(11).font(FONT_UI_MEDIUM))
         .padding(Padding::from([6, 10]))
-        .style(theme::segmented_button(
+        .style(theme::nested_segmented_button(
             state.target_layer == Layer::Base,
             locked,
         ));
     let mut fn_btn = button(text(s.kb_layer_fn_short).size(11).font(FONT_UI_MEDIUM))
         .padding(Padding::from([6, 10]))
-        .style(theme::segmented_button(
+        .style(theme::nested_segmented_button(
             state.target_layer == Layer::Fn,
             locked,
         ));
@@ -367,7 +371,10 @@ fn view_triggers_card<'a>(
     let mut pick_btn = button(text(pick_label).size(11).font(FONT_UI_MEDIUM))
         .width(Fill)
         .padding(Padding::from([6, 10]))
-        .style(theme::capture_button(state.picking_trigger_key, !can_pick));
+        .style(theme::nested_capture_button(
+            state.picking_trigger_key,
+            !can_pick,
+        ));
     if can_pick {
         pick_btn = pick_btn.on_press(MacrosEvent::TogglePickTriggerKey);
     }
@@ -539,7 +546,7 @@ fn view_event_sequence<'a>(
                 .size(11)
                 .font(FONT_MONO)
                 .padding(Padding::from([4, 6]))
-                .style(theme::hex_text_input(true));
+                .style(theme::nested_text_input(true));
             if !locked {
                 delay_input = delay_input.on_input(move |v| MacrosEvent::EventDelayChanged(idx, v));
             }
@@ -548,13 +555,13 @@ fn view_event_sequence<'a>(
             let can_down = !locked && idx + 1 < total;
             let mut up_btn = button(text("↑").size(10).font(FONT_MONO))
                 .padding(Padding::from([3, 6]))
-                .style(theme::secondary_button(can_up));
+                .style(theme::nested_button(can_up));
             let mut down_btn = button(text("↓").size(10).font(FONT_MONO))
                 .padding(Padding::from([3, 6]))
-                .style(theme::secondary_button(can_down));
+                .style(theme::nested_button(can_down));
             let mut del_btn = button(text("×").size(10).font(FONT_MONO))
                 .padding(Padding::from([3, 6]))
-                .style(theme::danger_button(!locked));
+                .style(theme::nested_danger_button(!locked));
 
             if can_up {
                 up_btn = up_btn.on_press(MacrosEvent::MoveEventUp(idx));
@@ -592,20 +599,22 @@ fn view_event_sequence<'a>(
     let mut add_btn = button(text(s.mac_add_event).size(11).font(FONT_UI_MEDIUM))
         .width(Fill)
         .padding(Padding::from([6, 8]))
-        .style(theme::secondary_button(can_add));
+        .style(theme::nested_button(can_add));
     if can_add {
         add_btn = add_btn.on_press(MacrosEvent::ToggleAddEvent);
     }
 
     let mut clear_btn = button(text(s.mac_clear_events).size(11).font(FONT_UI_MEDIUM))
         .padding(Padding::from([6, 8]))
-        .style(theme::danger_button(can_clear));
+        .style(theme::nested_danger_button(can_clear));
     if can_clear {
         clear_btn = clear_btn.on_press(MacrosEvent::ClearEvents);
     }
 
     let mut card_col = column![
-        scrollable(list_col).height(Length::Fixed(92.0)),
+        scrollable(list_col)
+            .height(Length::Fixed(92.0))
+            .style(theme::dark_scrollable),
         row![add_btn, clear_btn].spacing(6).width(Fill),
     ]
     .spacing(8)
@@ -680,9 +689,11 @@ fn view_add_event_composer<'a>(state: &'a MacrosState, s: Strings) -> Element<'a
                 key_rows = key_rows.push(r);
             }
 
-            col = col
-                .push(search)
-                .push(scrollable(key_rows).height(Length::Fixed(56.0)));
+            col = col.push(search).push(
+                scrollable(key_rows)
+                    .height(Length::Fixed(56.0))
+                    .style(theme::dark_scrollable),
+            );
         }
         AddEventKind::Mouse => {
             let mut r = row![].spacing(6).width(Fill);
@@ -746,7 +757,7 @@ fn view_add_event_composer<'a>(state: &'a MacrosState, s: Strings) -> Element<'a
     container(col)
         .width(Fill)
         .padding(8)
-        .style(theme::inspector_card_container)
+        .style(theme::nested_card_container)
         .into()
 }
 
@@ -950,31 +961,19 @@ impl canvas::Program<MacrosEvent> for MouseCaptureCanvas {
         _cursor: mouse::Cursor,
     ) -> Vec<Geometry> {
         let mut frame = Frame::new(renderer, bounds.size());
-        let rect = Rectangle::new(
-            Point::new(0.5, 0.5),
-            Size::new(bounds.width - 1.0, bounds.height - 1.0),
-        );
+        let hovered = self.active && state.hovered;
+        let pressed = self.active && state.active_buttons != 0;
+        let rect = Rectangle::new(Point::ORIGIN, bounds.size());
         let path = rounded_rect_path(rect, 8.0);
-        frame.fill(&path, AG_INPUT);
-
-        let border_col = if state.active_buttons != 0 {
-            STATUS_WARN
-        } else if state.hovered {
-            STATUS_ERROR
-        } else {
-            AG_BORDER_STRONG
-        };
-        frame.stroke(
-            &path,
-            Stroke::default().with_color(border_col).with_width(1.2),
-        );
+        frame.fill(&path, theme::mouse_capture_fill(hovered, pressed));
 
         frame.fill_text(Text {
             content: self.hint.to_string(),
             position: Point::new(bounds.width * 0.5, bounds.height * 0.5),
-            color: Color {
-                a: if state.hovered { 1.0 } else { 0.85 },
-                ..AG_TEXT_MUTED
+            color: if hovered || pressed {
+                AG_TEXT
+            } else {
+                AG_TEXT_MUTED
             },
             size: iced::Pixels(11.0),
             font: FONT_UI,

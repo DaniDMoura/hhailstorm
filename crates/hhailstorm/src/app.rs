@@ -44,8 +44,8 @@ use crate::profiles::{
 };
 use crate::settings::{self, GraphicsBackend, SettingsViewData};
 use crate::stage::{
-    KeyOverlay, StageCanvas, StageEvent, StageInteractionMode, StageSelection, empty_overlays,
-    per_key_preview_colors, preview_colors,
+    KeyOverlay, StageCanvas, StageEvent, StageInteractionMode, StagePhotoLayer, StageSelection,
+    empty_overlays, per_key_preview_colors, preview_colors,
 };
 use crate::stage_shader::StageShaderProgram;
 use crate::theme::{
@@ -1753,7 +1753,13 @@ impl App {
         let stage = self.view_stage_column(s);
         let inspector = self.view_inspector(s);
 
-        let layout = row![sidebar, stage, inspector]
+        let obsidian_panel = container(row![stage, inspector].spacing(20).width(Fill).height(Fill))
+            .padding(20)
+            .width(Fill)
+            .height(Fill)
+            .style(theme::stage_panel);
+
+        let layout = row![sidebar, obsidian_panel]
             .spacing(14)
             .width(Fill)
             .height(Fill);
@@ -1998,10 +2004,7 @@ impl App {
         let status_pill_content = container(
             row![
                 text("●").size(10).color(pill_color),
-                text(pill_label)
-                    .size(12)
-                    .font(FONT_UI_MEDIUM)
-                    .color(AG_TEXT),
+                text(pill_label).size(12).font(FONT_MONO).color(pill_color),
             ]
             .spacing(8)
             .align_y(Alignment::Center),
@@ -2022,15 +2025,27 @@ impl App {
             status_pill_content.into()
         };
 
-        let header_pill_text = s.header_pill(&self.draft.working().name, self.draft.is_dirty());
-        let hardware_pill = container(
-            text(header_pill_text)
+        let mut hw_row = row![
+            text(s.header_hardware_prefix())
                 .size(12)
                 .font(FONT_MONO)
                 .color(AG_TEXT_MUTED),
-        )
-        .padding(Padding::from([6, 12]))
-        .style(theme::pill_container);
+            text("·").size(12).font(FONT_MONO).color(AG_TEXT_MUTED),
+            text(&self.draft.working().name)
+                .size(12)
+                .font(FONT_MONO)
+                .color(AG_TEXT),
+        ]
+        .spacing(6)
+        .align_y(Alignment::Center);
+        if self.draft.is_dirty() {
+            hw_row = hw_row
+                .push(text("·").size(12).font(FONT_MONO).color(AG_TEXT_MUTED))
+                .push(text("●").size(9).color(STATUS_WARN));
+        }
+        let hardware_pill = container(hw_row)
+            .padding(Padding::from([6, 12]))
+            .style(theme::pill_container);
 
         let top_bar = row![status_pill_el, space::horizontal(), hardware_pill]
             .align_y(Alignment::Center)
@@ -2298,8 +2313,15 @@ impl App {
                 .width(Fill)
                 .height(Fill),
             Element::from(
-                Canvas::new(StageCanvas {
+                Canvas::new(StagePhotoLayer {
                     photo_handle: &self.photo_handle,
+                })
+                .width(Fill)
+                .height(Fill),
+            ),
+            Element::from(
+                Canvas::new(StageCanvas {
+                    photo_handle: None,
                     colors,
                     brightness,
                     mode: stage_mode,
@@ -2348,12 +2370,7 @@ impl App {
         );
         stage_col = stage_col.push(self.view_telemetry_cards(s));
 
-        container(stage_col)
-            .width(Fill)
-            .height(Fill)
-            .padding(16)
-            .style(theme::stage_panel)
-            .into()
+        stage_col.into()
     }
 
     fn view_telemetry_cards(&self, s: Strings) -> Element<'_, Message> {
@@ -2490,8 +2507,8 @@ impl App {
     }
 
     fn view_inspector(&self, s: Strings) -> Element<'_, Message> {
-        if self.screen == Screen::Settings {
-            return settings::view_inspector(
+        let inspector_content: Element<'_, Message> = match self.screen {
+            Screen::Settings => settings::view_inspector(
                 s,
                 SettingsViewData {
                     connection: self.sync.connection(),
@@ -2508,101 +2525,67 @@ impl App {
                     udev_command_expanded: self.udev_command_expanded,
                     config_path_copied: self.config_path_copied,
                 },
-            );
-        }
-
-        if self.screen == Screen::PerKeyRgb {
-            return per_key::view_inspector(
+            ),
+            Screen::PerKeyRgb => per_key::view_inspector(
                 &self.draft.working().lighting,
                 &self.per_key,
                 &self.stage_selection,
                 self.is_hardware_busy(),
                 s,
                 self.view_inspector_footer(s),
-            );
-        }
-
-        if self.screen == Screen::KeyBindings {
-            let (header, body) = key_bindings::view_inspector(
-                &self.key_bindings,
-                &self.draft.working().layers,
-                self.store.macros(),
-                s,
-                self.is_hardware_busy(),
-            );
-            let footer = self.view_inspector_footer(s);
-            let inspector_col = column![
-                header.map(Message::KeyBindings),
-                scrollable(body.map(Message::KeyBindings)).height(Fill),
-                container(space::horizontal())
-                    .width(Fill)
-                    .height(1)
-                    .style(theme::divider_rule),
-                footer,
-            ]
-            .spacing(14)
-            .height(Fill);
-
-            return container(inspector_col)
-                .width(Length::Fixed(376.0))
+            ),
+            Screen::KeyBindings => {
+                let (header, body) = key_bindings::view_inspector(
+                    &self.key_bindings,
+                    &self.draft.working().layers,
+                    self.store.macros(),
+                    s,
+                    self.is_hardware_busy(),
+                );
+                let footer = self.view_inspector_footer(s);
+                column![
+                    header.map(Message::KeyBindings),
+                    scrollable(body.map(Message::KeyBindings))
+                        .height(Fill)
+                        .style(theme::dark_scrollable),
+                    footer,
+                ]
+                .spacing(14)
                 .height(Fill)
-                .padding(20)
-                .style(theme::inspector_panel)
-                .into();
-        }
-
-        if self.screen == Screen::Macros {
-            let (header, body) = macros::view_inspector(
-                &self.macros,
-                self.store.macros(),
-                &self.draft.working().layers,
-                s,
-                self.is_hardware_busy(),
-            );
-            let footer = self.view_inspector_footer(s);
-            let inspector_col = column![
-                header.map(Message::Macros),
-                scrollable(body.map(Message::Macros)).height(Fill),
-                container(space::horizontal())
-                    .width(Fill)
-                    .height(1)
-                    .style(theme::divider_rule),
-                footer,
-            ]
-            .spacing(14)
-            .height(Fill);
-
-            return container(inspector_col)
-                .width(Length::Fixed(376.0))
+                .into()
+            }
+            Screen::Macros => {
+                let (header, body) = macros::view_inspector(
+                    &self.macros,
+                    self.store.macros(),
+                    &self.draft.working().layers,
+                    s,
+                    self.is_hardware_busy(),
+                );
+                let footer = self.view_inspector_footer(s);
+                column![
+                    header.map(Message::Macros),
+                    scrollable(body.map(Message::Macros))
+                        .height(Fill)
+                        .style(theme::dark_scrollable),
+                    footer,
+                ]
+                .spacing(14)
                 .height(Fill)
-                .padding(20)
-                .style(theme::inspector_panel)
-                .into();
-        }
+                .into()
+            }
+            Screen::Lighting => self.view_lighting_inspector(s),
+        };
 
-        if self.screen != Screen::Lighting {
-            let title = match self.screen {
-                Screen::Lighting => s.nav_lighting,
-                Screen::PerKeyRgb => s.nav_per_key,
-                Screen::KeyBindings => s.nav_key_bindings,
-                Screen::Macros => s.nav_macros,
-                Screen::Settings => s.nav_settings,
-            };
-            let placeholder = column![
-                text(title).size(16).font(FONT_UI_SEMIBOLD).color(AG_TEXT),
-                text(s.placeholder_coming_soon)
-                    .size(13)
-                    .color(AG_TEXT_MUTED),
-            ]
-            .spacing(12);
-            return container(placeholder)
-                .width(Length::Fixed(376.0))
-                .height(Fill)
-                .padding(20)
-                .style(theme::inspector_panel)
-                .into();
-        }
+        container(inspector_content)
+            .width(Length::Fixed(376.0))
+            .height(Fill)
+            .padding(20)
+            .style(theme::inspector_panel)
+            .into()
+    }
 
+    fn view_lighting_inspector(&self, s: Strings) -> Element<'_, Message> {
         let lighting = &self.draft.working().lighting;
         let locked = self.is_hardware_busy();
 
@@ -2796,24 +2779,14 @@ impl App {
         // 7. Pinned 3-action footer (Descartar / Salvar / Aplicar no Teclado)
         let footer = self.view_inspector_footer(s);
 
-        let inspector_col = column![
+        column![
             header,
-            scrollable(body).height(Fill),
-            container(space::horizontal())
-                .width(Fill)
-                .height(1)
-                .style(theme::divider_rule),
+            scrollable(body).height(Fill).style(theme::dark_scrollable),
             footer,
         ]
         .spacing(14)
-        .height(Fill);
-
-        container(inspector_col)
-            .width(Length::Fixed(376.0))
-            .height(Fill)
-            .padding(20)
-            .style(theme::inspector_panel)
-            .into()
+        .height(Fill)
+        .into()
     }
 }
 
@@ -2902,9 +2875,13 @@ fn view_bundle_feedback_banner<'a>(
             .width(Fill);
 
             container(
-                column![header, container(scrollable(issue_lines)).max_height(140.0),]
-                    .spacing(6)
-                    .width(Fill),
+                column![
+                    header,
+                    container(scrollable(issue_lines).style(theme::dark_scrollable))
+                        .max_height(140.0),
+                ]
+                .spacing(6)
+                .width(Fill),
             )
             .width(Fill)
             .padding(Padding::from([8, 12]))

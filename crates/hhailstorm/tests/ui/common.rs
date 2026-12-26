@@ -12,7 +12,7 @@ use std::time::Duration;
 use hhailstorm::app::{App, Message, STAGE_CANVAS_ID};
 use hhailstorm::assets::{FONT_INTER_BYTES, FONT_MONO_BYTES};
 use hhailstorm::stage::{StageTransform, key_shape};
-use hhailstorm::theme::FONT_UI;
+use hhailstorm::theme::{self, FONT_UI};
 use hhailstorm_core::domain::Locale;
 use hhailstorm_core::matrix::PhysicalKey;
 use hhailstorm_core::storage::ProfileStore;
@@ -23,10 +23,30 @@ use hhailstorm_hid::transport::HardwareConnection;
 use hhailstorm_hid::worker::{HardwareEvent, HardwareWorker};
 use iced::mouse;
 use iced::widget::Id;
-use iced::{Event, Point, Rectangle, Settings, Size};
+use iced::{Color, Event, Point, Rectangle, Settings, Size};
 use iced_test::Simulator;
 use iced_test::selector::id as widget_id;
+use image::RgbaImage;
 use tempfile::TempDir;
+
+pub const DEFAULT_SIZE: Size = Size::new(1360.0, 820.0);
+pub const MIN_SIZE: Size = Size::new(1120.0, 680.0);
+/// `iced_test::Simulator::snapshot` hardcodes `scale_factor = 2.0`.
+pub const SNAPSHOT_SCALE: f32 = 2.0;
+
+pub fn inspector_rect(size: Size) -> Rectangle {
+    Rectangle::new(
+        Point::new(size.width - 14.0 - 20.0 - 376.0, 34.0),
+        Size::new(376.0, size.height - 68.0),
+    )
+}
+
+pub fn scroll_inspector(ui: &mut Simulator<'_, Message>, size: Size, dy: f32) {
+    ui.point_at(Point::new(size.width - 200.0, size.height * 0.5));
+    ui.simulate([Event::Mouse(mouse::Event::WheelScrolled {
+        delta: mouse::ScrollDelta::Pixels { x: 0.0, y: dy },
+    })]);
+}
 
 pub fn test_settings() -> Settings {
     Settings {
@@ -37,7 +57,124 @@ pub fn test_settings() -> Settings {
 }
 
 pub fn simulator_for(app: &App) -> Simulator<'_, Message> {
-    Simulator::with_size(test_settings(), Size::new(1360.0, 820.0), app.view())
+    simulator_for_size(app, DEFAULT_SIZE)
+}
+
+pub fn simulator_for_size(app: &App, size: Size) -> Simulator<'_, Message> {
+    Simulator::with_size(test_settings(), size, app.view())
+}
+
+pub fn capture_rgba(ui: &mut Simulator<'_, Message>) -> RgbaImage {
+    let dir = TempDir::new().expect("temp dir for snapshot");
+    let snap_base = dir.path().join("frame");
+    let snap = ui
+        .snapshot(&theme::hailstorm_theme())
+        .expect("capture tiny-skia snapshot");
+    assert!(
+        snap.matches_image(&snap_base)
+            .expect("write tiny-skia snapshot PNG"),
+        "fresh temp snapshot should always match on first write"
+    );
+    let png_path = dir.path().join("frame-tiny-skia.png");
+    image::open(&png_path)
+        .unwrap_or_else(|e| panic!("failed to decode snapshot {}: {e}", png_path.display()))
+        .to_rgba8()
+}
+
+pub fn color_to_rgb8(color: Color) -> [u8; 3] {
+    [
+        (color.r.clamp(0.0, 1.0) * 255.0).round() as u8,
+        (color.g.clamp(0.0, 1.0) * 255.0).round() as u8,
+        (color.b.clamp(0.0, 1.0) * 255.0).round() as u8,
+    ]
+}
+
+pub fn sample_rgba(img: &RgbaImage, logical: Point) -> [u8; 4] {
+    let px = (logical.x * SNAPSHOT_SCALE).round() as i32;
+    let py = (logical.y * SNAPSHOT_SCALE).round() as i32;
+    let x = px.clamp(0, img.width() as i32 - 1) as u32;
+    let y = py.clamp(0, img.height() as i32 - 1) as u32;
+    img.get_pixel(x, y).0
+}
+
+pub fn pixel_close(actual: [u8; 4], expected: [u8; 3], tol: u8) -> bool {
+    actual[0].abs_diff(expected[0]) <= tol
+        && actual[1].abs_diff(expected[1]) <= tol
+        && actual[2].abs_diff(expected[2]) <= tol
+}
+
+pub fn assert_pixel_rgb(img: &RgbaImage, logical: Point, expected: Color, tol: u8, label: &str) {
+    let actual = sample_rgba(img, logical);
+    let exp = color_to_rgb8(expected);
+    assert!(
+        pixel_close(actual, exp, tol),
+        "{label} at logical ({:.1}, {:.1}): expected rgb{exp:?} (±{tol}), got rgba{actual:?}",
+        logical.x,
+        logical.y
+    );
+}
+
+pub fn assert_no_border_color_along_rect(
+    img: &RgbaImage,
+    rect: Rectangle,
+    forbidden: &[Color],
+    tol: u8,
+    label: &str,
+) {
+    // Sample along all 4 edges (inset 0..=2 logical px) skipping rounded corners.
+    let margin = 18.0_f32.min(rect.width * 0.2).min(rect.height * 0.2);
+    let x_start = (rect.x + margin) as i32;
+    let x_end = (rect.x + rect.width - margin) as i32;
+    let y_start = (rect.y + margin) as i32;
+    let y_end = (rect.y + rect.height - margin) as i32;
+
+    for &f in forbidden {
+        let target = color_to_rgb8(f);
+        for d in -2_i32..=2 {
+            let y_top = rect.y + d as f32;
+            let y_bot = rect.y + rect.height + d as f32;
+            for x in (x_start..=x_end).step_by(4) {
+                for y in [y_top, y_bot] {
+                    let px = sample_rgba(img, Point::new(x as f32, y));
+                    assert!(
+                        !pixel_close(px, target, tol),
+                        "{label}: found forbidden border color rgb{target:?} (±{tol}) as rgba{px:?} at ({x}, {y:.1})"
+                    );
+                }
+            }
+            let x_left = rect.x + d as f32;
+            let x_right = rect.x + rect.width + d as f32;
+            for y in (y_start..=y_end).step_by(4) {
+                for x in [x_left, x_right] {
+                    let px = sample_rgba(img, Point::new(x, y as f32));
+                    assert!(
+                        !pixel_close(px, target, tol),
+                        "{label}: found forbidden border color rgb{target:?} (±{tol}) as rgba{px:?} at ({x:.1}, {y})"
+                    );
+                }
+            }
+        }
+    }
+}
+
+pub fn has_color_in_rect(img: &RgbaImage, rect: Rectangle, target: Color, tol: u8) -> bool {
+    let exp = color_to_rgb8(target);
+    let x0 = (rect.x * SNAPSHOT_SCALE).floor().max(0.0) as u32;
+    let y0 = (rect.y * SNAPSHOT_SCALE).floor().max(0.0) as u32;
+    let x1 = ((rect.x + rect.width) * SNAPSHOT_SCALE)
+        .ceil()
+        .min(img.width() as f32) as u32;
+    let y1 = ((rect.y + rect.height) * SNAPSHOT_SCALE)
+        .ceil()
+        .min(img.height() as f32) as u32;
+    for y in y0..y1 {
+        for x in x0..x1 {
+            if pixel_close(img.get_pixel(x, y).0, exp, tol) {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 pub fn click_and_apply(app: &mut App, label: &str) -> usize {

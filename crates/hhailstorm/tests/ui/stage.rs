@@ -289,7 +289,7 @@ fn simulator_stage_canvas_renders_variant_a_badges_and_handles_shift_click_selec
         test_settings(),
         size,
         Canvas::new(StageCanvas {
-            photo_handle: &photo,
+            photo_handle: Some(&photo),
             colors,
             brightness: 0.75,
             mode: StageInteractionMode::Select,
@@ -326,7 +326,7 @@ fn simulator_stage_canvas_renders_variant_a_badges_and_handles_shift_click_selec
         test_settings(),
         size,
         Canvas::new(StageCanvas {
-            photo_handle: &photo,
+            photo_handle: Some(&photo),
             colors,
             brightness: 0.75,
             mode: StageInteractionMode::Select,
@@ -365,7 +365,7 @@ fn simulator_stage_canvas_supports_paint_drag_and_right_drag_erase_callbacks() {
         test_settings(),
         size,
         Canvas::new(StageCanvas {
-            photo_handle: &photo,
+            photo_handle: Some(&photo),
             colors,
             brightness: 0.75,
             mode: StageInteractionMode::PaintDrag,
@@ -417,7 +417,7 @@ fn simulator_stage_canvas_supports_paint_drag_and_right_drag_erase_callbacks() {
         test_settings(),
         size,
         Canvas::new(StageCanvas {
-            photo_handle: &photo,
+            photo_handle: Some(&photo),
             colors,
             brightness: 0.75,
             mode: StageInteractionMode::Eyedropper,
@@ -481,7 +481,7 @@ fn stage_canvas_cached_redraw_matches_initial_snapshot_on_tiny_skia() {
         test_settings(),
         size,
         Canvas::new(StageCanvas {
-            photo_handle: &photo,
+            photo_handle: Some(&photo),
             colors,
             brightness: 0.75,
             mode: StageInteractionMode::Select,

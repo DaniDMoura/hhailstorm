@@ -5,7 +5,7 @@
 use hhailstorm_core::domain::{Lighting, MAX_BRIGHTNESS, PRESET_COLORS, RgbColor};
 use hhailstorm_core::matrix::{PHYSICAL_KEY_COUNT, PhysicalKey};
 use iced::widget::{button, column, container, row, scrollable, slider, space, text};
-use iced::{Alignment, Element, Fill, Length, Padding};
+use iced::{Alignment, Element, Fill, Padding};
 
 use crate::app::{Message, telemetry_card};
 use crate::color_picker::{self, ColorPickerLabels, ColorPickerState};
@@ -199,7 +199,7 @@ pub fn view_inspector<'a>(
     // 4. Selection Card + Fill All ("Aplicar em Tudo")
     let mut fill_all_btn = button(text(s.per_key_fill_all).size(11).font(FONT_UI_MEDIUM))
         .padding(Padding::from([6, 10]))
-        .style(theme::secondary_button(!locked));
+        .style(theme::nested_button(!locked));
     if !locked {
         fill_all_btn = fill_all_btn.on_press(Message::FillAllPerKey);
     }
@@ -287,24 +287,14 @@ pub fn view_inspector<'a>(
     .spacing(14)
     .width(Fill);
 
-    let inspector_col = column![
+    column![
         header,
-        scrollable(body).height(Fill),
-        container(space::horizontal())
-            .width(Fill)
-            .height(1)
-            .style(theme::divider_rule),
-        footer,
+        scrollable(body).height(Fill).style(theme::dark_scrollable),
+        footer
     ]
     .spacing(14)
-    .height(Fill);
-
-    container(inspector_col)
-        .width(Length::Fixed(376.0))
-        .height(Fill)
-        .padding(20)
-        .style(theme::inspector_panel)
-        .into()
+    .height(Fill)
+    .into()
 }
 
 /// Renders the 4 Screen 2 telemetry cards (`Seleção`, `Teclas Acesas`, `Cor Ativa`, `Ferramenta`).

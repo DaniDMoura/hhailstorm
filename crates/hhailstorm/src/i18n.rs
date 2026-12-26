@@ -322,9 +322,8 @@ impl Strings {
         format!("{} {level}", self.level_prefix)
     }
 
-    pub fn header_pill(&self, profile_name: &str, dirty: bool) -> String {
-        let dot = if dirty { " · ●" } else { "" };
-        format!("65% ABNT2 · 69 {} · {profile_name}{dot}", self.keys_unit)
+    pub fn header_hardware_prefix(&self) -> String {
+        format!("65% ABNT2 · 69 {}", self.keys_unit)
     }
 
     pub const fn media_name(&self, action: MediaAction) -> &'static str {

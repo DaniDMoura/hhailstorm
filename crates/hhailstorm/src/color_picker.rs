@@ -14,7 +14,7 @@ use iced::widget::{Canvas, Id, button, column, container, row, space, text, text
 use iced::{Alignment, Color, Element, Fill, Length, Padding, Point, Rectangle};
 
 use crate::stage::rgb_to_iced;
-use crate::theme::{self, AG_BORDER, AG_TEXT, FONT_MONO, FONT_UI_MEDIUM};
+use crate::theme::{self, AG_TEXT, FONT_MONO, FONT_UI_MEDIUM};
 
 pub const SWATCH_IDS: [&str; PRESET_COLORS.len()] = [
     "swatch-0", "swatch-1", "swatch-2", "swatch-3", "swatch-4", "swatch-5",
@@ -263,7 +263,7 @@ pub fn view<'a>(
     };
     let mut toggle_btn = button(text(toggle_label).size(11).font(FONT_UI_MEDIUM))
         .padding(Padding::from([5, 10]))
-        .style(theme::secondary_button(!disabled));
+        .style(theme::nested_button(!disabled));
     if !disabled {
         toggle_btn = toggle_btn.on_press(ColorPickerEvent::ToggleExpanded);
     }
@@ -283,7 +283,7 @@ pub fn view<'a>(
     )
     .width(Fill)
     .padding(Padding::from([7, 10]))
-    .style(theme::card_container);
+    .style(theme::inspector_card_container);
 
     let mut picker_col = column![summary_row].spacing(8).width(Fill);
 
@@ -307,7 +307,7 @@ pub fn view<'a>(
             .font(FONT_MONO)
             .size(12)
             .padding(Padding::from([7, 10]))
-            .style(theme::hex_text_input(state.is_hex_valid()))
+            .style(theme::nested_text_input(state.is_hex_valid()))
             .width(Fill);
         if !disabled {
             hex_field = hex_field.on_input(ColorPickerEvent::HexChanged);
@@ -331,7 +331,7 @@ pub fn view<'a>(
         )
         .width(Fill)
         .padding(10)
-        .style(theme::card_container);
+        .style(theme::inspector_card_container);
 
         picker_col = picker_col.push(expanded_panel);
     }
@@ -477,12 +477,6 @@ impl canvas::Program<ColorPickerEvent> for SvSquareCanvas {
             .add_stop(1.0, Color::BLACK);
         frame.fill(&path, Gradient::Linear(val_grad));
 
-        // Border hairline
-        frame.stroke(
-            &path,
-            Stroke::default().with_color(AG_BORDER).with_width(1.0),
-        );
-
         // Crisp dual-ring reticle at (s, 1 - v)
         let cx = (self.hsv.s * rect.width).clamp(4.0, (rect.width - 4.0).max(4.0));
         let cy = ((1.0 - self.hsv.v) * rect.height).clamp(4.0, (rect.height - 4.0).max(4.0));
@@ -561,10 +555,6 @@ impl canvas::Program<ColorPickerEvent> for HueBarCanvas {
             .add_stop(5.0 / 6.0, HsvColor::hue_only_iced(300.0))
             .add_stop(1.0, HsvColor::hue_only_iced(0.0));
         frame.fill(&bar_path, Gradient::Linear(hue_grad));
-        frame.stroke(
-            &bar_path,
-            Stroke::default().with_color(AG_BORDER).with_width(1.0),
-        );
 
         let tx = ((self.hue / 360.0) * rect.width).clamp(4.0, (rect.width - 4.0).max(4.0));
         let thumb = Path::circle(Point::new(tx, rect.height * 0.5), 5.0);
