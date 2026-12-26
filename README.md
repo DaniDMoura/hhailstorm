@@ -4,6 +4,8 @@ Native Linux desktop configurator for the **Husky Hailstorm 65% ABNT2** mechanic
 
 Built in Rust with `iced 0.14`, single-binary embedded assets, and a strict compile-time + runtime wire opcode allowlist (`0x07`, `0x09`, `0x0A`, `0x0D`, `0x18`, `0x19`) based on live-verified hardware behavior.
 
+<img width="1920" height="1080" alt="image" src="assets/hhailstorm-demo.png" alt="hhailstorm GUI demonstration"/>
+
 ## Features
 
 - **Host-owned Profiles & shared Macro Library:** Unlimited named **Profiles** and reusable **Macros** stored atomically as versioned JSON under `$XDG_CONFIG_HOME/hhailstorm/`, with 50-step in-session **Draft** Undo/Redo.
