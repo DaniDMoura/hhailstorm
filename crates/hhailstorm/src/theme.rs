@@ -192,6 +192,19 @@ pub fn recessed_card_container(_theme: &Theme) -> container::Style {
     }
 }
 
+/// Level-3 borderless sub-card nested inside a `#08080A` card (`#131316` fill, `r=8`).
+pub fn nested_card_container(_theme: &Theme) -> container::Style {
+    container::Style {
+        background: Some(AG_CARD.into()),
+        border: Border {
+            color: Color::TRANSPARENT,
+            width: 0.0,
+            radius: 8.0.into(),
+        },
+        ..Default::default()
+    }
+}
+
 pub fn sidebar_menu_card(_theme: &Theme) -> container::Style {
     container::Style {
         background: Some(AG_CARD.into()),
@@ -276,10 +289,24 @@ pub fn recording_bar_container(_theme: &Theme) -> container::Style {
     }
 }
 
-pub fn danger_button(enabled: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
+/// Borderless recessed fill for the Macro Mouse Capture Box (idle, hovered, pressed).
+pub fn mouse_capture_fill(hovered: bool, pressed: bool) -> Color {
+    if pressed {
+        with_alpha(STATUS_WARN, 0.24)
+    } else if hovered {
+        with_alpha(STATUS_ERROR, 0.18)
+    } else {
+        AG_INPUT
+    }
+}
+
+fn tonal_danger_button(
+    disabled_bg: Color,
+    enabled: bool,
+) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_theme, status| {
         let bg = if !enabled {
-            with_alpha(AG_INPUT, 0.50)
+            with_alpha(disabled_bg, 0.50)
         } else if matches!(status, button::Status::Hovered | button::Status::Pressed) {
             with_alpha(STATUS_ERROR, 0.24)
         } else {
@@ -299,7 +326,18 @@ pub fn danger_button(enabled: bool) -> impl Fn(&Theme, button::Status) -> button
     }
 }
 
-pub fn capture_button(
+pub fn danger_button(enabled: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
+    tonal_danger_button(AG_INPUT, enabled)
+}
+
+/// Level-3 borderless danger button nested inside a `#08080A` card.
+pub fn nested_danger_button(enabled: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
+    tonal_danger_button(AG_ELEVATED, enabled)
+}
+
+fn tonal_capture_button(
+    idle_bg: Color,
+    disabled_bg: Color,
     capturing: bool,
     disabled: bool,
 ) -> impl Fn(&Theme, button::Status) -> button::Style {
@@ -307,11 +345,11 @@ pub fn capture_button(
         let bg = if capturing {
             with_alpha(BADGE_MEDIA, 0.18)
         } else if disabled {
-            with_alpha(AG_INPUT, 0.50)
+            with_alpha(disabled_bg, 0.50)
         } else if matches!(status, button::Status::Hovered | button::Status::Pressed) {
             AG_HOVER
         } else {
-            AG_INPUT
+            idle_bg
         };
         button::Style {
             background: Some(bg.into()),
@@ -331,6 +369,21 @@ pub fn capture_button(
             snap: true,
         }
     }
+}
+
+pub fn capture_button(
+    capturing: bool,
+    disabled: bool,
+) -> impl Fn(&Theme, button::Status) -> button::Style {
+    tonal_capture_button(AG_INPUT, AG_INPUT, capturing, disabled)
+}
+
+/// Level-3 borderless capture button nested inside a `#08080A` card (`#1A1B20` idle).
+pub fn nested_capture_button(
+    capturing: bool,
+    disabled: bool,
+) -> impl Fn(&Theme, button::Status) -> button::Style {
+    tonal_capture_button(AG_ELEVATED, AG_CARD, capturing, disabled)
 }
 pub fn divider_rule(_theme: &Theme) -> container::Style {
     container::Style {
@@ -363,7 +416,10 @@ pub fn nav_button(active: bool) -> impl Fn(&Theme, button::Status) -> button::St
     }
 }
 
-pub fn effect_tile_button(
+fn tonal_selectable_button(
+    rest: Color,
+    radius: f32,
+    unselected_text: Color,
     selected: bool,
     disabled: bool,
 ) -> impl Fn(&Theme, button::Status) -> button::Style {
@@ -371,11 +427,11 @@ pub fn effect_tile_button(
         let bg = if selected {
             AG_ELEVATED
         } else if disabled {
-            with_alpha(AG_INPUT, 0.50)
+            with_alpha(rest, 0.50)
         } else if matches!(status, button::Status::Hovered | button::Status::Pressed) {
             AG_HOVER
         } else {
-            AG_INPUT
+            rest
         };
         button::Style {
             background: Some(bg.into()),
@@ -384,12 +440,12 @@ pub fn effect_tile_button(
             } else if selected {
                 AG_TEXT
             } else {
-                Color::from_rgb(200.0 / 255.0, 202.0 / 255.0, 210.0 / 255.0)
+                unselected_text
             },
             border: Border {
                 color: Color::TRANSPARENT,
                 width: 0.0,
-                radius: 8.0.into(),
+                radius: radius.into(),
             },
             shadow: Shadow::default(),
             snap: true,
@@ -397,32 +453,46 @@ pub fn effect_tile_button(
     }
 }
 
+pub fn effect_tile_button(
+    selected: bool,
+    disabled: bool,
+) -> impl Fn(&Theme, button::Status) -> button::Style {
+    tonal_selectable_button(
+        AG_INPUT,
+        8.0,
+        Color::from_rgb(200.0 / 255.0, 202.0 / 255.0, 210.0 / 255.0),
+        selected,
+        disabled,
+    )
+}
+
+/// Level-3 borderless selectable row/tile nested inside a `#08080A` card (`#131316` / `#1A1B20`).
+pub fn nested_tile_button(
+    selected: bool,
+    disabled: bool,
+) -> impl Fn(&Theme, button::Status) -> button::Style {
+    tonal_selectable_button(
+        AG_CARD,
+        8.0,
+        Color::from_rgb(200.0 / 255.0, 202.0 / 255.0, 210.0 / 255.0),
+        selected,
+        disabled,
+    )
+}
+
 pub fn segmented_button(
     selected: bool,
     disabled: bool,
 ) -> impl Fn(&Theme, button::Status) -> button::Style {
-    move |_theme, status| {
-        let bg = if selected {
-            AG_ELEVATED
-        } else if disabled {
-            with_alpha(AG_INPUT, 0.50)
-        } else if matches!(status, button::Status::Hovered | button::Status::Pressed) {
-            AG_HOVER
-        } else {
-            AG_INPUT
-        };
-        button::Style {
-            background: Some(bg.into()),
-            text_color: if selected { AG_TEXT } else { AG_TEXT_MUTED },
-            border: Border {
-                color: Color::TRANSPARENT,
-                width: 0.0,
-                radius: 6.0.into(),
-            },
-            shadow: Shadow::default(),
-            snap: true,
-        }
-    }
+    tonal_selectable_button(AG_INPUT, 6.0, AG_TEXT_MUTED, selected, disabled)
+}
+
+/// Level-3 borderless segmented button nested inside a `#08080A` card (`#131316` / `#1A1B20`).
+pub fn nested_segmented_button(
+    selected: bool,
+    disabled: bool,
+) -> impl Fn(&Theme, button::Status) -> button::Style {
+    tonal_selectable_button(AG_CARD, 6.0, AG_TEXT_MUTED, selected, disabled)
 }
 
 pub fn swatch_button(
