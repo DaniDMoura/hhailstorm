@@ -44,8 +44,8 @@ use crate::profiles::{
 };
 use crate::settings::{self, GraphicsBackend, SettingsViewData};
 use crate::stage::{
-    KeyOverlay, StageCanvas, StageEvent, StageInteractionMode, StageSelection, empty_overlays,
-    per_key_preview_colors, preview_colors,
+    KeyOverlay, StageCanvas, StageEvent, StageInteractionMode, StagePhotoLayer, StageSelection,
+    empty_overlays, per_key_preview_colors, preview_colors,
 };
 use crate::stage_shader::StageShaderProgram;
 use crate::theme::{
@@ -2313,8 +2313,16 @@ impl App {
                 .width(Fill)
                 .height(Fill),
             Element::from(
-                Canvas::new(StageCanvas {
+                Canvas::new(StagePhotoLayer {
                     photo_handle: &self.photo_handle,
+                })
+                .width(Fill)
+                .height(Fill),
+            )
+            .map(Message::StageEvent),
+            Element::from(
+                Canvas::new(StageCanvas {
+                    photo_handle: None,
                     colors,
                     brightness,
                     mode: stage_mode,
