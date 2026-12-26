@@ -32,9 +32,6 @@ package() {
       "icons/hicolor/${size}x${size}/apps/io.github.danidmoura.hhailstorm.png" \
       "$pkgdir/usr/share/icons/hicolor/${size}x${size}/apps/io.github.danidmoura.hhailstorm.png"
   done
-  install -Dm644 \
-    icons/hicolor/scalable/apps/io.github.danidmoura.hhailstorm.svg \
-    "$pkgdir/usr/share/icons/hicolor/scalable/apps/io.github.danidmoura.hhailstorm.svg"
 
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
   install -Dm644 THIRD_PARTY_LICENSES.md "$pkgdir/usr/share/licenses/$pkgname/THIRD_PARTY_LICENSES.md"
