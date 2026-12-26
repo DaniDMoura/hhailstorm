@@ -16,7 +16,7 @@ conflicts=('hhailstorm-bin')
 install=hhailstorm.install
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
 # Update with `updpkgsums` when bumping pkgver for a tagged release.
-sha256sums=('SKIP')
+sha256sums=('e0d82a9276ee66c094d5e40eb0289f92c87d1d93b86d45bea1d8330262efe2d3')
 
 prepare() {
   cd "$srcdir/$pkgname-$pkgver"
