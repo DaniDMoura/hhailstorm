@@ -4,7 +4,7 @@ Native Linux desktop configurator for the **Husky Hailstorm 65% ABNT2** mechanic
 
 Built in Rust with `iced 0.14`, single-binary embedded assets, and a strict compile-time + runtime wire opcode allowlist (`0x07`, `0x09`, `0x0A`, `0x0D`, `0x18`, `0x19`) based on live-verified hardware behavior.
 
-<img width="1920" height="1080" alt="image" src="assets/hhailstorm-demo.png" alt="hhailstorm GUI demonstration"/>
+<img width="1920" height="1080" src="assets/hhailstorm-demo.png" alt="hhailstorm GUI demonstration"/>
 
 ## Features
 
@@ -28,27 +28,6 @@ Built in Rust with `iced 0.14`, single-binary embedded assets, and a strict comp
   ```
 
 ## Installation
-
-### Arch Linux (AUR)
-
-Install the prebuilt binary package (`hhailstorm-bin`) or build from source (`hhailstorm`). Both packages install `/usr/lib/udev/rules.d/69-husky-hailstorm.rules` automatically and reload `udev` when `/run/udev` exists.
-
-Using an AUR helper (e.g. `yay` or `paru`):
-
-```bash
-# Prebuilt release binary
-yay -S hhailstorm-bin
-
-# Or build from source
-yay -S hhailstorm
-```
-
-Or build manually from the packaging definitions in this repository:
-
-```bash
-cd packaging/arch/hhailstorm-bin   # or packaging/arch/hhailstorm
-makepkg -si
-```
 
 ### Manual Tarball Installation (Any Linux Distro)
 
@@ -80,6 +59,16 @@ sudo udevadm trigger --subsystem-match=hidraw
 ```
 
 > **Per-user install:** Replace `/usr/local/bin` and `/usr/local/share` with `~/.local/bin` and `~/.local/share`. The `udev` rule must still live in `/etc/udev/rules.d/`.
+
+### Arch Linux (Local `PKGBUILD` — AUR Coming Soon)
+
+Publishing to the AUR (`hhailstorm-bin` and `hhailstorm`) and packaging for additional distros are planned for a future release. In the meantime, Arch Linux users can build and install locally from the `PKGBUILD` definitions in this repository—both packages install `/usr/lib/udev/rules.d/69-husky-hailstorm.rules` automatically and reload `udev` when `/run/udev` exists:
+
+```bash
+# Prebuilt release binary (hhailstorm-bin) or build from source (hhailstorm)
+cd packaging/arch/hhailstorm-bin   # or packaging/arch/hhailstorm
+makepkg -si
+```
 
 ### Printing the `udev` Rule Directly
 
