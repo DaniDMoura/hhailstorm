@@ -2318,8 +2318,7 @@ impl App {
                 })
                 .width(Fill)
                 .height(Fill),
-            )
-            .map(Message::StageEvent),
+            ),
             Element::from(
                 Canvas::new(StageCanvas {
                     photo_handle: None,

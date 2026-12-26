@@ -662,6 +662,18 @@ pub struct StageCanvasState {
     interaction_key: RefCell<Option<StageInteractionCacheKey>>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct StagePhotoCacheKey {
+    size_bits: (u32, u32),
+    photo: image::Handle,
+}
+
+#[derive(Debug, Default)]
+pub struct StagePhotoLayerState {
+    cache: canvas::Cache,
+    key: RefCell<Option<StagePhotoCacheKey>>,
+}
+
 /// CPU (`tiny-skia`) backdrop + keyboard photograph placed in its own `stack!` layer
 /// beneath [`StageCanvas`]. Within a single renderer layer, `iced_tiny_skia` flushes
 /// `layer.images` after `layer.primitives`, so keeping the photo in a separate layer
@@ -670,26 +682,41 @@ pub struct StagePhotoLayer<'a> {
     pub photo_handle: &'a image::Handle,
 }
 
-impl canvas::Program<StageEvent> for StagePhotoLayer<'_> {
-    type State = ();
+impl<M> canvas::Program<M> for StagePhotoLayer<'_> {
+    type State = StagePhotoLayerState;
 
     fn draw(
         &self,
-        _state: &Self::State,
+        state: &Self::State,
         renderer: &iced::Renderer,
         _theme: &iced::Theme,
         bounds: Rectangle,
         _cursor: mouse::Cursor,
     ) -> Vec<Geometry> {
         if !matches!(renderer, iced::Renderer::Secondary(_)) {
+            if state.key.borrow().is_some() {
+                state.cache.clear();
+                *state.key.borrow_mut() = None;
+            }
             return Vec::new();
         }
         let size = bounds.size();
+        let key = StagePhotoCacheKey {
+            size_bits: (size.width.to_bits(), size.height.to_bits()),
+            photo: self.photo_handle.clone(),
+        };
+        {
+            let mut cached = state.key.borrow_mut();
+            if cached.as_ref() != Some(&key) {
+                state.cache.clear();
+                *cached = Some(key);
+            }
+        }
         let tf = StageTransform::fit(Rectangle::new(Point::ORIGIN, size));
-        let mut frame = Frame::new(renderer, size);
-        frame.fill_rectangle(Point::ORIGIN, size, AG_STAGE);
-        frame.draw_image(tf.photo_rect, self.photo_handle);
-        vec![frame.into_geometry()]
+        vec![state.cache.draw(renderer, size, |frame| {
+            frame.fill_rectangle(Point::ORIGIN, size, AG_STAGE);
+            frame.draw_image(tf.photo_rect, self.photo_handle);
+        })]
     }
 }
 
