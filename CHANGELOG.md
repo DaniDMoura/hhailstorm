@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-26
+
+### Changed
+
+- Replaced the `io.github.danidmoura.hhailstorm` `hicolor` desktop icon set (`32×32`–`512×512` PNG) with a rounded-squircle photo of the Husky Hailstorm 65% ABNT2 **Keyboard**, embedded the `128×128` icon into the native application window, and removed the legacy `scalable/*.svg` icon from packaging and manual install instructions.
+- Consolidated **Keyboard** **Sync State**, exclusive hardware write locking, and **Live Preview** tracking into a unified `KeyboardSync` state machine for consistent status reporting and preview reversion.
+
+### Fixed
+
+- Fixed washed-out `wgpu` colors on Vulkan/Wayland compositors (such as NVIDIA + Hyprland) by disabling `iced`'s `web-colors` feature so `iced_wgpu` selects an sRGB swapchain format instead of linear `Rgba16Float`.
+- Fixed sluggishness on the `tiny-skia` CPU fallback renderer by caching unchanged **Keyboard** stage layers (`base`, key badges, and interaction overlays) with `canvas::Cache`.
+- Fixed **Factory Reset** busy-state locking parity so window close requests, **Macro** capture shortcuts, zero-`Fn` retries, and editor controls are blocked consistently while a **Factory Reset** is in flight.
+- Explicitly release the per-user single-instance `flock` (`LOCK_UN`) on exit to prevent lock retention across child process launches.
+
 ## [0.1.0] - 2026-12-25
 
 ### Added
@@ -39,5 +53,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Prebuilt `x86_64-unknown-linux-gnu` release tarball (`.tar.gz` + `SHA256SUMS`) built on `ubuntu-22.04` for broad glibc compatibility, bundling the binary, `.desktop` entry and `hicolor` icons (`io.github.danidmoura.hhailstorm`), `69-husky-hailstorm.rules`, `LICENSE`, `THIRD_PARTY_LICENSES.md`, `CHANGELOG.md`, and `README.md`.
 - Arch Linux AUR packaging definitions (`packaging/arch/hhailstorm` and `packaging/arch/hhailstorm-bin`) with automatic `udev` rule installation and reload hooks.
 
-[Unreleased]: https://github.com/DaniDMoura/hhailstorm/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/DaniDMoura/hhailstorm/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/DaniDMoura/hhailstorm/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/DaniDMoura/hhailstorm/releases/tag/v0.1.0

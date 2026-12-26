@@ -53,7 +53,7 @@ makepkg -si
 Download the latest `hhailstorm-v<version>-x86_64-unknown-linux-gnu.tar.gz` and `SHA256SUMS` from [GitHub Releases](https://github.com/DaniDMoura/hhailstorm/releases). Tarballs are built on `ubuntu-22.04` for broad glibc compatibility and ship the self-contained binary, `.desktop` file, `hicolor` icons, `69-husky-hailstorm.rules`, `LICENSE`, `THIRD_PARTY_LICENSES.md`, `CHANGELOG.md`, and `README.md` (no `install.sh`).
 
 ```bash
-VERSION=v0.1.0
+VERSION=v0.1.1
 PKG="hhailstorm-${VERSION}-x86_64-unknown-linux-gnu"
 
 # 1. Verify checksum and extract
