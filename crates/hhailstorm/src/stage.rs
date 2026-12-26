@@ -14,8 +14,8 @@ use iced::{Color, Point, Rectangle, Size};
 
 use crate::color_picker::HsvColor;
 use crate::theme::{
-    AG_BORDER_STRONG, AG_CARD, AG_INPUT, AG_STAGE, AG_TEXT, AG_TEXT_MUTED, BADGE_COMBO,
-    BADGE_MEDIA, BADGE_MOUSE, FONT_MONO, STATUS_ERROR, STATUS_SYNCED, STATUS_WARN,
+    AG_CARD, AG_INPUT, AG_STAGE, AG_TEXT, AG_TEXT_MUTED, BADGE_COMBO, BADGE_MEDIA, BADGE_MOUSE,
+    FONT_MONO, STATUS_ERROR, STATUS_SYNCED, STATUS_WARN,
 };
 
 pub const PHOTO_WIDTH: f32 = 2080.0;
@@ -572,7 +572,7 @@ enum DragMode {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct StageBaseCacheKey {
     size_bits: (u32, u32),
-    photo: image::Handle,
+    photo: Option<image::Handle>,
     colors: [Option<[u32; 4]>; PHYSICAL_KEY_COUNT],
     brightness_bits: u32,
 }
@@ -597,13 +597,13 @@ const fn color_bits(c: Color) -> [u32; 4] {
 
 fn build_base_cache_key(
     size_bits: (u32, u32),
-    photo: &image::Handle,
+    photo: Option<&image::Handle>,
     colors: &[Option<Color>; PHYSICAL_KEY_COUNT],
     brightness: f32,
 ) -> StageBaseCacheKey {
     StageBaseCacheKey {
         size_bits,
-        photo: photo.clone(),
+        photo: photo.cloned(),
         colors: colors.map(|c| c.map(color_bits)),
         brightness_bits: brightness.to_bits(),
     }
@@ -662,8 +662,41 @@ pub struct StageCanvasState {
     interaction_key: RefCell<Option<StageInteractionCacheKey>>,
 }
 
-pub struct StageCanvas<'a> {
+/// CPU (`tiny-skia`) backdrop + keyboard photograph placed in its own `stack!` layer
+/// beneath [`StageCanvas`]. Within a single renderer layer, `iced_tiny_skia` flushes
+/// `layer.images` after `layer.primitives`, so keeping the photo in a separate layer
+/// prevents it from painting over LED glow, Variant A badges, FN lock chips, and outlines.
+pub struct StagePhotoLayer<'a> {
     pub photo_handle: &'a image::Handle,
+}
+
+impl canvas::Program<StageEvent> for StagePhotoLayer<'_> {
+    type State = ();
+
+    fn draw(
+        &self,
+        _state: &Self::State,
+        renderer: &iced::Renderer,
+        _theme: &iced::Theme,
+        bounds: Rectangle,
+        _cursor: mouse::Cursor,
+    ) -> Vec<Geometry> {
+        if !matches!(renderer, iced::Renderer::Secondary(_)) {
+            return Vec::new();
+        }
+        let size = bounds.size();
+        let tf = StageTransform::fit(Rectangle::new(Point::ORIGIN, size));
+        let mut frame = Frame::new(renderer, size);
+        frame.fill_rectangle(Point::ORIGIN, size, AG_STAGE);
+        frame.draw_image(tf.photo_rect, self.photo_handle);
+        vec![frame.into_geometry()]
+    }
+}
+
+pub struct StageCanvas<'a> {
+    /// Optional photo rendered inline on `tiny-skia` (pass `None` when [`StagePhotoLayer`]
+    /// already renders the photo in a lower `stack!` layer).
+    pub photo_handle: Option<&'a image::Handle>,
     pub colors: [Option<Color>; PHYSICAL_KEY_COUNT],
     pub brightness: f32,
     pub mode: StageInteractionMode,
@@ -883,8 +916,10 @@ impl canvas::Program<StageEvent> for StageCanvas<'_> {
                 }
             }
             geometries.push(state.base_cache.draw(renderer, size, |frame| {
-                frame.fill_rectangle(Point::ORIGIN, size, AG_STAGE);
-                frame.draw_image(tf.photo_rect, self.photo_handle);
+                if let Some(photo) = self.photo_handle {
+                    frame.fill_rectangle(Point::ORIGIN, size, AG_STAGE);
+                    frame.draw_image(tf.photo_rect, photo);
+                }
 
                 if self.brightness > 0.001 {
                     let stroke_w = (tf.photo_rect.width * 0.0055).clamp(2.5, 6.0);
@@ -1007,7 +1042,6 @@ fn draw_variant_a_badge(frame: &mut Frame, tf: &StageTransform, shape: KeyShape,
     let alpha_scale = if badge.dimmed { 0.55 } else { 1.0 };
 
     let obsidian_bg = with_alpha(AG_INPUT, 0.88 * alpha_scale);
-    let obsidian_border = with_alpha(AG_BORDER_STRONG, alpha_scale);
     let accent = with_alpha(badge.category.accent_color(), alpha_scale);
 
     let pad_x = (kr.width * 0.08).clamp(2.5, 6.0);
@@ -1022,12 +1056,6 @@ fn draw_variant_a_badge(frame: &mut Frame, tf: &StageTransform, shape: KeyShape,
     );
     let path = rounded_rect_path(pill, 4.0);
     frame.fill(&path, obsidian_bg);
-    frame.stroke(
-        &path,
-        Stroke::default()
-            .with_color(obsidian_border)
-            .with_width(1.0),
-    );
 
     // 2px left category accent bar inside pill
     let bar = Rectangle::new(
@@ -1068,12 +1096,6 @@ fn draw_fn_locked_chip(frame: &mut Frame, tf: &StageTransform, shape: KeyShape, 
     );
     let pill_path = rounded_rect_path(pill, 4.0);
     frame.fill(&pill_path, with_alpha(AG_CARD, 0.88));
-    frame.stroke(
-        &pill_path,
-        Stroke::default()
-            .with_color(with_alpha(AG_BORDER_STRONG, 0.9))
-            .with_width(1.0),
-    );
 
     let font_px = (pill.height * 0.58).clamp(7.5, 10.0);
     frame.fill_text(Text {
@@ -1190,11 +1212,11 @@ mod tests {
         let mut colors_b = colors_a;
         colors_b[PhysicalKey::W.index()] = Some(STATUS_SYNCED);
 
-        let base_a = build_base_cache_key(size_a, &photo, &colors_a, 0.75);
-        let base_a_same = build_base_cache_key(size_a, &photo, &colors_a, 0.75);
-        let base_color_changed = build_base_cache_key(size_a, &photo, &colors_b, 0.75);
-        let base_bright_changed = build_base_cache_key(size_a, &photo, &colors_a, 0.5);
-        let base_resized = build_base_cache_key(size_b, &photo, &colors_a, 0.75);
+        let base_a = build_base_cache_key(size_a, Some(&photo), &colors_a, 0.75);
+        let base_a_same = build_base_cache_key(size_a, Some(&photo), &colors_a, 0.75);
+        let base_color_changed = build_base_cache_key(size_a, Some(&photo), &colors_b, 0.75);
+        let base_bright_changed = build_base_cache_key(size_a, Some(&photo), &colors_a, 0.5);
+        let base_resized = build_base_cache_key(size_b, Some(&photo), &colors_a, 0.75);
 
         assert_eq!(base_a, base_a_same);
         assert_ne!(base_a, base_color_changed);

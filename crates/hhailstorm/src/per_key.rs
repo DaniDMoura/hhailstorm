@@ -199,7 +199,7 @@ pub fn view_inspector<'a>(
     // 4. Selection Card + Fill All ("Aplicar em Tudo")
     let mut fill_all_btn = button(text(s.per_key_fill_all).size(11).font(FONT_UI_MEDIUM))
         .padding(Padding::from([6, 10]))
-        .style(theme::secondary_button(!locked));
+        .style(theme::nested_button(!locked));
     if !locked {
         fill_all_btn = fill_all_btn.on_press(Message::FillAllPerKey);
     }
@@ -287,10 +287,14 @@ pub fn view_inspector<'a>(
     .spacing(14)
     .width(Fill);
 
-    column![header, scrollable(body).height(Fill), footer]
-        .spacing(14)
-        .height(Fill)
-        .into()
+    column![
+        header,
+        scrollable(body).height(Fill).style(theme::dark_scrollable),
+        footer
+    ]
+    .spacing(14)
+    .height(Fill)
+    .into()
 }
 
 /// Renders the 4 Screen 2 telemetry cards (`Seleção`, `Teclas Acesas`, `Cor Ativa`, `Ferramenta`).

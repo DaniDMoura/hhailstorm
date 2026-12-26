@@ -10,14 +10,15 @@ use hhailstorm_core::hid_keys::{
 };
 use hhailstorm_core::matrix::{PHYSICAL_KEY_COUNT, PHYSICAL_KEYS, PhysicalKey};
 use iced::widget::{button, column, container, row, scrollable, space, text, text_input};
-use iced::{Alignment, Element, Fill, Length, Padding};
+use iced::{Alignment, Border, Color, Element, Fill, Length, Padding, Shadow, Theme};
 use uuid::Uuid;
 
 pub use crate::hid_capture::iced_key_to_hid_usage;
 use crate::i18n::Strings;
 use crate::stage::{BadgeCategory, KeyBadge, KeyOverlay};
 use crate::theme::{
-    self, AG_TEXT, AG_TEXT_MUTED, FONT_MONO, FONT_UI, FONT_UI_MEDIUM, FONT_UI_SEMIBOLD, STATUS_WARN,
+    self, AG_CARD, AG_ELEVATED, AG_HOVER, AG_TEXT, AG_TEXT_MUTED, FONT_MONO, FONT_UI,
+    FONT_UI_MEDIUM, FONT_UI_SEMIBOLD, STATUS_WARN,
 };
 
 pub const KEY_SEARCH_INPUT_ID: &str = "kb-key-search";
@@ -871,7 +872,7 @@ fn view_key_combo_section<'a>(
             .size(12)
             .font(FONT_UI)
             .padding(Padding::from([7, 10]))
-            .style(theme::hex_text_input(true));
+            .style(theme::nested_text_input(true));
 
         let matches = search_hid_keys(&state.search_query);
         let mut results_col = column![].spacing(6).width(Fill);
@@ -904,7 +905,7 @@ fn view_key_combo_section<'a>(
                     )
                     .width(Fill)
                     .padding(Padding::from([5, 8]))
-                    .style(theme::effect_tile_button(selected, false))
+                    .style(nested_row_button(selected, false))
                     .on_press(KeyBindingsEvent::PickStandardUsage(entry.usage));
                     r = r.push(btn);
                 }
@@ -918,7 +919,9 @@ fn view_key_combo_section<'a>(
         let dropdown_well = container(
             column![
                 search_input,
-                scrollable(results_col).height(Length::Fixed(180.0)),
+                scrollable(results_col)
+                    .height(Length::Fixed(180.0))
+                    .style(theme::dark_scrollable),
             ]
             .spacing(8)
             .width(Fill),
@@ -1002,18 +1005,17 @@ fn view_key_combo_section<'a>(
 }
 
 fn view_fn_section<'a>(
-    binding: &KeyBinding,
+    _binding: &KeyBinding,
     active_layer: Layer,
     s: Strings,
     locked: bool,
 ) -> Element<'a, KeyBindingsEvent> {
-    let is_fn = matches!(binding, KeyBinding::Fn);
     let disabled = locked || active_layer == Layer::Fn;
 
     let mut btn = button(text(s.kb_fn_assign_cta).size(12).font(FONT_UI_MEDIUM))
         .width(Fill)
         .padding(Padding::from([9, 12]))
-        .style(theme::segmented_button(is_fn, disabled));
+        .style(theme::nested_button(!disabled));
     if !disabled {
         btn = btn.on_press(KeyBindingsEvent::AssignFn);
     }
@@ -1128,6 +1130,7 @@ fn view_macro_section<'a>(
             .style(theme::recessed_card_container),
         );
     } else {
+        let mut rows_col = column![].spacing(6).width(Fill);
         for m in macros.ordered() {
             let selected = matches!(binding, KeyBinding::Macro { macro_id } if *macro_id == m.id);
             let disabled = locked || !can_bind;
@@ -1147,13 +1150,48 @@ fn view_macro_section<'a>(
             )
             .width(Fill)
             .padding(Padding::from([8, 10]))
-            .style(theme::effect_tile_button(selected, disabled));
+            .style(nested_row_button(selected, disabled));
             if !disabled {
                 btn = btn.on_press(KeyBindingsEvent::PickMacro(m.id));
             }
-            col = col.push(btn);
+            rows_col = rows_col.push(btn);
         }
+        col = col.push(
+            container(rows_col)
+                .width(Fill)
+                .padding(8)
+                .style(theme::recessed_card_container),
+        );
     }
 
     col.into()
+}
+
+/// Level-3 borderless row/tile button nested inside a `#08080A` card (`#131316` rest, `#1A1B20` selected).
+fn nested_row_button(
+    selected: bool,
+    disabled: bool,
+) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |_theme, status| {
+        let bg = if selected {
+            AG_ELEVATED
+        } else if disabled {
+            Color { a: 0.50, ..AG_CARD }
+        } else if matches!(status, button::Status::Hovered | button::Status::Pressed) {
+            AG_HOVER
+        } else {
+            AG_CARD
+        };
+        button::Style {
+            background: Some(bg.into()),
+            text_color: if disabled { AG_TEXT_MUTED } else { AG_TEXT },
+            border: Border {
+                color: Color::TRANSPARENT,
+                width: 0.0,
+                radius: 6.0.into(),
+            },
+            shadow: Shadow::default(),
+            snap: true,
+        }
+    }
 }
