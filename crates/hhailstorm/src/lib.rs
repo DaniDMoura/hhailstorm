@@ -7,6 +7,7 @@ pub mod color_picker;
 pub mod hid_capture;
 pub mod i18n;
 pub mod key_bindings;
+pub mod keyboard_sync;
 pub mod macros;
 pub mod per_key;
 pub mod platform;

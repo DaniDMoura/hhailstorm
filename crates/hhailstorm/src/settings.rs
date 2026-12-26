@@ -10,9 +10,10 @@ use hhailstorm_hid::transport::{HardwareConnection, udev_setup_command};
 use iced::widget::{Id, button, column, container, row, scrollable, space, text, toggler};
 use iced::{Alignment, Element, Fill, Length, Padding};
 
-use crate::app::{Message, status_pill, telemetry_card};
+use crate::app::{Message, telemetry_card};
 use crate::assets::{APP_REPOSITORY, APP_VERSION};
 use crate::i18n::Strings;
+use crate::keyboard_sync::status_pill;
 use crate::theme::{
     self, AG_TEXT, AG_TEXT_MUTED, FONT_MONO, FONT_UI, FONT_UI_MEDIUM, FONT_UI_SEMIBOLD,
     STATUS_ERROR, STATUS_SYNCED, STATUS_WARN,

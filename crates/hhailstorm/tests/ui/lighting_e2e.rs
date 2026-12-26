@@ -1,4 +1,4 @@
-use hhailstorm::app::{App, Message, Screen, Shortcut, StatusPillKind, status_pill};
+use hhailstorm::app::{App, Message, Screen, Shortcut};
 use hhailstorm::color_picker::{ColorPickerEvent, HEX_INPUT_ID};
 use hhailstorm::stage::StageEvent;
 use hhailstorm_core::domain::{
@@ -7,44 +7,12 @@ use hhailstorm_core::domain::{
 use hhailstorm_core::protocol::{LAYER_TOTAL_PACKETS, MACRO_TOTAL_PACKETS, Opcode};
 use hhailstorm_core::storage::ProfileStore;
 use hhailstorm_hid::mock::{MockHidTransport, MockHotplug, NoopClock};
-use hhailstorm_hid::transport::{HardwareConnection, UdevDiagnostic};
+use hhailstorm_hid::transport::HardwareConnection;
 use hhailstorm_hid::worker::{HardwareEvent, HardwareWorker};
 use iced_test::selector::id as widget_id;
 use tempfile::TempDir;
 
 use super::common::{click_and_apply, click_id_and_apply, pump_until, simulator_for};
-
-#[test]
-fn status_pill_enforces_strict_five_state_precedence() {
-    assert_eq!(
-        status_pill(&HardwareConnection::Disconnected, SyncState::Synced),
-        StatusPillKind::Disconnected
-    );
-    assert_eq!(
-        status_pill(
-            &HardwareConnection::PermissionDenied(UdevDiagnostic::new("/dev/hidraw6")),
-            SyncState::Synced
-        ),
-        StatusPillKind::PermissionDenied
-    );
-    let mock = MockHidTransport::connected_hailstorm("/dev/hidraw6");
-    let mut session = hhailstorm_hid::session::KeyboardSession::new(mock, NoopClock::new(0));
-    let info = session.probe().unwrap();
-    let connected = HardwareConnection::Connected(info);
-
-    assert_eq!(
-        status_pill(&connected, SyncState::Unknown),
-        StatusPillKind::Unknown
-    );
-    assert_eq!(
-        status_pill(&connected, SyncState::OutOfSync),
-        StatusPillKind::OutOfSync
-    );
-    assert_eq!(
-        status_pill(&connected, SyncState::Synced),
-        StatusPillKind::Synced
-    );
-}
 
 #[test]
 fn headless_e2e_launch_edit_discard_save_and_apply_lighting() {
