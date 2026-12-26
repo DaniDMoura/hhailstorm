@@ -16,7 +16,9 @@ Default five-label vocabulary (`needs-triage`, `needs-info`, `ready-for-agent`, 
 
 ### Parallel worktrees & sandbox
 
-When another session is active in this repo, isolate your branch under `.worktrees/<issue>` so `HEAD` and Cargo locks stay separate. Run `gh` and mutating `git` (`fetch`/`merge`/`commit`/`push`) outside the sandbox everywhere; read-only `git` (`status`/`diff`/`log`) only needs the bypass inside `.worktrees/*` (where `.git` points outside the worktree), and export `git diff --merge-base <ref>` to a scratch file before spawning read-only review subagents.
+- **Worktrees:** Check `git status --porcelain` and `git worktree list` before editing; if unrelated dirty/untracked files exist or another session is active, isolate work under `.worktrees/<slug>` so `HEAD`, Cargo locks, and `./scripts/check.sh` stay clean.
+- **Sandbox:** Run `gh` and mutating `git` (`fetch`/`merge`/`add`/`commit`/`push`/`worktree`) outside the sandbox on the first try everywhere; read-only `git` (`status`/`diff`/`log`) only needs the bypass inside `.worktrees/*` (where `.git` points outside the worktree).
+- **Review diffs:** Pass small committed diffs (`git diff <base>..HEAD`) inline to read-only review subagents, or export large diffs to `/tmp/<name>.diff` (parent `brain/*/scratch/` is not mounted in subagent sandboxes).
 
 ### Verification
 

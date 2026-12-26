@@ -2,7 +2,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use hhailstorm::assets::{APP_ID, APP_VERSION};
+use hhailstorm::assets::{APP_ICON_PNG, APP_ID, APP_VERSION, window_icon};
 use hhailstorm::platform::SingleInstanceLock;
 use hhailstorm_hid::transport::{UDEV_RULE, UDEV_RULE_FILENAME};
 use image::{GenericImageView, ImageFormat};
@@ -111,11 +111,53 @@ fn hicolor_icons_exist_and_decode_to_exact_dimensions() {
         );
     }
 
-    let svg_path = hicolor.join("scalable/apps").join(format!("{APP_ID}.svg"));
-    let svg = fs::read_to_string(&svg_path)
-        .unwrap_or_else(|e| panic!("failed to read {}: {e}", svg_path.display()));
-    assert!(!svg.trim().is_empty(), "scalable SVG must be non-empty");
-    assert!(svg.contains("<svg"), "scalable SVG must contain <svg>");
+    let scalable_dir = hicolor.join("scalable");
+    assert!(
+        !scalable_dir.exists(),
+        "raster-only hicolor theme must not ship legacy scalable SVG directory at {}",
+        scalable_dir.display()
+    );
+}
+
+#[test]
+fn embedded_window_icon_matches_128_hicolor_png_and_decodes() {
+    let icon_path = repo_root()
+        .join("packaging/linux/icons/hicolor/128x128/apps")
+        .join(format!("{APP_ID}.png"));
+    let disk_bytes = fs::read(&icon_path)
+        .unwrap_or_else(|e| panic!("failed to read {}: {e}", icon_path.display()));
+
+    assert_eq!(
+        APP_ICON_PNG,
+        disk_bytes,
+        "APP_ICON_PNG must match {}",
+        icon_path.display()
+    );
+    window_icon().expect("embedded 128x128 PNG window icon must decode");
+}
+
+#[test]
+fn readme_manual_install_matches_hicolor_png_only_contract() {
+    let readme_path = repo_root().join("README.md");
+    let readme = fs::read_to_string(&readme_path)
+        .unwrap_or_else(|e| panic!("failed to read {}: {e}", readme_path.display()));
+
+    for required in [
+        "for size in 32 48 64 128 256 512; do",
+        &format!("icons/hicolor/${{size}}x${{size}}/apps/{APP_ID}.png"),
+        "gtk-update-icon-cache",
+    ] {
+        assert!(
+            readme.contains(required),
+            "{} missing `{required}`",
+            readme_path.display()
+        );
+    }
+    assert!(
+        !readme.contains("scalable/") && !readme.contains(".svg"),
+        "{} must not reference legacy scalable SVG icons",
+        readme_path.display()
+    );
 }
 
 #[test]
@@ -169,6 +211,11 @@ fn arch_aur_packaging_files_match_install_and_udev_contracts() {
                 pkgbuild_path.display()
             );
         }
+        assert!(
+            !pkgbuild.contains("scalable/") && !pkgbuild.contains(".svg"),
+            "{} must not reference legacy scalable SVG icons",
+            pkgbuild_path.display()
+        );
     }
 }
 

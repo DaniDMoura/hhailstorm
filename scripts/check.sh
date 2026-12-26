@@ -5,7 +5,13 @@ if [ "${CI:-}" != "true" ]; then
     export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-2}"
 fi
 
-if grep -rn --exclude-dir=ui "iced_test" crates/hhailstorm/tests/; then
+if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    iced_test_hits="$(git grep -n "iced_test" -- crates/hhailstorm/tests/ ':!crates/hhailstorm/tests/ui/' || true)"
+else
+    iced_test_hits="$(grep -rn --exclude-dir=ui "iced_test" crates/hhailstorm/tests/ || true)"
+fi
+if [ -n "$iced_test_hits" ]; then
+    echo "$iced_test_hits"
     echo "error: add iced_test::Simulator suites as submodules under crates/hhailstorm/tests/ui/" >&2
     exit 1
 fi

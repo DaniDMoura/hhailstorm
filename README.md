@@ -69,8 +69,6 @@ for size in 32 48 64 128 256 512; do
   sudo install -Dm644 "icons/hicolor/${size}x${size}/apps/io.github.danidmoura.hhailstorm.png" \
     "/usr/local/share/icons/hicolor/${size}x${size}/apps/io.github.danidmoura.hhailstorm.png"
 done
-sudo install -Dm644 icons/hicolor/scalable/apps/io.github.danidmoura.hhailstorm.svg \
-  /usr/local/share/icons/hicolor/scalable/apps/io.github.danidmoura.hhailstorm.svg
 sudo gtk-update-icon-cache -q -t -f /usr/local/share/icons/hicolor 2>/dev/null || true
 
 # 3. Install udev rule for non-root /dev/hidraw* access
