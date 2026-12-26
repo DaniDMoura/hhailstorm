@@ -453,12 +453,13 @@ fn simulator_stage_canvas_supports_paint_drag_and_right_drag_erase_callbacks() {
 
 #[test]
 fn wgpu_gamma_correction_is_enabled_to_avoid_linear_fp16_swapchain_washout() {
-    const {
-        assert!(
-            iced::advanced::graphics::color::GAMMA_CORRECTION,
-            "iced `web-colors` must stay disabled so iced_wgpu selects an sRGB swapchain instead of linear Rgba16Float (EXTENDED_SRGB_LINEAR_EXT) on Wayland Vulkan"
-        );
-    }
+    // Rust 1.88 Clippy flags `assert!(CONST)` even inside const items, while
+    // Rust 1.99 Clippy accepts `const { assert!(...) }`.
+    #[allow(clippy::assertions_on_constants)]
+    const _: () = assert!(
+        iced::advanced::graphics::color::GAMMA_CORRECTION,
+        "iced `web-colors` must stay disabled so iced_wgpu selects an sRGB swapchain instead of linear Rgba16Float (EXTENDED_SRGB_LINEAR_EXT) on Wayland Vulkan"
+    );
 }
 
 #[test]
