@@ -450,3 +450,62 @@ fn simulator_stage_canvas_supports_paint_drag_and_right_drag_erase_callbacks() {
     }));
     assert!(eye_events.contains(&StageEvent::BackgroundClicked));
 }
+
+#[test]
+fn wgpu_gamma_correction_is_enabled_to_avoid_linear_fp16_swapchain_washout() {
+    // Rust 1.88 Clippy flags `assert!(CONST)` even inside const items, while
+    // Rust 1.99 Clippy accepts `const { assert!(...) }`.
+    #[allow(clippy::assertions_on_constants)]
+    const _: () = assert!(
+        iced::advanced::graphics::color::GAMMA_CORRECTION,
+        "iced `web-colors` must stay disabled so iced_wgpu selects an sRGB swapchain instead of linear Rgba16Float (EXTENDED_SRGB_LINEAR_EXT) on Wayland Vulkan"
+    );
+}
+
+#[test]
+fn stage_canvas_cached_redraw_matches_initial_snapshot_on_tiny_skia() {
+    let photo = image::Handle::from_bytes(STAGE_PHOTO_PNG);
+    let mut overlays = std::array::from_fn(|_| KeyOverlay::None);
+    overlays[PhysicalKey::CapsLock.index()] = KeyOverlay::Badge(KeyBadge {
+        category: BadgeCategory::Fn,
+        short_label: "FN".to_string(),
+        dimmed: false,
+    });
+    let mut selection = StageSelection::new();
+    selection.click(PhysicalKey::W, false);
+    let colors = [Some(Color::from_rgb8(0x38, 0xBD, 0xF8)); PHYSICAL_KEY_COUNT];
+    let size = Size::new(800.0, 500.0);
+    let theme = hhailstorm::theme::hailstorm_theme();
+
+    let mut ui = Simulator::with_size(
+        test_settings(),
+        size,
+        Canvas::new(StageCanvas {
+            photo_handle: &photo,
+            colors,
+            brightness: 0.75,
+            mode: StageInteractionMode::Select,
+            hovered: Some(PhysicalKey::A),
+            selected: selection.keys(),
+            overlays: &overlays,
+        })
+        .width(Fill)
+        .height(Fill),
+    );
+
+    let dir = tempfile::TempDir::new().expect("temp dir");
+    let snap_path = dir.path().join("stage_cached.png");
+    let first = ui.snapshot(&theme).expect("initial snapshot");
+    assert!(
+        first
+            .matches_image(&snap_path)
+            .expect("save initial snapshot")
+    );
+    let second = ui.snapshot(&theme).expect("cached redraw snapshot");
+    assert!(
+        second
+            .matches_image(&snap_path)
+            .expect("compare cached snapshot"),
+        "cached redraw snapshot must match initial snapshot identically"
+    );
+}

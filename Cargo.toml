@@ -23,7 +23,19 @@ all = { level = "warn", priority = -1 }
 [workspace.dependencies]
 bytemuck = { version = "1", features = ["derive"] }
 hidapi = { version = "2.6", default-features = false, features = ["linux-native"] }
-iced = { version = "0.14.0", features = ["tokio", "canvas", "image", "wgpu", "tiny-skia", "advanced"] }
+iced = { version = "0.14.0", default-features = false, features = [
+    "wgpu",
+    "tiny-skia",
+    "crisp",
+    "thread-pool",
+    "linux-theme-detection",
+    "x11",
+    "wayland",
+    "tokio",
+    "canvas",
+    "image",
+    "advanced",
+] }
 iced_test = "0.14.0"
 image = { version = "0.25", default-features = false, features = ["png"] }
 libc = "0.2"
