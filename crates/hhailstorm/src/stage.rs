@@ -1,7 +1,7 @@
 //! Normalized (`0.0..=1.0`) 69-key ABNT2 photo-overlay stage geometry, reusable Variant A
 //! interactive overlay canvas, and automatic `tiny-skia` CPU fallback renderer.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
 
 use hhailstorm_core::domain::{Lighting, LightingEffect, PerKeyMap, RgbColor};
@@ -569,6 +569,84 @@ enum DragMode {
     Erase,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct StageBaseCacheKey {
+    size_bits: (u32, u32),
+    photo: image::Handle,
+    colors: [Option<[u32; 4]>; PHYSICAL_KEY_COUNT],
+    brightness_bits: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct StageBadgesCacheKey {
+    size_bits: (u32, u32),
+    overlays: Vec<(usize, KeyOverlay)>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct StageInteractionCacheKey {
+    size_bits: (u32, u32),
+    selected: Vec<PhysicalKey>,
+    active_hover: Option<PhysicalKey>,
+    is_dragging: bool,
+}
+
+const fn color_bits(c: Color) -> [u32; 4] {
+    [c.r.to_bits(), c.g.to_bits(), c.b.to_bits(), c.a.to_bits()]
+}
+
+fn build_base_cache_key(
+    size_bits: (u32, u32),
+    photo: &image::Handle,
+    colors: &[Option<Color>; PHYSICAL_KEY_COUNT],
+    brightness: f32,
+) -> StageBaseCacheKey {
+    StageBaseCacheKey {
+        size_bits,
+        photo: photo.clone(),
+        colors: colors.map(|c| c.map(color_bits)),
+        brightness_bits: brightness.to_bits(),
+    }
+}
+
+fn build_badges_cache_key(
+    size_bits: (u32, u32),
+    overlays: &[KeyOverlay; PHYSICAL_KEY_COUNT],
+) -> Option<StageBadgesCacheKey> {
+    let sparse: Vec<(usize, KeyOverlay)> = overlays
+        .iter()
+        .enumerate()
+        .filter(|(_, o)| !matches!(o, KeyOverlay::None))
+        .map(|(idx, o)| (idx, o.clone()))
+        .collect();
+    if sparse.is_empty() {
+        None
+    } else {
+        Some(StageBadgesCacheKey {
+            size_bits,
+            overlays: sparse,
+        })
+    }
+}
+
+fn build_interaction_cache_key(
+    size_bits: (u32, u32),
+    selected: &BTreeSet<PhysicalKey>,
+    active_hover: Option<PhysicalKey>,
+    is_dragging: bool,
+) -> Option<StageInteractionCacheKey> {
+    if selected.is_empty() && active_hover.is_none() {
+        None
+    } else {
+        Some(StageInteractionCacheKey {
+            size_bits,
+            selected: selected.iter().copied().collect(),
+            active_hover,
+            is_dragging,
+        })
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct StageCanvasState {
     active_drag: Option<(DragMode, PhysicalKey)>,
@@ -576,6 +654,12 @@ pub struct StageCanvasState {
     shift_held: bool,
     observed_is_tiny_skia: Cell<Option<bool>>,
     reported_is_tiny_skia: Option<bool>,
+    base_cache: canvas::Cache,
+    base_key: RefCell<Option<StageBaseCacheKey>>,
+    badges_cache: canvas::Cache,
+    badges_key: RefCell<Option<StageBadgesCacheKey>>,
+    interaction_cache: canvas::Cache,
+    interaction_key: RefCell<Option<StageInteractionCacheKey>>,
 }
 
 pub struct StageCanvas<'a> {
@@ -779,88 +863,138 @@ impl canvas::Program<StageEvent> for StageCanvas<'_> {
         bounds: Rectangle,
         _cursor: mouse::Cursor,
     ) -> Vec<Geometry> {
-        let mut frame = Frame::new(renderer, bounds.size());
-        let local_bounds = Rectangle::new(Point::ORIGIN, bounds.size());
+        let size = bounds.size();
+        let size_bits = (size.width.to_bits(), size.height.to_bits());
+        let local_bounds = Rectangle::new(Point::ORIGIN, size);
         let tf = StageTransform::fit(local_bounds);
+        let mut geometries = Vec::with_capacity(3);
 
         // 1. Automatic tiny-skia CPU fallback when `Renderer::Secondary` is active.
         let is_tiny_skia = matches!(renderer, iced::Renderer::Secondary(_));
         state.observed_is_tiny_skia.set(Some(is_tiny_skia));
         if is_tiny_skia {
-            frame.fill_rectangle(Point::ORIGIN, bounds.size(), AG_STAGE);
-            frame.draw_image(tf.photo_rect, self.photo_handle);
-
-            if self.brightness > 0.001 {
-                let stroke_w = (tf.photo_rect.width * 0.0055).clamp(2.5, 6.0);
-                for (idx, shape) in KEY_SHAPES.iter().enumerate() {
-                    if let Some(c) = self.colors[idx] {
-                        let path = key_path(&tf, *shape);
-                        frame.stroke(
-                            &path,
-                            Stroke::default()
-                                .with_color(Color {
-                                    a: 0.42 * self.brightness,
-                                    ..c
-                                })
-                                .with_width(stroke_w),
-                        );
-                        frame.fill(
-                            &path,
-                            Color {
-                                a: 0.24 * self.brightness,
-                                ..c
-                            },
-                        );
-                    }
+            let key =
+                build_base_cache_key(size_bits, self.photo_handle, &self.colors, self.brightness);
+            {
+                let mut cached = state.base_key.borrow_mut();
+                if cached.as_ref() != Some(&key) {
+                    state.base_cache.clear();
+                    *cached = Some(key);
                 }
             }
+            geometries.push(state.base_cache.draw(renderer, size, |frame| {
+                frame.fill_rectangle(Point::ORIGIN, size, AG_STAGE);
+                frame.draw_image(tf.photo_rect, self.photo_handle);
+
+                if self.brightness > 0.001 {
+                    let stroke_w = (tf.photo_rect.width * 0.0055).clamp(2.5, 6.0);
+                    for (idx, shape) in KEY_SHAPES.iter().enumerate() {
+                        if let Some(c) = self.colors[idx] {
+                            let path = key_path(&tf, *shape);
+                            frame.stroke(
+                                &path,
+                                Stroke::default()
+                                    .with_color(Color {
+                                        a: 0.42 * self.brightness,
+                                        ..c
+                                    })
+                                    .with_width(stroke_w),
+                            );
+                            frame.fill(
+                                &path,
+                                Color {
+                                    a: 0.24 * self.brightness,
+                                    ..c
+                                },
+                            );
+                        }
+                    }
+                }
+            }));
+        } else if state.base_key.borrow().is_some() {
+            state.base_cache.clear();
+            *state.base_key.borrow_mut() = None;
         }
 
         // 2. Variant A lower-half obsidian pills & dimmed FN lock chips (drawn on both wgpu & tiny-skia)
-        for (idx, overlay) in self.overlays.iter().enumerate() {
-            let shape = KEY_SHAPES[idx];
-            match overlay {
-                KeyOverlay::None => {}
-                KeyOverlay::Badge(badge) => draw_variant_a_badge(&mut frame, &tf, shape, badge),
-                KeyOverlay::LockedFn { legend } => {
-                    draw_fn_locked_chip(&mut frame, &tf, shape, legend);
+        if let Some(key) = build_badges_cache_key(size_bits, self.overlays) {
+            {
+                let mut cached = state.badges_key.borrow_mut();
+                if cached.as_ref() != Some(&key) {
+                    state.badges_cache.clear();
+                    *cached = Some(key);
                 }
             }
+            geometries.push(state.badges_cache.draw(renderer, size, |frame| {
+                for (idx, overlay) in self.overlays.iter().enumerate() {
+                    let shape = KEY_SHAPES[idx];
+                    match overlay {
+                        KeyOverlay::None => {}
+                        KeyOverlay::Badge(badge) => {
+                            draw_variant_a_badge(frame, &tf, shape, badge);
+                        }
+                        KeyOverlay::LockedFn { legend } => {
+                            draw_fn_locked_chip(frame, &tf, shape, legend);
+                        }
+                    }
+                }
+            }));
+        } else if state.badges_key.borrow().is_some() {
+            state.badges_cache.clear();
+            *state.badges_key.borrow_mut() = None;
         }
 
-        // 3. Variant A selection outlines
-        for &key in self.selected {
-            draw_selection(&mut frame, &tf, key_shape(key));
-        }
-
-        // 4. Hover outline (for interactive Select / PaintDrag / Eyedropper modes)
+        // 3. Variant A selection and hover outlines
         let is_dragging = matches!(
             self.mode,
             StageInteractionMode::PaintDrag | StageInteractionMode::Eyedropper
         ) && state.active_drag.is_some();
-        let active_hover = if is_dragging {
-            state.active_drag.map(|(_, k)| k).or(self.hovered)
-        } else {
-            self.hovered
-        };
-        if matches!(
+        let active_hover = if matches!(
             self.mode,
             StageInteractionMode::Select
                 | StageInteractionMode::PaintDrag
                 | StageInteractionMode::Eyedropper
-        ) && let Some(hov_key) = active_hover
+        ) {
+            if is_dragging {
+                state.active_drag.map(|(_, k)| k).or(self.hovered)
+            } else {
+                self.hovered
+            }
+        } else {
+            None
+        };
+
+        if let Some(key) =
+            build_interaction_cache_key(size_bits, self.selected, active_hover, is_dragging)
         {
-            let already_selected = self.selected.contains(&hov_key);
-            draw_hover(
-                &mut frame,
-                &tf,
-                key_shape(hov_key),
-                already_selected,
-                is_dragging,
-            );
+            {
+                let mut cached = state.interaction_key.borrow_mut();
+                if cached.as_ref() != Some(&key) {
+                    state.interaction_cache.clear();
+                    *cached = Some(key);
+                }
+            }
+            geometries.push(state.interaction_cache.draw(renderer, size, |frame| {
+                for &sel_key in self.selected {
+                    draw_selection(frame, &tf, key_shape(sel_key));
+                }
+                if let Some(hov_key) = active_hover {
+                    let already_selected = self.selected.contains(&hov_key);
+                    draw_hover(
+                        frame,
+                        &tf,
+                        key_shape(hov_key),
+                        already_selected,
+                        is_dragging,
+                    );
+                }
+            }));
+        } else if state.interaction_key.borrow().is_some() {
+            state.interaction_cache.clear();
+            *state.interaction_key.borrow_mut() = None;
         }
 
-        vec![frame.into_geometry()]
+        geometries
     }
 }
 
@@ -1039,4 +1173,64 @@ pub(crate) fn rounded_rect_path(r: Rectangle, radius: f32) -> Path {
         b.quadratic_curve_to(Point::new(r.x, r.y), Point::new(r.x + rad, r.y));
         b.close();
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::assets::STAGE_PHOTO_PNG;
+
+    #[test]
+    fn stage_cache_keys_isolate_base_badges_and_interaction_layers() {
+        let photo = image::Handle::from_bytes(STAGE_PHOTO_PNG);
+        let size_a = (800.0f32.to_bits(), 600.0f32.to_bits());
+        let size_b = (1000.0f32.to_bits(), 600.0f32.to_bits());
+        let mut colors_a = [None; PHYSICAL_KEY_COUNT];
+        colors_a[PhysicalKey::W.index()] = Some(BADGE_MEDIA);
+        let mut colors_b = colors_a;
+        colors_b[PhysicalKey::W.index()] = Some(STATUS_SYNCED);
+
+        let base_a = build_base_cache_key(size_a, &photo, &colors_a, 0.75);
+        let base_a_same = build_base_cache_key(size_a, &photo, &colors_a, 0.75);
+        let base_color_changed = build_base_cache_key(size_a, &photo, &colors_b, 0.75);
+        let base_bright_changed = build_base_cache_key(size_a, &photo, &colors_a, 0.5);
+        let base_resized = build_base_cache_key(size_b, &photo, &colors_a, 0.75);
+
+        assert_eq!(base_a, base_a_same);
+        assert_ne!(base_a, base_color_changed);
+        assert_ne!(base_a, base_bright_changed);
+        assert_ne!(base_a, base_resized);
+
+        let empty = empty_overlays();
+        assert_eq!(build_badges_cache_key(size_a, &empty), None);
+
+        let mut overlays = empty_overlays();
+        overlays[PhysicalKey::CapsLock.index()] = KeyOverlay::Badge(KeyBadge {
+            category: BadgeCategory::Fn,
+            short_label: "FN".to_string(),
+            dimmed: false,
+        });
+        let badges_a = build_badges_cache_key(size_a, &overlays).unwrap();
+        let badges_resized = build_badges_cache_key(size_b, &overlays).unwrap();
+        assert_ne!(badges_a, badges_resized);
+
+        let sel_empty = BTreeSet::new();
+        assert_eq!(
+            build_interaction_cache_key(size_a, &sel_empty, None, false),
+            None
+        );
+
+        let mut sel = BTreeSet::new();
+        sel.insert(PhysicalKey::W);
+        let inter_a = build_interaction_cache_key(size_a, &sel, None, false).unwrap();
+        let inter_hover =
+            build_interaction_cache_key(size_a, &sel, Some(PhysicalKey::A), false).unwrap();
+        let inter_drag =
+            build_interaction_cache_key(size_a, &sel, Some(PhysicalKey::A), true).unwrap();
+        let inter_resized = build_interaction_cache_key(size_b, &sel, None, false).unwrap();
+
+        assert_ne!(inter_a, inter_hover);
+        assert_ne!(inter_hover, inter_drag);
+        assert_ne!(inter_a, inter_resized);
+    }
 }
