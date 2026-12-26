@@ -4,7 +4,7 @@ use hhailstorm::keyboard_sync::{
 };
 use hhailstorm_core::domain::{
     KeyBinding, Layer, LightingEffect, Macro, MacroEvent, MacroLibrary, PlaybackMode, Profile,
-    SyncState,
+    RgbColor, SyncState,
 };
 use hhailstorm_core::matrix::PhysicalKey;
 use hhailstorm_core::protocol::{EffectsCapabilities, FirmwareInfo};
@@ -234,6 +234,26 @@ fn derived_sync_state_tracks_edits_reverts_macros_and_synced_profile_id() {
         sync.synced_profile_id(&other, &stored, &macros),
         Some(applied.id)
     );
+
+    // Per-Key Map edit -> OutOfSync; reverting restores Synced
+    let mut dirty_per_key = applied.clone();
+    dirty_per_key
+        .lighting
+        .per_key
+        .set(PhysicalKey::W, RgbColor::new(0xFF, 0x00, 0x80));
+    assert_eq!(
+        sync.sync_state(&dirty_per_key, &macros),
+        SyncState::OutOfSync
+    );
+    assert_eq!(
+        sync.synced_profile_id(&dirty_per_key, &stored, &macros),
+        None
+    );
+    dirty_per_key
+        .lighting
+        .per_key
+        .set(PhysicalKey::W, RgbColor::BLACK);
+    assert_eq!(sync.sync_state(&dirty_per_key, &macros), SyncState::Synced);
 
     // Base Layer edit -> OutOfSync; reverting restores Synced
     let mut dirty_base = applied.clone();

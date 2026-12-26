@@ -32,8 +32,7 @@ use crate::key_bindings::{
     self, KeyBindingsEvent, KeyBindingsState, binding_summary, build_stage_overlays,
     iced_key_to_hid_usage,
 };
-use crate::keyboard_sync::{ApplyStrategy, FailedHardwareOp, KeyboardSync};
-pub use crate::keyboard_sync::{StatusPillKind, status_pill};
+use crate::keyboard_sync::{ApplyStrategy, FailedHardwareOp, KeyboardSync, StatusPillKind};
 use crate::macros::{
     self, MacrosEffect, MacrosEvent, MacrosState, build_macro_stage_overlays,
     format_triggers_summary, next_duplicate_name,
@@ -425,14 +424,8 @@ impl App {
     }
 
     fn open_modal(&mut self, modal: ActiveModal) {
-        self.key_bindings.collapse_popups();
-        self.key_bindings.set_hovered(None);
-        self.stage_hovered = None;
-        self.reset_drag_coalescing();
-        self.macros.stop_interactive_modes();
-        self.profiles_ui.close_transient();
         self.active_modal = Some(modal);
-        self.refresh_stage_state();
+        self.reset_transient_hardware_ui();
     }
 
     fn is_macro_dirty(&self) -> bool {

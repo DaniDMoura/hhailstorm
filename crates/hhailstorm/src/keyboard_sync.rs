@@ -150,12 +150,22 @@ impl KeyboardSync {
         matches!(self.active_op, ActiveHardwareOp::FactoryResetting)
     }
 
+    fn is_connected(&self) -> bool {
+        matches!(self.connection, HardwareConnection::Connected(_))
+    }
+
+    fn clear_onboard_state(&mut self) {
+        self.onboard = OnboardKnowledge::Unknown;
+        self.hardware_lighting = None;
+        self.preview_revert_lighting = None;
+    }
+
     pub fn can_start(&self, strategy: ApplyStrategy) -> bool {
         if self.is_busy() {
             return false;
         }
         match strategy {
-            ApplyStrategy::Direct => matches!(self.connection, HardwareConnection::Connected(_)),
+            ApplyStrategy::Direct => self.is_connected(),
             // Idle retry is allowed even while Disconnected so HardwareWorker can reprobe.
             ApplyStrategy::Retry => true,
         }
@@ -173,7 +183,7 @@ impl KeyboardSync {
     }
 
     pub fn sync_state(&self, active_profile: &Profile, macros: &MacroLibrary) -> SyncState {
-        if !matches!(self.connection, HardwareConnection::Connected(_)) {
+        if !self.is_connected() {
             return SyncState::Disconnected;
         }
         match &self.onboard {
@@ -195,9 +205,6 @@ impl KeyboardSync {
         profile: &Profile,
         macros: &MacroLibrary,
     ) -> bool {
-        if !matches!(self.connection, HardwareConnection::Connected(_)) {
-            return false;
-        }
         if profile.id != applied.profile.id
             || profile.lighting != applied.profile.lighting
             || profile.layers != applied.profile.layers
@@ -226,7 +233,7 @@ impl KeyboardSync {
         stored_profiles: &[Profile],
         macros: &MacroLibrary,
     ) -> Option<Uuid> {
-        if !matches!(self.connection, HardwareConnection::Connected(_)) {
+        if !self.is_connected() {
             return None;
         }
         let OnboardKnowledge::Applied(applied) = &self.onboard else {
@@ -242,9 +249,7 @@ impl KeyboardSync {
     }
 
     fn can_live_preview(&self, live_preview_enabled: bool) -> bool {
-        live_preview_enabled
-            && matches!(self.connection, HardwareConnection::Connected(_))
-            && !self.is_busy()
+        live_preview_enabled && self.is_connected() && !self.is_busy()
     }
 
     pub fn preview_lighting(
@@ -346,9 +351,7 @@ impl KeyboardSync {
     ) -> HardwareEventOutcome {
         let is_denied = matches!(connection, HardwareConnection::PermissionDenied(_));
         self.active_op = ActiveHardwareOp::Idle;
-        self.onboard = OnboardKnowledge::Unknown;
-        self.hardware_lighting = None;
-        self.preview_revert_lighting = None;
+        self.clear_onboard_state();
         // When EACCES is active, the dedicated udev banner takes precedence over a
         // duplicate failure banner in the shared inline slot.
         self.hardware_error = if is_denied {
@@ -374,9 +377,7 @@ impl KeyboardSync {
                 let clear_udev_copied = !matches!(conn, HardwareConnection::PermissionDenied(_));
                 match &conn {
                     HardwareConnection::Connected(_) => {
-                        self.onboard = OnboardKnowledge::Unknown;
-                        self.hardware_lighting = None;
-                        self.preview_revert_lighting = None;
+                        self.clear_onboard_state();
                         // Preserve `self.active_op` across mid-retry reprobe events.
                         self.connection = conn;
                         HardwareEventOutcome {
@@ -385,10 +386,8 @@ impl KeyboardSync {
                         }
                     }
                     HardwareConnection::Disconnected | HardwareConnection::PermissionDenied(_) => {
-                        self.onboard = OnboardKnowledge::Unknown;
+                        self.clear_onboard_state();
                         self.active_op = ActiveHardwareOp::Idle;
-                        self.hardware_lighting = None;
-                        self.preview_revert_lighting = None;
                         if matches!(conn, HardwareConnection::PermissionDenied(_)) {
                             self.hardware_error = None;
                         }
