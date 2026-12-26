@@ -678,6 +678,8 @@ pub struct StagePhotoLayerState {
 /// beneath [`StageCanvas`]. Within a single renderer layer, `iced_tiny_skia` flushes
 /// `layer.images` after `layer.primitives`, so keeping the photo in a separate layer
 /// prevents it from painting over LED glow, Variant A badges, FN lock chips, and outlines.
+/// The `2080×1170` photo draw is cached in [`StagePhotoLayerState`] keyed by `(size, handle)`
+/// so CPU fallback redraws do not re-submit the backdrop image every frame.
 pub struct StagePhotoLayer<'a> {
     pub photo_handle: &'a image::Handle,
 }
