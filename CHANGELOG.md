@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-26
+
+### Changed
+
+- Redesigned the desktop shell and all five screens (**Lighting**, **Per-Key RGB**, **Key Bindings**, **Macros**, and **Settings**) with a borderless 3-level obsidian tonal surface system, uniting the **Keyboard** stage and floating right Inspector inside a single `#050507` panel with recessed cards, borderless pills/toggles, dark scrollbars, and shadow-backed confirmation modals.
+- Updated the top header pills with status-tinted monospace **Sync State** badges and split hardware-prefix / **Profile** name readouts, and refined **Keyboard** stage **Key Binding** pills and **FN Layer** lock chips by removing resting `1px` outer border strokes while retaining category accents and hover/selection outlines.
+- Updated **Per-Key RGB**, **Key Bindings**, **Macros** (including the mouse capture box and **Macro Event** rows), **Settings**, inline HSV/Hex color picker, and sidebar **Profile** menus to use tiered tonal fill contrast instead of resting border strokes.
+
+### Fixed
+
+- Fixed `tiny-skia` CPU fallback stage layering so the **Keyboard** photo renders underneath key badges, LED glow, and **Physical Key** hover/selection outlines instead of painting over them.
+
 ## [0.1.1] - 2026-12-26
 
 ### Changed
@@ -53,6 +65,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Prebuilt `x86_64-unknown-linux-gnu` release tarball (`.tar.gz` + `SHA256SUMS`) built on `ubuntu-22.04` for broad glibc compatibility, bundling the binary, `.desktop` entry and `hicolor` icons (`io.github.danidmoura.hhailstorm`), `69-husky-hailstorm.rules`, `LICENSE`, `THIRD_PARTY_LICENSES.md`, `CHANGELOG.md`, and `README.md`.
 - Arch Linux AUR packaging definitions (`packaging/arch/hhailstorm` and `packaging/arch/hhailstorm-bin`) with automatic `udev` rule installation and reload hooks.
 
-[Unreleased]: https://github.com/DaniDMoura/hhailstorm/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/DaniDMoura/hhailstorm/compare/v0.1.2...HEAD
+[0.1.2]: https://github.com/DaniDMoura/hhailstorm/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/DaniDMoura/hhailstorm/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/DaniDMoura/hhailstorm/releases/tag/v0.1.0
