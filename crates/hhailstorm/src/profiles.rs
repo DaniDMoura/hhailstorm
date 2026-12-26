@@ -203,14 +203,14 @@ pub(crate) fn view_profiles_section<'a>(
 
     let mut new_btn = button(text(s.profiles_new).size(11).font(FONT_UI_MEDIUM))
         .padding(Padding::from([4, 7]))
-        .style(theme::secondary_button(!locked));
+        .style(theme::sidebar_button(!locked));
     if !locked {
         new_btn = new_btn.on_press(ProfileEvent::CreateNew);
     }
 
     let mut import_btn = button(text(s.profiles_import).size(11).font(FONT_UI_MEDIUM))
         .padding(Padding::from([4, 7]))
-        .style(theme::secondary_button(can_file_io));
+        .style(theme::sidebar_button(can_file_io));
     if can_file_io {
         import_btn = import_btn.on_press(ProfileEvent::Import);
     }
@@ -253,14 +253,14 @@ pub(crate) fn view_profiles_section<'a>(
 
             let mut ok_btn = button(text("✓").size(11).font(FONT_MONO))
                 .padding(Padding::from([5, 7]))
-                .style(theme::secondary_button(valid && !locked));
+                .style(theme::sidebar_button(valid && !locked));
             if valid && !locked {
                 ok_btn = ok_btn.on_press(ProfileEvent::CommitRename);
             }
 
             let cancel_btn = button(text("×").size(11).font(FONT_MONO))
                 .padding(Padding::from([5, 7]))
-                .style(theme::secondary_button(true))
+                .style(theme::sidebar_button(true))
                 .on_press(ProfileEvent::CancelRename);
 
             list = list.push(
@@ -379,7 +379,7 @@ pub(crate) fn view_profiles_section<'a>(
             )
             .width(Fill)
             .padding(6)
-            .style(theme::recessed_card_container);
+            .style(theme::sidebar_menu_card);
 
             entry = entry.push(menu_card);
         }
@@ -387,8 +387,11 @@ pub(crate) fn view_profiles_section<'a>(
         list = list.push(entry);
     }
 
-    column![header, scrollable(list).height(Fill)]
-        .spacing(8)
-        .height(Fill)
-        .into()
+    column![
+        header,
+        scrollable(list).height(Fill).style(theme::dark_scrollable),
+    ]
+    .spacing(8)
+    .height(Fill)
+    .into()
 }

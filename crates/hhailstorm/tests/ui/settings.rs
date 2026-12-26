@@ -314,7 +314,9 @@ fn live_language_toggle_switches_all_screens_persists_state_json_and_preserves_d
         assert!(ui.find("Settings").is_ok());
         assert!(ui.find("Profiles").is_ok());
         assert!(ui.find("Unverified").is_ok());
-        assert!(ui.find("65% ABNT2 · 69 keys · Padrão · ●").is_ok());
+        assert!(ui.find("65% ABNT2 · 69 keys").is_ok());
+        assert!(ui.find("Padrão").is_ok());
+        assert!(ui.find("●").is_ok());
         assert!(ui.find("Hardware & Diagnostics").is_ok());
         assert!(ui.find("App Preferences").is_ok());
         assert!(ui.find("Maintenance & About").is_ok());
@@ -485,7 +487,7 @@ fn factory_reset_is_confirmation_gated_writes_exact_baseline_preserves_storage_a
 
     // Go to Settings and click "Reset de Fábrica" -> opens confirmation modal, sends ZERO packets
     click_and_apply(&mut app, "Configurações");
-    click_and_apply(&mut app, "Reset de Fábrica");
+    click_factory_reset(&mut app);
     assert!(app.is_factory_reset_modal_open());
     assert_eq!(observer.recorded_reports().len(), packets_before_reset);
     {
@@ -501,14 +503,14 @@ fn factory_reset_is_confirmation_gated_writes_exact_baseline_preserves_storage_a
     assert_eq!(observer.recorded_reports().len(), packets_before_reset);
 
     // Esc also closes modal with zero packets sent
-    click_and_apply(&mut app, "Reset de Fábrica");
+    click_factory_reset(&mut app);
     assert!(app.is_factory_reset_modal_open());
     let _ = app.update(Message::Shortcut(Shortcut::Escape));
     assert!(!app.is_factory_reset_modal_open());
     assert_eq!(observer.recorded_reports().len(), packets_before_reset);
 
     // Confirm Factory Reset -> writes exact 71-packet factory baseline
-    click_and_apply(&mut app, "Reset de Fábrica");
+    click_factory_reset(&mut app);
     click_and_apply(&mut app, "Restaurar teclado");
     assert!(!app.is_factory_reset_modal_open());
 
@@ -574,7 +576,7 @@ fn factory_reset_is_confirmation_gated_writes_exact_baseline_preserves_storage_a
 
     click_and_apply(&mut app, "Configurações");
     observer.fail_next_write("EIO: reset bump");
-    click_and_apply(&mut app, "Reset de Fábrica");
+    click_factory_reset(&mut app);
     click_and_apply(&mut app, "Restaurar teclado");
     pump_until(&mut app, |ev| {
         matches!(ev, HardwareEvent::FactoryResetFailed { .. })
@@ -604,6 +606,20 @@ fn factory_reset_is_confirmation_gated_writes_exact_baseline_preserves_storage_a
     app.hardware().shutdown();
 }
 
+fn click_factory_reset(app: &mut App) {
+    let mut ui = simulator_for(app);
+    ui.point_at(iced::Point::new(1160.0, 410.0));
+    ui.simulate([iced::Event::Mouse(iced::mouse::Event::WheelScrolled {
+        delta: iced::mouse::ScrollDelta::Pixels { x: 0.0, y: -200.0 },
+    })]);
+    ui.click("Reset de Fábrica")
+        .unwrap_or_else(|e| panic!("failed to click \"Reset de Fábrica\": {e:?}"));
+    let msgs: Vec<Message> = ui.into_messages().collect();
+    for msg in msgs {
+        let _ = app.update(msg);
+    }
+}
+
 fn assert_button_locked(app: &App, label: &str) {
     let mut ui = simulator_for(app);
     assert!(
@@ -628,7 +644,7 @@ fn factory_reset_blocks_window_close_for_clean_and_dirty_drafts() {
     {
         let (_dir, mut app, _observer, _clock) = setup_connected_app_with_store(0x8801, |_| {});
         click_and_apply(&mut app, "Configurações");
-        click_and_apply(&mut app, "Reset de Fábrica");
+        click_factory_reset(&mut app);
         click_and_apply(&mut app, "Restaurar teclado");
         assert!(app.is_factory_resetting());
         assert!(!app.is_applying());
@@ -654,7 +670,7 @@ fn factory_reset_blocks_window_close_for_clean_and_dirty_drafts() {
         assert!(app.draft().is_dirty());
 
         click_and_apply(&mut app, "Configurações");
-        click_and_apply(&mut app, "Reset de Fábrica");
+        click_factory_reset(&mut app);
         click_and_apply(&mut app, "Restaurar teclado");
         assert!(app.is_factory_resetting());
 
@@ -678,7 +694,7 @@ fn factory_reset_locks_per_key_passive_banner_and_inspector() {
     // Trigger a FactoryResetFailed so the retry banner is available on Screen 2
     click_and_apply(&mut app, "Configurações");
     observer.fail_next_write("EIO: simulated reset failure");
-    click_and_apply(&mut app, "Reset de Fábrica");
+    click_factory_reset(&mut app);
     click_and_apply(&mut app, "Restaurar teclado");
     pump_until(&mut app, |ev| {
         matches!(ev, HardwareEvent::FactoryResetFailed { .. })
@@ -729,7 +745,7 @@ fn factory_reset_locks_key_bindings_inspector_and_blocks_zero_fn_retry_confirm()
     // 1. Fail a Factory Reset, navigate to Screen 3, and retry Factory Reset -> inspector locked
     click_and_apply(&mut app, "Configurações");
     observer.fail_next_write("EIO: reset bump");
-    click_and_apply(&mut app, "Reset de Fábrica");
+    click_factory_reset(&mut app);
     click_and_apply(&mut app, "Restaurar teclado");
     pump_until(&mut app, |ev| {
         matches!(ev, HardwareEvent::FactoryResetFailed { .. })
@@ -778,7 +794,7 @@ fn factory_reset_stops_macro_recording_locks_inspector_and_ignores_recorded_keys
     // Fail a Factory Reset so retry banner is available on Screen 4
     click_and_apply(&mut app, "Configurações");
     observer.fail_next_write("EIO: macro screen reset bump");
-    click_and_apply(&mut app, "Reset de Fábrica");
+    click_factory_reset(&mut app);
     click_and_apply(&mut app, "Restaurar teclado");
     pump_until(&mut app, |ev| {
         matches!(ev, HardwareEvent::FactoryResetFailed { .. })
