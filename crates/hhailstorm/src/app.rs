@@ -5,9 +5,9 @@ use std::path::{Path, PathBuf};
 
 use hhailstorm_core::bundle::{BundleImportError, ValidationIssue, profile_export_filename};
 use hhailstorm_core::domain::{
-    ColorMode, Draft, DraftHistory, DraftSnapshot, KeyBinding, Layer, Lighting, LightingEffect,
-    Locale, MAX_BRIGHTNESS, MAX_MACRO_EVENTS, MAX_MACRO_SLOTS, MAX_SPEED, Macro, MacroLibrary,
-    Profile, RgbColor, SyncState,
+    ColorMode, Draft, DraftHistory, DraftSnapshot, KeyBinding, Layer, LightingEffect, Locale,
+    MAX_BRIGHTNESS, MAX_MACRO_EVENTS, MAX_MACRO_SLOTS, MAX_SPEED, Macro, MacroLibrary, Profile,
+    RgbColor, SyncState,
 };
 use hhailstorm_core::matrix::{PHYSICAL_KEY_COUNT, PhysicalKey};
 use hhailstorm_core::storage::{ProfileStore, StorageWarning, utc_iso8601_now};
@@ -21,7 +21,7 @@ use iced::widget::{
     slider, space, stack, text, toggler,
 };
 use iced::window;
-use iced::{Alignment, Color, Element, Event, Fill, Length, Padding, Subscription, Task, Theme};
+use iced::{Alignment, Element, Event, Fill, Length, Padding, Subscription, Task, Theme};
 use uuid::Uuid;
 
 use crate::assets::{APP_VERSION, STAGE_PHOTO_PNG};
@@ -32,6 +32,7 @@ use crate::key_bindings::{
     self, KeyBindingsEvent, KeyBindingsState, binding_summary, build_stage_overlays,
     iced_key_to_hid_usage,
 };
+use crate::keyboard_sync::{ApplyStrategy, FailedHardwareOp, KeyboardSync, StatusPillKind};
 use crate::macros::{
     self, MacrosEffect, MacrosEvent, MacrosState, build_macro_stage_overlays,
     format_triggers_summary, next_duplicate_name,
@@ -72,45 +73,6 @@ pub enum Shortcut {
     Escape,
 }
 
-/// Top-left status pill state enforcing strict 5-state precedence (ADR-0005).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StatusPillKind {
-    Disconnected,
-    PermissionDenied,
-    Unknown,
-    OutOfSync,
-    Synced,
-}
-
-impl StatusPillKind {
-    pub(crate) const fn color_and_label(self, s: Strings) -> (Color, &'static str) {
-        match self {
-            Self::Disconnected => (STATUS_ERROR, s.status_disconnected),
-            Self::PermissionDenied => (STATUS_ERROR, s.status_permission_denied),
-            Self::Unknown => (STATUS_WARN, s.status_unknown),
-            Self::OutOfSync => (STATUS_WARN, s.status_out_of_sync),
-            Self::Synced => (STATUS_SYNCED, s.status_synced),
-        }
-    }
-}
-
-/// Maps orthogonal `HardwareConnection` and domain `SyncState` to one status pill state.
-///
-/// Strict precedence:
-/// `Disconnected` > `PermissionDenied` > `Unknown` > `OutOfSync` > `Synced`.
-pub const fn status_pill(connection: &HardwareConnection, sync_state: SyncState) -> StatusPillKind {
-    match connection {
-        HardwareConnection::Disconnected => StatusPillKind::Disconnected,
-        HardwareConnection::PermissionDenied(_) => StatusPillKind::PermissionDenied,
-        HardwareConnection::Connected(_) => match sync_state {
-            SyncState::Disconnected => StatusPillKind::Disconnected,
-            SyncState::Unknown => StatusPillKind::Unknown,
-            SyncState::OutOfSync => StatusPillKind::OutOfSync,
-            SyncState::Synced => StatusPillKind::Synced,
-        },
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PerKeyPaintAction {
     Paint,
@@ -121,12 +83,6 @@ enum PerKeyPaintAction {
 enum StrokePhase {
     Start,
     Continue,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ApplyStrategy {
-    Direct,
-    Retry,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -170,18 +126,6 @@ pub enum BundleFeedback {
     },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum FailedHardwareOp {
-    ApplyProfile,
-    FactoryReset,
-}
-
-#[derive(Debug, Clone)]
-struct FailedHardwareBanner {
-    op: FailedHardwareOp,
-    message: String,
-}
-
 #[derive(Debug, Clone)]
 enum ActiveModal {
     ZeroFnApply(ApplyStrategy),
@@ -195,12 +139,6 @@ enum ActiveModal {
         affected_profiles: Vec<String>,
     },
     FactoryReset,
-}
-
-#[derive(Debug, Clone)]
-struct AppliedSnapshot {
-    profile: Profile,
-    macros: MacroLibrary,
 }
 
 #[derive(Debug, Clone)]
@@ -264,25 +202,17 @@ pub struct App {
     in_per_key_stroke: bool,
     in_color_drag: bool,
     hardware: HardwareHandle,
-    connection: HardwareConnection,
-    sync_state: SyncState,
+    sync: KeyboardSync,
     locale: Locale,
     screen: Screen,
     renderer_backend: GraphicsBackend,
-    applying: bool,
-    factory_resetting: bool,
     closing: bool,
     pending_close: Option<window::Id>,
-    pending_apply: Option<AppliedSnapshot>,
-    last_applied: Option<AppliedSnapshot>,
-    hardware_lighting: Option<Lighting>,
-    preview_revert_lighting: Option<Lighting>,
     active_modal: Option<ActiveModal>,
     pending_file_dialog: bool,
     bundle_feedback: Option<BundleFeedback>,
     profiles_ui: ProfilesUiState,
     macros: MacrosState,
-    hardware_error: Option<FailedHardwareBanner>,
     storage_error: Option<String>,
     storage_warnings: Vec<StorageWarning>,
     udev_command_copied: bool,
@@ -318,25 +248,17 @@ impl App {
             in_per_key_stroke: false,
             in_color_drag: false,
             hardware,
-            connection: HardwareConnection::Disconnected,
-            sync_state: SyncState::Disconnected,
+            sync: KeyboardSync::new(),
             locale,
             screen: Screen::Lighting,
             renderer_backend: GraphicsBackend::detect_from_env(),
-            applying: false,
-            factory_resetting: false,
             closing: false,
             pending_close: None,
-            pending_apply: None,
-            last_applied: None,
-            hardware_lighting: None,
-            preview_revert_lighting: None,
             active_modal: None,
             pending_file_dialog: false,
             bundle_feedback: None,
             profiles_ui: ProfilesUiState::default(),
             macros,
-            hardware_error: None,
             storage_error: None,
             storage_warnings,
             udev_command_copied: false,
@@ -366,7 +288,7 @@ impl App {
     }
 
     pub fn connection(&self) -> &HardwareConnection {
-        &self.connection
+        self.sync.connection()
     }
 
     pub fn draft(&self) -> &Draft {
@@ -374,11 +296,16 @@ impl App {
     }
 
     pub fn sync_state(&self) -> SyncState {
-        self.sync_state
+        self.sync
+            .sync_state(self.draft.working(), self.store.macros())
     }
 
     pub fn is_applying(&self) -> bool {
-        self.applying
+        self.sync.is_applying()
+    }
+
+    pub fn is_factory_resetting(&self) -> bool {
+        self.sync.is_factory_resetting()
     }
 
     pub fn is_factory_reset_modal_open(&self) -> bool {
@@ -386,8 +313,8 @@ impl App {
     }
 
     pub fn error_banner(&self) -> Option<&str> {
-        self.hardware_error
-            .as_ref()
+        self.sync
+            .hardware_error()
             .map(|e| e.message.as_str())
             .or(self.storage_error.as_deref())
     }
@@ -472,15 +399,11 @@ impl App {
     }
 
     pub fn synced_profile_id(&self) -> Option<Uuid> {
-        let active_id = self.draft.working().id;
-        if self.is_profile_synced(self.draft.working()) {
-            return Some(active_id);
-        }
-        self.store
-            .profiles()
-            .iter()
-            .find(|p| p.id != active_id && self.is_profile_synced(p))
-            .map(|p| p.id)
+        self.sync.synced_profile_id(
+            self.draft.working(),
+            self.store.profiles(),
+            self.store.macros(),
+        )
     }
 
     fn is_modal_open(&self) -> bool {
@@ -488,11 +411,11 @@ impl App {
     }
 
     fn is_ui_locked(&self) -> bool {
-        self.applying || self.factory_resetting || self.closing || self.is_modal_open()
+        self.is_hardware_busy() || self.closing || self.is_modal_open()
     }
 
     fn is_hardware_busy(&self) -> bool {
-        self.applying || self.factory_resetting
+        self.sync.is_busy()
     }
 
     fn reset_drag_coalescing(&mut self) {
@@ -501,14 +424,8 @@ impl App {
     }
 
     fn open_modal(&mut self, modal: ActiveModal) {
-        self.key_bindings.collapse_popups();
-        self.key_bindings.set_hovered(None);
-        self.stage_hovered = None;
-        self.reset_drag_coalescing();
-        self.macros.stop_interactive_modes();
-        self.profiles_ui.close_transient();
         self.active_modal = Some(modal);
-        self.refresh_stage_state();
+        self.reset_transient_hardware_ui();
     }
 
     fn is_macro_dirty(&self) -> bool {
@@ -532,47 +449,17 @@ impl App {
     }
 
     fn can_apply(&self) -> bool {
-        matches!(self.connection, HardwareConnection::Connected(_))
-            && !self.is_hardware_busy()
-            && !self.closing
-    }
-
-    fn can_live_preview(&self) -> bool {
-        self.store.state().live_preview_enabled
-            && matches!(self.connection, HardwareConnection::Connected(_))
-            && !self.is_hardware_busy()
+        !self.closing && self.sync.can_start(ApplyStrategy::Direct)
     }
 
     fn send_live_preview(&mut self, mode: PreviewMode) {
-        if self.can_live_preview() {
-            if self.preview_revert_lighting.is_none() {
-                self.preview_revert_lighting = Some(
-                    self.hardware_lighting
-                        .clone()
-                        .unwrap_or_else(|| self.draft.saved().lighting.clone()),
-                );
-            }
-            let lighting = self.draft.working().lighting.clone();
-            self.hardware_lighting = Some(lighting.clone());
-            self.hardware.preview_lighting(lighting, mode);
-        }
-    }
-
-    /// Reverts temporary Live Preview LEDs on Draft discard. Returns `true` when an immediate
-    /// hardware revert packet was queued on the worker thread.
-    fn revert_live_preview_on_discard(&mut self, lighting_changed: bool) -> bool {
-        let target = self
-            .preview_revert_lighting
-            .take()
-            .unwrap_or_else(|| self.draft.saved().lighting.clone());
-        if lighting_changed && self.can_live_preview() {
-            self.hardware_lighting = Some(target.clone());
-            self.hardware
-                .preview_lighting(target, PreviewMode::Immediate);
-            true
-        } else {
-            self.hardware.cancel_preview();
-            false
+        if let Some(cmd) = self.sync.preview_lighting(
+            &self.draft.working().lighting,
+            &self.draft.saved().lighting,
+            mode,
+            self.store.state().live_preview_enabled,
+        ) {
+            self.hardware.send(cmd);
         }
     }
 
@@ -581,46 +468,13 @@ impl App {
         self.draft.discard();
         self.draft_history.clear();
         self.reset_drag_coalescing();
-        self.revert_live_preview_on_discard(lighting_changed)
-    }
-
-    fn is_profile_synced(&self, profile: &Profile) -> bool {
-        if !matches!(self.connection, HardwareConnection::Connected(_)) {
-            return false;
-        }
-        let Some(applied) = &self.last_applied else {
-            return false;
-        };
-        if profile.id != applied.profile.id
-            || profile.lighting != applied.profile.lighting
-            || profile.layers != applied.profile.layers
-        {
-            return false;
-        }
-        if let Some(hw_lighting) = &self.hardware_lighting
-            && hw_lighting != &applied.profile.lighting
-        {
-            return false;
-        }
-        let library = self.store.macros();
-        profile
-            .layers
-            .macro_slot_assignments()
-            .iter()
-            .all(|(_, _, id)| applied.macros.get(*id) == library.get(*id))
-    }
-
-    fn refresh_sync_after_edit(&mut self) {
-        if !matches!(self.connection, HardwareConnection::Connected(_)) {
-            return;
-        }
-        if self.last_applied.is_some() {
-            self.sync_state = if self.is_profile_synced(self.draft.working()) {
-                SyncState::Synced
-            } else {
-                SyncState::OutOfSync
-            };
-        }
+        let revert = self.sync.revert_preview_on_discard(
+            &self.draft.saved().lighting,
+            lighting_changed,
+            self.store.state().live_preview_enabled,
+        );
+        self.hardware.send(revert.command);
+        revert.awaiting_ack
     }
 
     fn record_snapshot_before(&mut self, before: DraftSnapshot) {
@@ -637,7 +491,7 @@ impl App {
         self.draft = Draft::new(self.store.active_profile().clone());
         self.draft_history.clear();
         self.reset_drag_coalescing();
-        self.preview_revert_lighting = None;
+        self.sync.clear_preview_baseline();
         self.lighting_color_picker
             .sync_external(self.draft.working().lighting.color);
         let _ = self.lighting_color_picker.collapse();
@@ -650,7 +504,6 @@ impl App {
         self.macros.stop_interactive_modes();
         self.profiles_ui.close_transient();
         self.refresh_stage_state();
-        self.refresh_sync_after_edit();
     }
 
     fn perform_profile_switch(&mut self, target: PendingProfileSwitch) {
@@ -835,7 +688,6 @@ impl App {
         if lighting_changed {
             self.send_live_preview(PreviewMode::Immediate);
         }
-        self.refresh_sync_after_edit();
     }
 
     /// Persists the dirty working Macro into `macros.json`. Returns `false` when validation or
@@ -864,7 +716,6 @@ impl App {
                     .unwrap_or(working);
                 self.macros.mark_saved(&saved);
                 self.storage_error = None;
-                self.refresh_sync_after_edit();
                 true
             }
             Err(err) => {
@@ -930,7 +781,6 @@ impl App {
                 }
                 self.key_bindings
                     .sync_from_layers(&self.draft.working().layers);
-                self.refresh_sync_after_edit();
             }
             Err(err) => self.storage_error = Some(err.to_string()),
         }
@@ -977,7 +827,6 @@ impl App {
                     match self.store.save_macro(m) {
                         Ok(()) => {
                             self.storage_error = None;
-                            self.refresh_sync_after_edit();
                         }
                         Err(err) => self.storage_error = Some(err.to_string()),
                     }
@@ -1041,7 +890,6 @@ impl App {
                     }
                     self.key_bindings
                         .sync_from_layers(&self.draft.working().layers);
-                    self.refresh_sync_after_edit();
                     self.refresh_stage_state();
                 }
             }
@@ -1070,7 +918,6 @@ impl App {
             self.macros.stop_interactive_modes();
             self.key_bindings
                 .sync_from_layers(&self.draft.working().layers);
-            self.refresh_sync_after_edit();
         }
         self.refresh_stage_state();
     }
@@ -1100,7 +947,7 @@ impl App {
         match self.store.save_profile(self.draft.working()) {
             Ok(()) => {
                 self.draft.mark_saved();
-                self.preview_revert_lighting = None;
+                self.sync.clear_preview_baseline();
                 self.storage_error = None;
                 true
             }
@@ -1111,72 +958,41 @@ impl App {
         }
     }
 
-    fn start_apply(&mut self, strategy: ApplyStrategy) {
+    fn reset_transient_hardware_ui(&mut self) {
+        self.reset_drag_coalescing();
         self.key_bindings.collapse_popups();
         self.key_bindings.set_hovered(None);
         self.stage_hovered = None;
         self.macros.stop_interactive_modes();
+        self.profiles_ui.close_transient();
         self.refresh_stage_state();
+    }
+
+    fn start_apply(&mut self, strategy: ApplyStrategy) {
+        if self.closing || !self.sync.can_start(strategy) {
+            return;
+        }
+        self.reset_transient_hardware_ui();
         // Disk-save-before-write invariant: persist dirty Macro + Draft before sending packets.
         if self.persist_working_macro() && self.persist_draft() {
-            self.applying = true;
-            self.hardware_error = None;
             let profile = self.draft.working().clone();
             let macros = self.store.macros().clone();
-            self.pending_apply = Some(AppliedSnapshot {
-                profile: profile.clone(),
-                macros: macros.clone(),
-            });
-            match strategy {
-                ApplyStrategy::Direct => self.hardware.apply_profile(profile, macros),
-                ApplyStrategy::Retry => self.hardware.retry_apply_profile(profile, macros),
+            if let Some(cmd) = self.sync.begin_apply(strategy, profile, macros) {
+                self.hardware.send(cmd);
             }
         }
     }
 
     fn start_factory_reset(&mut self, strategy: ApplyStrategy) {
-        self.key_bindings.collapse_popups();
-        self.key_bindings.set_hovered(None);
-        self.stage_hovered = None;
-        self.reset_drag_coalescing();
-        self.macros.stop_interactive_modes();
-        self.profiles_ui.close_transient();
-        self.refresh_stage_state();
+        if self.closing || !self.sync.can_start(strategy) {
+            return;
+        }
+        self.reset_transient_hardware_ui();
         // Software Factory Reset writes verified defaults to the Keyboard ONLY;
         // host Profiles, Macro Library, and state.json remain completely untouched.
-        self.factory_resetting = true;
-        self.hardware_error = None;
-        match strategy {
-            ApplyStrategy::Direct => self.hardware.factory_reset(),
-            ApplyStrategy::Retry => self.hardware.retry_factory_reset(),
+        if let Some(cmd) = self.sync.begin_factory_reset(strategy) {
+            self.hardware.send(cmd);
         }
-    }
-
-    fn handle_hardware_op_failure(
-        &mut self,
-        op: FailedHardwareOp,
-        message: String,
-        connection: HardwareConnection,
-    ) {
-        self.applying = false;
-        self.factory_resetting = false;
-        self.pending_apply = None;
-        self.last_applied = None;
-        self.hardware_lighting = None;
-        self.preview_revert_lighting = None;
-        self.connection = connection;
-        self.sync_state = match self.connection {
-            HardwareConnection::Connected(_) => SyncState::Unknown,
-            _ => SyncState::Disconnected,
-        };
-        // When EACCES is active, the dedicated udev banner takes precedence over a
-        // duplicate failure banner in the shared inline slot.
-        self.hardware_error = if matches!(self.connection, HardwareConnection::PermissionDenied(_))
-        {
-            None
-        } else {
-            Some(FailedHardwareBanner { op, message })
-        };
     }
 
     fn last_applied_summary(&self) -> String {
@@ -1222,7 +1038,6 @@ impl App {
                 self.draft_history.record_before_edit(before);
             }
             self.send_live_preview(preview_mode);
-            self.refresh_sync_after_edit();
             true
         } else {
             false
@@ -1312,7 +1127,6 @@ impl App {
                         let _ = self.lighting_color_picker.collapse();
                     }
                     self.send_live_preview(PreviewMode::Immediate);
-                    self.refresh_sync_after_edit();
                 }
             }
             Message::SelectColorMode(mode) => {
@@ -1326,7 +1140,6 @@ impl App {
                         let _ = self.lighting_color_picker.collapse();
                     }
                     self.send_live_preview(PreviewMode::Immediate);
-                    self.refresh_sync_after_edit();
                 }
             }
             Message::ColorPicker(ev) => {
@@ -1351,7 +1164,6 @@ impl App {
                     }
                     self.draft.working_mut().lighting.color = color;
                     self.send_live_preview(preview_mode);
-                    self.refresh_sync_after_edit();
                 }
             }
             Message::ActivateCustomEffect => {
@@ -1361,7 +1173,6 @@ impl App {
                     self.record_draft_snapshot();
                     self.draft.working_mut().lighting.effect = LightingEffect::Custom;
                     self.send_live_preview(PreviewMode::Immediate);
-                    self.refresh_sync_after_edit();
                 }
             }
             Message::SelectPerKeyTool(tool) => {
@@ -1427,7 +1238,6 @@ impl App {
                     self.record_draft_snapshot();
                     self.draft.set_led_power(on);
                     self.send_live_preview(PreviewMode::Immediate);
-                    self.refresh_sync_after_edit();
                 }
             }
             Message::SetBrightness(bright) => {
@@ -1436,7 +1246,6 @@ impl App {
                     self.record_draft_snapshot();
                     self.draft.set_brightness(clamped);
                     self.send_live_preview(PreviewMode::Debounced);
-                    self.refresh_sync_after_edit();
                 }
             }
             Message::SetSpeed(speed) => {
@@ -1448,7 +1257,6 @@ impl App {
                     self.record_draft_snapshot();
                     self.draft.working_mut().lighting.speed = clamped;
                     self.send_live_preview(PreviewMode::Debounced);
-                    self.refresh_sync_after_edit();
                 }
             }
             Message::KeyBindings(ev) => {
@@ -1459,7 +1267,6 @@ impl App {
                         .update(ev, &mut self.draft.working_mut().layers);
                     if changed {
                         self.record_snapshot_before(before);
-                        self.refresh_sync_after_edit();
                     }
                     self.refresh_stage_state();
                 }
@@ -1564,7 +1371,7 @@ impl App {
                 }
             }
             Message::WindowCloseRequested(window_id) => {
-                if self.applying || self.closing {
+                if self.is_hardware_busy() || self.closing {
                     return Task::none();
                 }
                 if !self.draft.is_dirty() && !self.is_macro_dirty() {
@@ -1637,7 +1444,6 @@ impl App {
                     self.key_bindings
                         .sync_from_layers(&self.draft.working().layers);
                     self.refresh_stage_state();
-                    self.refresh_sync_after_edit();
                 }
             }
             Message::SaveDraft => {
@@ -1655,14 +1461,11 @@ impl App {
                 }
             }
             Message::ConfirmZeroFnApply => {
-                if let Some(ActiveModal::ZeroFnApply(strategy)) = self.active_modal.take() {
-                    let allowed = match strategy {
-                        ApplyStrategy::Direct => self.can_apply(),
-                        ApplyStrategy::Retry => !self.applying && !self.closing,
-                    };
-                    if allowed {
-                        self.start_apply(strategy);
-                    }
+                if let Some(ActiveModal::ZeroFnApply(strategy)) = self.active_modal.take()
+                    && !self.closing
+                    && self.sync.can_start(strategy)
+                {
+                    self.start_apply(strategy);
                 }
             }
             Message::CancelModal => {
@@ -1670,16 +1473,18 @@ impl App {
             }
             Message::RetryApply => {
                 if !self.is_ui_locked() {
-                    match self.hardware_error.as_ref().map(|e| e.op) {
-                        Some(FailedHardwareOp::FactoryReset) => {
+                    match self.sync.retry_target() {
+                        FailedHardwareOp::FactoryReset => {
                             self.start_factory_reset(ApplyStrategy::Retry);
                         }
-                        _ => self.request_apply(ApplyStrategy::Retry),
+                        FailedHardwareOp::ApplyProfile => {
+                            self.request_apply(ApplyStrategy::Retry);
+                        }
                     }
                 }
             }
             Message::CopyUdevCommand => {
-                let cmd = match &self.connection {
+                let cmd = match self.sync.connection() {
                     HardwareConnection::PermissionDenied(diag) => diag.setup_command(),
                     _ => udev_setup_command(),
                 };
@@ -1777,112 +1582,36 @@ impl App {
                     }
                 }
             }
-            Message::HardwareEvent(event) => match event {
-                HardwareEvent::ConnectionChanged(conn) => {
-                    if !matches!(conn, HardwareConnection::PermissionDenied(_)) {
-                        self.udev_command_copied = false;
-                    }
-                    match &conn {
-                        HardwareConnection::Connected(_) => {
-                            self.sync_state = SyncState::Unknown;
-                            self.last_applied = None;
-                            self.hardware_lighting = None;
-                            self.preview_revert_lighting = None;
-                        }
-                        HardwareConnection::Disconnected
-                        | HardwareConnection::PermissionDenied(_) => {
-                            self.sync_state = SyncState::Disconnected;
-                            self.applying = false;
-                            self.factory_resetting = false;
-                            if matches!(
-                                self.active_modal,
-                                Some(ActiveModal::ZeroFnApply(ApplyStrategy::Direct))
-                                    | Some(ActiveModal::FactoryReset)
-                            ) {
-                                self.active_modal = None;
-                            }
-                            self.pending_apply = None;
-                            self.last_applied = None;
-                            self.hardware_lighting = None;
-                            self.preview_revert_lighting = None;
-                            if let Some(window_id) = self.pending_close.take() {
-                                self.connection = conn;
-                                return window::close(window_id);
-                            }
-                        }
-                    }
-                    self.connection = conn;
+            Message::HardwareEvent(event) => {
+                let outcome =
+                    self.sync
+                        .on_hardware_event(event, self.draft.working(), self.store.macros());
+                if outcome.clear_udev_copied {
+                    self.udev_command_copied = false;
                 }
-                HardwareEvent::LivePreviewSent => {
-                    if let Some(window_id) = self.pending_close.take() {
-                        return window::close(window_id);
-                    }
+                if outcome.reset_transient_ui {
+                    self.reset_transient_hardware_ui();
                 }
-                HardwareEvent::ApplyStarted => {
-                    self.applying = true;
-                    self.reset_drag_coalescing();
-                    self.key_bindings.collapse_popups();
-                    self.key_bindings.set_hovered(None);
-                    self.macros.stop_interactive_modes();
-                    self.profiles_ui.close_transient();
+                if outcome.dismiss_direct_hardware_modals
+                    && matches!(
+                        self.active_modal,
+                        Some(ActiveModal::ZeroFnApply(ApplyStrategy::Direct))
+                            | Some(ActiveModal::FactoryReset)
+                    )
+                {
+                    self.active_modal = None;
                 }
-                HardwareEvent::ApplySucceeded => {
-                    self.applying = false;
-                    self.last_applied = self.pending_apply.take().or_else(|| {
-                        Some(AppliedSnapshot {
-                            profile: self.draft.working().clone(),
-                            macros: self.store.macros().clone(),
-                        })
-                    });
-                    self.hardware_lighting = self
-                        .last_applied
-                        .as_ref()
-                        .map(|a| a.profile.lighting.clone());
-                    self.preview_revert_lighting = None;
-                    self.sync_state = SyncState::Synced;
-                    self.hardware_error = None;
-                    let profile_id = self.draft.working().id;
-                    if let Err(err) = self.store.record_applied(profile_id, utc_iso8601_now()) {
-                        self.storage_error = Some(err.to_string());
-                    }
+                if let Some(profile_id) = outcome.record_applied_profile
+                    && let Err(err) = self.store.record_applied(profile_id, utc_iso8601_now())
+                {
+                    self.storage_error = Some(err.to_string());
                 }
-                HardwareEvent::ApplyFailed {
-                    message,
-                    connection,
-                } => {
-                    self.handle_hardware_op_failure(
-                        FailedHardwareOp::ApplyProfile,
-                        message,
-                        connection,
-                    );
+                if outcome.complete_pending_close
+                    && let Some(window_id) = self.pending_close.take()
+                {
+                    return window::close(window_id);
                 }
-                HardwareEvent::FactoryResetStarted => {
-                    self.factory_resetting = true;
-                    self.reset_drag_coalescing();
-                    self.key_bindings.collapse_popups();
-                    self.key_bindings.set_hovered(None);
-                    self.macros.stop_interactive_modes();
-                    self.profiles_ui.close_transient();
-                }
-                HardwareEvent::FactoryResetSucceeded => {
-                    self.factory_resetting = false;
-                    self.last_applied = None;
-                    self.hardware_lighting = None;
-                    self.preview_revert_lighting = None;
-                    self.sync_state = SyncState::OutOfSync;
-                    self.hardware_error = None;
-                }
-                HardwareEvent::FactoryResetFailed {
-                    message,
-                    connection,
-                } => {
-                    self.handle_hardware_op_failure(
-                        FailedHardwareOp::FactoryReset,
-                        message,
-                        connection,
-                    );
-                }
-            },
+            }
             Message::StageEvent(StageEvent::RendererDetected { is_tiny_skia }) => {
                 self.renderer_backend = if is_tiny_skia {
                     GraphicsBackend::TinySkia
@@ -1978,7 +1707,7 @@ impl App {
                 }
             }
             Message::DismissBanner => {
-                self.hardware_error = None;
+                self.sync.dismiss_error();
                 self.storage_error = None;
             }
             Message::DismissStorageWarnings => {
@@ -1996,7 +1725,7 @@ impl App {
 
         let key_sub = if self.screen == Screen::Macros
             && self.macros.is_recording()
-            && !self.applying
+            && !self.is_hardware_busy()
             && !self.is_modal_open()
         {
             // Window-wide Macro recording: Esc is recorded as a Macro Event (never a shortcut),
@@ -2004,6 +1733,7 @@ impl App {
             event::listen_with(record_key_event)
         } else if self.screen == Screen::KeyBindings
             && self.key_bindings.is_capturing()
+            && !self.is_hardware_busy()
             && !self.is_modal_open()
         {
             event::listen_with(capture_key_event)
@@ -2260,7 +1990,9 @@ impl App {
     }
 
     fn view_stage_column(&self, s: Strings) -> Element<'_, Message> {
-        let pill_kind = status_pill(&self.connection, self.sync_state);
+        let pill_kind = self
+            .sync
+            .status_pill(self.draft.working(), self.store.macros());
         let (pill_color, pill_label) = pill_kind.color_and_label(s);
 
         let status_pill_content = container(
@@ -2307,7 +2039,7 @@ impl App {
         let mut stage_col = column![top_bar].spacing(12).width(Fill).height(Fill);
 
         // Shared inline stage banner slot (collapsed when empty; non-blocking)
-        if let HardwareConnection::PermissionDenied(diag) = &self.connection {
+        if let HardwareConnection::PermissionDenied(diag) = self.sync.connection() {
             let copy_label = if self.udev_command_copied {
                 s.udev_copied
             } else {
@@ -2353,7 +2085,7 @@ impl App {
             stage_col = stage_col.push(banner);
         }
 
-        if let Some(err) = &self.hardware_error {
+        if let Some(err) = self.sync.hardware_error() {
             let mut retry_btn = button(text(s.action_retry).size(11).font(FONT_UI_MEDIUM))
                 .padding(Padding::from([5, 10]))
                 .style(theme::secondary_button(!self.is_hardware_busy()));
@@ -2455,8 +2187,8 @@ impl App {
                     .font(FONT_UI_MEDIUM),
             )
             .padding(Padding::from([5, 10]))
-            .style(theme::secondary_button(!self.applying));
-            if !self.applying {
+            .style(theme::secondary_button(!self.is_hardware_busy()));
+            if !self.is_hardware_busy() {
                 activate_btn = activate_btn.on_press(Message::ActivateCustomEffect);
             }
 
@@ -2628,7 +2360,7 @@ impl App {
         if self.screen == Screen::Settings {
             return settings::view_telemetry_cards(
                 s,
-                &self.connection,
+                self.sync.connection(),
                 self.renderer_backend,
                 self.store.state().live_preview_enabled,
             );
@@ -2738,7 +2470,7 @@ impl App {
             save_btn = save_btn.on_press(Message::SaveDraft);
         }
 
-        let apply_label = if self.applying {
+        let apply_label = if self.sync.is_applying() {
             s.action_applying
         } else {
             s.action_apply
@@ -2762,15 +2494,15 @@ impl App {
             return settings::view_inspector(
                 s,
                 SettingsViewData {
-                    connection: &self.connection,
-                    sync_state: self.sync_state,
+                    connection: self.sync.connection(),
+                    sync_state: self.sync_state(),
                     locale: self.locale,
                     live_preview_enabled: self.store.state().live_preview_enabled,
                     config_dir: self.store.root().display().to_string(),
                     last_applied_summary: self.last_applied_summary(),
                     renderer_backend: self.renderer_backend,
                     locked: self.is_hardware_busy(),
-                    factory_resetting: self.factory_resetting,
+                    factory_resetting: self.sync.is_factory_resetting(),
                     can_factory_reset: self.can_apply(),
                     udev_command_copied: self.udev_command_copied,
                     udev_command_expanded: self.udev_command_expanded,
@@ -2784,7 +2516,7 @@ impl App {
                 &self.draft.working().lighting,
                 &self.per_key,
                 &self.stage_selection,
-                self.applying,
+                self.is_hardware_busy(),
                 s,
                 self.view_inspector_footer(s),
             );
@@ -2796,7 +2528,7 @@ impl App {
                 &self.draft.working().layers,
                 self.store.macros(),
                 s,
-                self.applying,
+                self.is_hardware_busy(),
             );
             let footer = self.view_inspector_footer(s);
             let inspector_col = column![
@@ -2825,7 +2557,7 @@ impl App {
                 self.store.macros(),
                 &self.draft.working().layers,
                 s,
-                self.applying,
+                self.is_hardware_busy(),
             );
             let footer = self.view_inspector_footer(s);
             let inspector_col = column![

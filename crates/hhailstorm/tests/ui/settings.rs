@@ -3,11 +3,14 @@ use std::time::{Duration, Instant};
 
 use hhailstorm::app::{App, Message, Screen, Shortcut};
 use hhailstorm::assets::{APP_REPOSITORY, APP_VERSION};
+use hhailstorm::key_bindings::KeyBindingsEvent;
+use hhailstorm::macros::MacrosEvent;
 use hhailstorm::settings::{
     SETTINGS_COPY_PATH_ID, SETTINGS_COPY_UDEV_ID, SETTINGS_LIVE_PREVIEW_ID, SETTINGS_RECHECK_ID,
 };
 use hhailstorm::stage::StageEvent;
-use hhailstorm_core::domain::{ColorMode, LightingEffect, Locale, SyncState};
+use hhailstorm_core::domain::{ColorMode, KeyBinding, Layer, LightingEffect, Locale, SyncState};
+use hhailstorm_core::matrix::PhysicalKey;
 use hhailstorm_core::protocol::Opcode;
 use hhailstorm_core::storage::ProfileStore;
 use hhailstorm_hid::mock::{MockHidTransport, MockHotplug, NoopClock};
@@ -17,7 +20,10 @@ use iced::{Event, Point, mouse, window};
 use iced_test::selector::id as widget_id;
 use tempfile::TempDir;
 
-use super::common::{click_and_apply, click_at, click_id_and_apply, pump_until, simulator_for};
+use super::common::{
+    click_and_apply, click_at, click_id_and_apply, pump_until, setup_connected_app_with_store,
+    simulator_for,
+};
 
 #[test]
 fn settings_screen_omits_unverified_controls_and_draft_footer_with_passive_stage_and_about() {
@@ -594,6 +600,221 @@ fn factory_reset_is_confirmation_gated_writes_exact_baseline_preserves_storage_a
         state_before
     );
     assert_eq!(fs::read_to_string(&profile_path).unwrap(), profile_before);
+
+    app.hardware().shutdown();
+}
+
+fn assert_button_locked(app: &App, label: &str) {
+    let mut ui = simulator_for(app);
+    assert!(
+        ui.find(label).is_ok(),
+        "expected locked button label {label:?} to remain visible"
+    );
+    let msgs: Vec<Message> = match ui.click(label) {
+        Ok(_) => ui.into_messages().collect(),
+        Err(_) => Vec::new(),
+    };
+    assert!(
+        msgs.is_empty(),
+        "expected clicking locked button {label:?} during Factory Reset to emit zero messages, got {msgs:?}"
+    );
+}
+
+#[test]
+fn factory_reset_blocks_window_close_for_clean_and_dirty_drafts() {
+    let win_id = window::Id::unique();
+
+    // Clean Draft
+    {
+        let (_dir, mut app, _observer, _clock) = setup_connected_app_with_store(0x8801, |_| {});
+        click_and_apply(&mut app, "Configurações");
+        click_and_apply(&mut app, "Reset de Fábrica");
+        click_and_apply(&mut app, "Restaurar teclado");
+        assert!(app.is_factory_resetting());
+        assert!(!app.is_applying());
+
+        assert_eq!(app.update(Message::WindowCloseRequested(win_id)).units(), 0);
+        assert!(!app.is_closing());
+        assert!(!app.is_close_modal_open());
+
+        pump_until(&mut app, |ev| {
+            matches!(ev, HardwareEvent::FactoryResetSucceeded)
+        });
+        assert!(!app.is_factory_resetting());
+        assert_eq!(app.update(Message::WindowCloseRequested(win_id)).units(), 1);
+        assert!(app.is_closing());
+        app.hardware().shutdown();
+    }
+
+    // Dirty Draft
+    {
+        let (_dir, mut app, _observer, _clock) = setup_connected_app_with_store(0x8802, |_| {});
+        click_and_apply(&mut app, "Neon");
+        pump_until(&mut app, |ev| matches!(ev, HardwareEvent::LivePreviewSent));
+        assert!(app.draft().is_dirty());
+
+        click_and_apply(&mut app, "Configurações");
+        click_and_apply(&mut app, "Reset de Fábrica");
+        click_and_apply(&mut app, "Restaurar teclado");
+        assert!(app.is_factory_resetting());
+
+        assert_eq!(app.update(Message::WindowCloseRequested(win_id)).units(), 0);
+        assert!(!app.is_closing());
+        assert!(!app.is_close_modal_open());
+
+        pump_until(&mut app, |ev| {
+            matches!(ev, HardwareEvent::FactoryResetSucceeded)
+        });
+        assert_eq!(app.update(Message::WindowCloseRequested(win_id)).units(), 0);
+        assert!(app.is_close_modal_open());
+        app.hardware().shutdown();
+    }
+}
+
+#[test]
+fn factory_reset_locks_per_key_passive_banner_and_inspector() {
+    let (_dir, mut app, observer, _clock) = setup_connected_app_with_store(0x8803, |_| {});
+
+    // Trigger a FactoryResetFailed so the retry banner is available on Screen 2
+    click_and_apply(&mut app, "Configurações");
+    observer.fail_next_write("EIO: simulated reset failure");
+    click_and_apply(&mut app, "Reset de Fábrica");
+    click_and_apply(&mut app, "Restaurar teclado");
+    pump_until(&mut app, |ev| {
+        matches!(ev, HardwareEvent::FactoryResetFailed { .. })
+    });
+    assert_eq!(app.draft().working().lighting.effect, LightingEffect::Wave);
+
+    // Navigate to Screen 2 and trigger Factory Reset retry directly on Screen 2
+    click_and_apply(&mut app, "RGB per-key");
+    click_and_apply(&mut app, "Tentar novamente");
+    assert!(app.is_factory_resetting());
+    assert!(!app.is_applying());
+
+    // Passive banner activation button and Screen 2 inspector controls are all locked
+    assert_button_locked(&app, "Ativar Personalizado");
+    assert_button_locked(&app, "Limpar");
+    assert_button_locked(&app, "Aplicar em Tudo");
+    assert_button_locked(&app, "WASD");
+    assert_eq!(app.draft().working().lighting.effect, LightingEffect::Wave);
+    assert!(app.stage_selection().is_empty());
+
+    pump_until(&mut app, |ev| {
+        matches!(ev, HardwareEvent::FactoryResetSucceeded)
+    });
+    assert!(!app.is_factory_resetting());
+
+    // Recovery: controls become interactive again once Factory Reset completes
+    click_and_apply(&mut app, "Ativar Personalizado");
+    assert_eq!(
+        app.draft().working().lighting.effect,
+        LightingEffect::Custom
+    );
+
+    app.hardware().shutdown();
+}
+
+#[test]
+fn factory_reset_locks_key_bindings_inspector_and_blocks_zero_fn_retry_confirm() {
+    let (_dir, mut app, observer, _clock) = setup_connected_app_with_store(0x8804, |store| {
+        let mut active = store.active_profile().clone();
+        active
+            .layers
+            .set_binding(Layer::Base, PhysicalKey::Fn, KeyBinding::Disabled)
+            .unwrap();
+        store.save_profile(&active).unwrap();
+    });
+    assert!(!app.draft().working().layers.has_base_fn_binding());
+
+    // 1. Fail a Factory Reset, navigate to Screen 3, and retry Factory Reset -> inspector locked
+    click_and_apply(&mut app, "Configurações");
+    observer.fail_next_write("EIO: reset bump");
+    click_and_apply(&mut app, "Reset de Fábrica");
+    click_and_apply(&mut app, "Restaurar teclado");
+    pump_until(&mut app, |ev| {
+        matches!(ev, HardwareEvent::FactoryResetFailed { .. })
+    });
+
+    click_and_apply(&mut app, "Remapeamento");
+    click_and_apply(&mut app, "Tentar novamente");
+    assert!(app.is_factory_resetting());
+    assert_button_locked(&app, "Camada FN");
+    assert_eq!(app.key_bindings().active_layer(), Layer::Base);
+
+    pump_until(&mut app, |ev| {
+        matches!(ev, HardwareEvent::FactoryResetSucceeded)
+    });
+    assert!(!app.is_factory_resetting());
+    let _ = app.update(Message::KeyBindings(KeyBindingsEvent::SelectLayer(
+        Layer::Fn,
+    )));
+    assert_eq!(app.key_bindings().active_layer(), Layer::Fn);
+
+    // 2. Open ZeroFnApply(Retry) after ApplyFailed, then enter active Factory Reset:
+    //    ConfirmZeroFnApply must NOT start an Apply during Factory Reset.
+    observer.fail_next_write("EIO: apply bump");
+    click_and_apply(&mut app, "Aplicar no Teclado");
+    click_and_apply(&mut app, "Aplicar mesmo assim");
+    pump_until(&mut app, |ev| {
+        matches!(ev, HardwareEvent::ApplyFailed { .. })
+    });
+    click_and_apply(&mut app, "Tentar novamente");
+    assert!(app.is_zero_fn_modal_open());
+
+    let _ = app.update(Message::HardwareEvent(HardwareEvent::FactoryResetStarted));
+    assert!(app.is_factory_resetting());
+    let _ = app.update(Message::ConfirmZeroFnApply);
+    assert!(!app.is_zero_fn_modal_open());
+    assert!(!app.is_applying());
+    assert!(app.is_factory_resetting());
+
+    app.hardware().shutdown();
+}
+
+#[test]
+fn factory_reset_stops_macro_recording_locks_inspector_and_ignores_recorded_keys() {
+    let (_dir, mut app, observer, _clock) = setup_connected_app_with_store(0x8805, |_| {});
+
+    // Fail a Factory Reset so retry banner is available on Screen 4
+    click_and_apply(&mut app, "Configurações");
+    observer.fail_next_write("EIO: macro screen reset bump");
+    click_and_apply(&mut app, "Reset de Fábrica");
+    click_and_apply(&mut app, "Restaurar teclado");
+    pump_until(&mut app, |ev| {
+        matches!(ev, HardwareEvent::FactoryResetFailed { .. })
+    });
+
+    // Navigate to Screen 4, create a Macro draft, and start recording
+    click_and_apply(&mut app, "Macros");
+    click_and_apply(&mut app, "+ Nova");
+    click_and_apply(&mut app, "Gravar");
+    assert!(app.macros().is_recording());
+
+    // Trigger Factory Reset retry from Screen 4 -> recording stops and inspector locks
+    click_and_apply(&mut app, "Tentar novamente");
+    assert!(app.is_factory_resetting());
+    assert!(!app.is_applying());
+    assert!(!app.macros().is_recording());
+
+    assert_button_locked(&app, "Gravar");
+    assert_button_locked(&app, "+ Nova");
+
+    // Injected recorded key event during active Factory Reset is ignored
+    let _ = app.update(Message::Macros(MacrosEvent::RecordedKey {
+        usage: 0x04,
+        pressed: true,
+        consumed: false,
+    }));
+    assert!(app.macros().working().unwrap().events.is_empty());
+
+    pump_until(&mut app, |ev| {
+        matches!(ev, HardwareEvent::FactoryResetSucceeded)
+    });
+    assert!(!app.is_factory_resetting());
+
+    // Recovery: recording works again once Factory Reset completes
+    click_and_apply(&mut app, "Gravar");
+    assert!(app.macros().is_recording());
 
     app.hardware().shutdown();
 }

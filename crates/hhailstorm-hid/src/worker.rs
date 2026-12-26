@@ -24,7 +24,7 @@ pub enum PreviewMode {
     Debounced,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HardwareCommand {
     Probe,
     PreviewLighting {
