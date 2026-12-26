@@ -137,6 +137,30 @@ fn embedded_window_icon_matches_128_hicolor_png_and_decodes() {
 }
 
 #[test]
+fn readme_manual_install_matches_hicolor_png_only_contract() {
+    let readme_path = repo_root().join("README.md");
+    let readme = fs::read_to_string(&readme_path)
+        .unwrap_or_else(|e| panic!("failed to read {}: {e}", readme_path.display()));
+
+    for required in [
+        "for size in 32 48 64 128 256 512; do",
+        &format!("icons/hicolor/${{size}}x${{size}}/apps/{APP_ID}.png"),
+        "gtk-update-icon-cache",
+    ] {
+        assert!(
+            readme.contains(required),
+            "{} missing `{required}`",
+            readme_path.display()
+        );
+    }
+    assert!(
+        !readme.contains("scalable/") && !readme.contains(".svg"),
+        "{} must not reference legacy scalable SVG icons",
+        readme_path.display()
+    );
+}
+
+#[test]
 fn arch_aur_packaging_files_match_install_and_udev_contracts() {
     let root = repo_root();
     let src_dir = root.join("packaging/arch/hhailstorm");
