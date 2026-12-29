@@ -16,8 +16,8 @@ conflicts=('openhailstorm' 'hhailstorm' 'hhailstorm-bin')
 options=('!debug')
 install=openhailstorm.install
 source=("openhailstorm-v$pkgver-x86_64-unknown-linux-gnu.tar.gz::$url/releases/download/v$pkgver/openhailstorm-v$pkgver-x86_64-unknown-linux-gnu.tar.gz")
-# Temporary SKIP until v0.1.3 release tarball is published; update from SHA256SUMS or updpkgsums after tagging.
-sha256sums=('SKIP')
+# Update from the GitHub Release SHA256SUMS file or `updpkgsums` when bumping pkgver.
+sha256sums=('fbe093011900d1274c0c643b7cfd0e294c023cb1781d9b176092b310a75b6092')
 
 package() {
   cd "$srcdir/openhailstorm-v$pkgver-x86_64-unknown-linux-gnu"
