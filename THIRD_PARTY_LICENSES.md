@@ -1,6 +1,6 @@
 # Third-Party Licenses
 
-`hhailstorm` is licensed under the MIT License (see `LICENSE`).
+`openhailstorm` is licensed under the MIT License (see `LICENSE`).
 This repository embeds third-party font software under the SIL Open Font License, Version 1.1,
 and links permissive third-party Rust crates verified via `deny.toml`.
 

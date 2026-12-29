@@ -2,7 +2,7 @@
 
 ### Issue tracker
 
-Issues and specs are tracked in GitHub Issues for `DaniDMoura/hhailstorm` via `gh`. See `docs/agents/issue-tracker.md`.
+Issues and specs are tracked in GitHub Issues for `DaniDMoura/openhailstorm` via `gh`. See `docs/agents/issue-tracker.md`.
 
 ### Triage labels
 

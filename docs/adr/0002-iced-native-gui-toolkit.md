@@ -1,6 +1,6 @@
 # Use iced 0.14 for the native Linux GUI and photo-overlay keyboard stage
 
-We commit to **`iced` (`0.14.0`, `MIT`)** as the v1 native Linux Rust GUI toolkit—built exclusively on `iced` core with bespoke Stitch-styled controls (`hailstorm-antigravity` dark theme, bundled `Inter` and `Spline Sans Mono`, custom inline HSV/Hex color picker, no `iced_aw`)—pairing `wgpu` primary rendering with `tiny-skia` CPU software fallback, and rendering the interactive 69-key ABNT2 stage as normalized (`0.0–1.0`) hitbox overlays on top of `assets/husky-hailstorm.png` with blend-mode RGB glow and semi-opaque obsidian **Key Binding** pill badges.
+We commit to **`iced` (`0.14.0`, `MIT`)** as the v1 native Linux Rust GUI toolkit—built exclusively on `iced` core with bespoke Stitch-styled controls (dark-only obsidian theme, bundled `Inter` and `Spline Sans Mono`, custom inline HSV/Hex color picker, no `iced_aw`)—pairing `wgpu` primary rendering with `tiny-skia` CPU software fallback, and rendering the interactive 69-key ABNT2 stage as normalized (`0.0–1.0`) hitbox overlays on top of `assets/husky-hailstorm.png` with blend-mode RGB glow and semi-opaque obsidian **Key Binding** pill badges.
 
 ## Considered Options
 

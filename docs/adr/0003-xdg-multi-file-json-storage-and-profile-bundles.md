@@ -1,6 +1,6 @@
 # XDG multi-file JSON storage and self-contained Profile Bundles
 
-Host-side configuration lives under a single `$XDG_CONFIG_HOME/hhailstorm/` directory split into `state.json`, `macros.json`, and `profiles/<uuid>.json`, all serialized as versioned (`schema_version: 1`), pretty-printed JSON with semantic **Physical Key** slugs and sparse **Layer**/**Per-Key Map** overrides, and written atomically via temp-file rename. Cross-machine sharing uses the same JSON schema wrapped in a single-**Profile** **Profile Bundle** (`.hhailstorm.json`) validated all-or-nothing and merged non-destructively with content-aware **Macro** deduplication.
+Host-side configuration lives under a single `$XDG_CONFIG_HOME/openhailstorm/` directory split into `state.json`, `macros.json`, and `profiles/<uuid>.json`, all serialized as versioned (`schema_version: 1`), pretty-printed JSON with semantic **Physical Key** slugs and sparse **Layer**/**Per-Key Map** overrides, and written atomically via temp-file rename. Cross-machine sharing uses the same JSON schema wrapped in a single-**Profile** **Profile Bundle** (`.openhailstorm.json`) validated all-or-nothing and merged non-destructively with content-aware **Macro** deduplication.
 
 ## Considered Options
 
