@@ -1,17 +1,17 @@
 [workspace]
 members = [
-    "crates/hhailstorm-core",
-    "crates/hhailstorm-hid",
-    "crates/hhailstorm",
+    "crates/openhailstorm-core",
+    "crates/openhailstorm-hid",
+    "crates/openhailstorm",
 ]
 resolver = "3"
 
 [workspace.package]
-version = "0.1.2"
+version = "0.1.3"
 edition = "2024"
 rust-version = "1.88"
 license = "MIT"
-repository = "https://github.com/DaniDMoura/hhailstorm"
+repository = "https://github.com/DaniDMoura/openhailstorm"
 authors = ["Danilo Moura"]
 
 [workspace.lints.rust]

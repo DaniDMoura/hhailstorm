@@ -53,17 +53,17 @@ jobs:
             version="v${crate_version}"
           fi
           echo "version=${version}" >> "${GITHUB_OUTPUT}"
-          echo "pkg_dir=hhailstorm-${version}-${TARGET}" >> "${GITHUB_OUTPUT}"
+          echo "pkg_dir=openhailstorm-${version}-${TARGET}" >> "${GITHUB_OUTPUT}"
 
       - name: Build release binary
         run: |
-          cargo build --release --locked --target "${TARGET}" --package hhailstorm
-          strip "target/${TARGET}/release/hhailstorm"
+          cargo build --release --locked --target "${TARGET}" --package openhailstorm
+          strip "target/${TARGET}/release/openhailstorm"
 
       - name: Verify udev rule parity and desktop entry
         run: |
-          diff -u packaging/linux/69-husky-hailstorm.rules <("target/${TARGET}/release/hhailstorm" --print-udev-rule)
-          desktop-file-validate packaging/linux/io.github.danidmoura.hhailstorm.desktop
+          diff -u packaging/linux/69-openhailstorm.rules <("target/${TARGET}/release/openhailstorm" --print-udev-rule)
+          desktop-file-validate packaging/linux/io.github.danidmoura.openhailstorm.desktop
 
       - name: Package release tarball and SHA256SUMS
         run: |
@@ -71,9 +71,9 @@ jobs:
           stage="dist/${pkg_dir}"
           rm -rf dist
           mkdir -p "${stage}"
-          install -Dm755 "target/${TARGET}/release/hhailstorm" "${stage}/hhailstorm"
-          install -Dm644 packaging/linux/io.github.danidmoura.hhailstorm.desktop "${stage}/io.github.danidmoura.hhailstorm.desktop"
-          install -Dm644 packaging/linux/69-husky-hailstorm.rules "${stage}/69-husky-hailstorm.rules"
+          install -Dm755 "target/${TARGET}/release/openhailstorm" "${stage}/openhailstorm"
+          install -Dm644 packaging/linux/io.github.danidmoura.openhailstorm.desktop "${stage}/io.github.danidmoura.openhailstorm.desktop"
+          install -Dm644 packaging/linux/69-openhailstorm.rules "${stage}/69-openhailstorm.rules"
           cp -r packaging/linux/icons "${stage}/icons"
           install -Dm644 LICENSE "${stage}/LICENSE"
           install -Dm644 THIRD_PARTY_LICENSES.md "${stage}/THIRD_PARTY_LICENSES.md"
@@ -124,7 +124,7 @@ jobs:
               "sha256sum -c SHA256SUMS\n"
               "```\n\n"
               "Built on `ubuntu-22.04` for `x86_64-unknown-linux-gnu`. "
-              f"See [README.md](https://github.com/DaniDMoura/hhailstorm/blob/{version_tag}/README.md#manual-tarball-installation-any-linux-distro) "
+              f"See [README.md](https://github.com/DaniDMoura/openhailstorm/blob/{version_tag}/README.md#manual-tarball-installation-any-linux-distro) "
               "for installation and `udev` setup instructions.\n"
           )
           pathlib.Path("dist/RELEASE_NOTES.md").write_text(section + footer, encoding="utf-8")
@@ -144,18 +144,18 @@ jobs:
           if [[ -n "${existing}" ]]; then
             gh release upload "${version}" "dist/${pkg_dir}.tar.gz" dist/SHA256SUMS --clobber
             if [[ "${has_notes}" == "true" ]]; then
-              gh release edit "${version}" --title "hhailstorm ${version}" --notes-file dist/RELEASE_NOTES.md
+              gh release edit "${version}" --title "openhailstorm ${version}" --notes-file dist/RELEASE_NOTES.md
             fi
           else
             if [[ "${has_notes}" == "true" ]]; then
               gh release create "${version}" "dist/${pkg_dir}.tar.gz" dist/SHA256SUMS \
                 --draft \
-                --title "hhailstorm ${version}" \
+                --title "openhailstorm ${version}" \
                 --notes-file dist/RELEASE_NOTES.md
             else
               gh release create "${version}" "dist/${pkg_dir}.tar.gz" dist/SHA256SUMS \
                 --draft \
-                --title "hhailstorm ${version}" \
+                --title "openhailstorm ${version}" \
                 --generate-notes
             fi
           fi

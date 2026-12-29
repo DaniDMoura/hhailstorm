@@ -1,0 +1,27 @@
+[package]
+name = "openhailstorm"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+bytemuck.workspace = true
+openhailstorm-core = { path = "../openhailstorm-core" }
+openhailstorm-hid = { path = "../openhailstorm-hid" }
+iced.workspace = true
+image.workspace = true
+libc.workspace = true
+rfd.workspace = true
+tokio.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+openhailstorm-hid = { path = "../openhailstorm-hid", features = ["test-support"] }
+iced_test.workspace = true
+tempfile.workspace = true

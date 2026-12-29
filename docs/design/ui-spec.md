@@ -1,14 +1,14 @@
-# Husky Hailstorm Configurator — Screen-by-Screen UI & Interaction Specification
+# Open Hailstorm — Screen-by-Screen UI & Interaction Specification
 
-- **Ticket:** [Define the screen-by-screen Stitch-to-hardware UI and interaction spec](https://github.com/DaniDMoura/hhailstorm/issues/13) (part of [Native Linux Rust Configurator for Husky Hailstorm 65% ABNT2](https://github.com/DaniDMoura/hhailstorm/issues/1))
+- **Ticket:** [Define the screen-by-screen Stitch-to-hardware UI and interaction spec](https://github.com/DaniDMoura/openhailstorm/issues/13) (part of [Native Linux Rust Configurator for Husky Hailstorm 65% ABNT2](https://github.com/DaniDMoura/openhailstorm/issues/1))
 - **Visual Baseline:** Exported Google Stitch screens ([docs/design/README.md](./README.md), [`screens/`](./screens/), [`screenshots/`](./screenshots/))
 - **Hardware & Protocol Baseline:** [abnt2-69-key-matrix.md](../hardware/abnt2-69-key-matrix.md), [wire-protocol-verified.md](../hardware/wire-protocol-verified.md)
 - **Domain & Architecture Baseline:** [GLOSSARY.md](../../GLOSSARY.md), [ADR-0001](../adr/0001-host-owned-profiles-and-full-apply.md), [ADR-0002](../adr/0002-iced-native-gui-toolkit.md), [ADR-0003](../adr/0003-xdg-multi-file-json-storage-and-profile-bundles.md), [ADR-0004](../adr/0004-linux-packaging-and-udev-distribution.md)
-- **Validated Stage Prototype:** **Variant A (Studio Underglow + Compact Pill)** on [`prototype/keyboard-stage`](https://github.com/DaniDMoura/hhailstorm/tree/prototype/keyboard-stage) (`492480a`)
+- **Validated Stage Prototype:** **Variant A (Studio Underglow + Compact Pill)** on [`prototype/keyboard-stage`](https://github.com/DaniDMoura/openhailstorm/tree/prototype/keyboard-stage) (`492480a`)
 
 ---
 
-## 1. Visual System & Theme (`hailstorm-antigravity` Dark-Only)
+## 1. Visual System & Theme (Dark-Only Obsidian)
 
 v1 ships **strictly dark-only** (no light theme toggle; `DESIGN.md`'s light *Hailstorm Monochrome* palette is deferred to post-v1). Relative to the Stitch HTML exports (`#131315` / `#08080A` / `#141417`), surface tokens are intentionally darkened into a deeper obsidian ramp with a **borderless 3-level tonal surface system** so the illuminated white **Keyboard** remains the focal point.
 
@@ -93,18 +93,18 @@ v1 ships a zero-crate compile-time string catalog (`enum Locale { PtBr, EnUs }`)
 
 All 5 screens share a unified borderless 2-column shell (`Sidebar` + unified `Obsidian Panel` wrapping the fluid **Keyboard** stage and floating right Inspector) so the **Keyboard** and **Sync State** stay anchored everywhere:
 
-- **Default window size:** `1360 × 820` (`app_id: io.github.danidmoura.hhailstorm`)
+- **Default window size:** `1360 × 820` (`app_id: io.github.danidmoura.openhailstorm`)
 - **Minimum window size:** `1120 × 680`
 - **Outer window padding:** `14px` on `ag-shell` (`#0D0D10`), with a `14px` gap between the sidebar and the obsidian panel.
 - **Left Sidebar (`240px` fixed on `#0D0D10`):** Contains:
-  1. App title (`Husky Hailstorm`) + semantic version (`vX.Y.Z`).
+  1. App title (`Open Hailstorm`) + semantic version (`vX.Y.Z`).
   2. 5 section navigation buttons.
   3. Single subtle `1px` `#202127` divider between navigation and **Profiles**.
   4. **`Perfis` / `Profiles` section** (replacing Stitch's `Memória Interna` / `Slot 01`): header with borderless `#131316` `+ Novo` and `Importar` buttons, borderless dark-scrollable list of unlimited host-owned **Profiles** showing active selection, subtle dirty dot when **Draft** has unsaved edits, subtle green dot on whichever **Profile** is currently `Synced` in this session, and a `···` / right-click menu card (`#131316` outer surface, `#08080A` actions inside: `Renomear`, `Duplicar`, `Exportar`, `Mover acima/abaixo`, `Excluir` — disabled when only 1 **Profile** remains).
 - **Unified Obsidian Panel (`ag-stage` `#050507`, `rounded-xl` `16px`, `0px` border, `20px` internal padding and column gap):** Wraps two children side by side across all 5 screens:
   - **Left fluid Keyboard Stage** containing vertically:
     1. **Top status bar:** Left borderless rounded-rectangle (`7px` radius) **Sync State** pill with `Spline Sans Mono` label tinted to match its status dot (5-state precedence; clicking when `EACCES` jumps to udev section); right borderless rounded-rectangle (`7px` radius) hardware pill showing muted `65% ABNT2` · `69 teclas`/`keys` separated by subtle dots, the active **Profile** name in primary ink (`#F2F2F4`), and a `STATUS_WARN` (`#FBBF24`) dirty dot when **Draft** is modified (matching the sidebar).
-    2. **Unified inline banner slot** (collapsed when empty; non-blocking, borderless): hosts at most the highest-priority actionable banners stacked cleanly — (a) `EACCES` udev setup banner with `Copiar comando` (`69-husky-hailstorm.rules`) + `Verificar novamente`, (b) **Apply** failure banner with `Tentar novamente`, (c) storage/quarantine warnings from [ADR-0003](../adr/0003-xdg-multi-file-json-storage-and-profile-bundles.md), and (d) passive `"Modo Personalizado inativo"` callout on `RGB per-key`.
+    2. **Unified inline banner slot** (collapsed when empty; non-blocking, borderless): hosts at most the highest-priority actionable banners stacked cleanly — (a) `EACCES` udev setup banner with `Copiar comando` (`69-openhailstorm.rules`) + `Verificar novamente`, (b) **Apply** failure banner with `Tentar novamente`, (c) storage/quarantine warnings from [ADR-0003](../adr/0003-xdg-multi-file-json-storage-and-profile-bundles.md), and (d) passive `"Modo Personalizado inativo"` callout on `RGB per-key`.
     3. **Interactive 69-key photo-overlay stage** (`StageTransform::fit`, `assets/husky-hailstorm-stage.png`, `2080×1170` embedded PNG, soft elliptical studio glow `#F2F2F4 @ 6%`).
     4. **4-card telemetry footer** (`grid-cols-4`, borderless `ag-card` `#131316`, `rounded-lg`, screen-specific metrics).
   - **Right Floating Inspector Card (`376px` fixed, `ag-card` `#131316`, `rounded-xl` `16px`, `0px` border, `20px` padding):** Centralized in the app shell across all 5 screens and vertically structured with whitespace separation (no internal horizontal divider rules above the footer or between **Settings** sections):
@@ -300,11 +300,11 @@ All blocking guardrails use centered borderless dark obsidian modal cards (`ag-c
    - Verified `0x0D` firmware string (`WM32W5152,01,KB,EZ,MK69_JLRGB,1.04` or `—` when disconnected).
    - USB identity (`4A4C:E987`) and active `hidraw` path (`/dev/hidrawN` or `—`).
    - Current **Sync State** + informational `last_applied` profile & timestamp from `state.json`.
-   - **udev permission card:** Displays green `OK` when accessible, or `Sem permissão HID (EACCES)` with the self-contained copyable `69-husky-hailstorm.rules` (`MODE="0660", TAG+="uaccess"`) shell command (`Copiar comando`) and `Verificar novamente` (`Re-check`) button (per [ADR-0004](../adr/0004-linux-packaging-and-udev-distribution.md); also expandable for manual troubleshooting).
+   - **udev permission card:** Displays green `OK` when accessible, or `Sem permissão HID (EACCES)` with the self-contained copyable `69-openhailstorm.rules` (`MODE="0660", TAG+="uaccess"`) shell command (`Copiar comando`) and `Verificar novamente` (`Re-check`) button (per [ADR-0004](../adr/0004-linux-packaging-and-udev-distribution.md); also expandable for manual troubleshooting).
 2. **Preferências do App (`App Preferences`):**
    - **Live Preview (`Prévia ao Vivo`):** Pill switch (default ON, persisted in `state.json` `live_preview_enabled`).
    - **Language (`Idioma` / `Language`):** 2-way segmented toggle (`Português (BR)` / `English (US)`, persisted in `state.json` `locale`).
-   - **Config Directory (`Pasta de Configuração`):** Read-only monospace path (`$XDG_CONFIG_HOME/hhailstorm/`) with `Copiar caminho` (`Copy Path`) button.
+   - **Config Directory (`Pasta de Configuração`):** Read-only monospace path (`$XDG_CONFIG_HOME/openhailstorm/`) with `Copiar caminho` (`Copy Path`) button.
    - **Graphics Backend (`Renderizador`):** Read-only diagnostic readout (`wgpu (GPU)` or `tiny-skia (CPU fallback)`).
 3. **Manutenção & Sobre (`Maintenance & About`):**
    - **`Reset de Fábrica` (`Factory Reset`):** Confirmation-gated button (disabled when disconnected or mid-**Apply**) that writes the verified factory baseline (`Wave`, all 69 factory **Key Bindings** across both **Layers**, cleared **Macro Slots**) to the **Keyboard** without modifying host **Profiles** or the **Macro Library**, transitioning **Sync State** to `OutOfSync`.

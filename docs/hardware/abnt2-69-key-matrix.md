@@ -1,6 +1,6 @@
 # Husky Hailstorm 65% ABNT2 — Verified 69-Key Matrix Map
 
-- **Ticket:** [Verify the 69-key ABNT2 matrix slot mapping on the physical keyboard](https://github.com/DaniDMoura/hhailstorm/issues/5) (part of [Native Linux Rust Configurator for Husky Hailstorm 65% ABNT2](https://github.com/DaniDMoura/hhailstorm/issues/1))
+- **Ticket:** [Verify the 69-key ABNT2 matrix slot mapping on the physical keyboard](https://github.com/DaniDMoura/openhailstorm/issues/5) (part of [Native Linux Rust Configurator for Husky Hailstorm 65% ABNT2](https://github.com/DaniDMoura/openhailstorm/issues/1))
 - **Hardware:** Husky Hailstorm 65% ABNT2 (`0x4A4C:0xE987`), USB Product String `"Teclado Gamer Husky Hailstrom"` *(sic)*
 - **Control Interface:** USB Interface `2`, Usage Page `0xFF1B`, Usage `0x0091`, `/dev/hidraw*`
 - **Firmware (`0x0D`):** `WM32W5152,01,KB,EZ,MK69_JLRGB,1.04`
@@ -15,7 +15,7 @@
 
 Verified non-root access on Linux using `hidapi` `2.6.7` (`default-features = false, features = ["linux-native"]`, `hidraw` backend) with strictly verified opcodes (`0x0D`, `0x09`, and `0x07` with `type = 10, ms = 0`), non-blocking input draining (`read_timeout(0)`), positive-timeout reads (`<= 300 ms`), and immediate handle drop on error/exit.
 
-- **udev rule verified (`/etc/udev/rules.d/69-husky-hailstorm.rules`, sorted before `73-seat-late.rules` for `uaccess` seat ACL):**
+- **udev rule verified (`/etc/udev/rules.d/69-openhailstorm.rules`, sorted before `73-seat-late.rules` for `uaccess` seat ACL):**
   ```udev
   SUBSYSTEM=="hidraw", ATTRS{idVendor}=="4a4c", ATTRS{idProduct}=="e987", MODE="0660", TAG+="uaccess"
   ```
@@ -40,7 +40,7 @@ Verified non-root access on Linux using `hidapi` `2.6.7` (`default-features = fa
 
 ## 3. Complete 69-Key ABNT2 Matrix Table
 
-Physical legends and widths (`u`) match the stock ABNT2 layout in [assets/husky-hailstorm.png](../../assets/husky-hailstorm.png). `Verified HID Usage` lists the live-confirmed USB HID Keyboard/Keypad Page (`0x07`) usages captured directly from raw `iface=0` boot keyboard reports on stock firmware in [Verify key remapping (0x18), macros (0x19), and conditional lighting fields on physical hardware](https://github.com/DaniDMoura/hhailstorm/issues/9).
+Physical legends and widths (`u`) match the stock ABNT2 layout in [assets/husky-hailstorm.png](../../assets/husky-hailstorm.png). `Verified HID Usage` lists the live-confirmed USB HID Keyboard/Keypad Page (`0x07`) usages captured directly from raw `iface=0` boot keyboard reports on stock firmware in [Verify key remapping (0x18), macros (0x19), and conditional lighting fields on physical hardware](https://github.com/DaniDMoura/openhailstorm/issues/9).
 
 ### Physical Row 1 — Matrix Row `1` (`15` keys, `16.0u`)
 

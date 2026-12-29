@@ -1481,48 +1481,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dfa686283ad6dd069f105e5ab091b04c62850d3e4cf5d67debad1933f55023df"
 
 [[package]]
-name = "hhailstorm"
-version = "0.1.2"
-dependencies = [
- "bytemuck",
- "hhailstorm-core",
- "hhailstorm-hid",
- "iced",
- "iced_test",
- "image",
- "libc",
- "rfd",
- "tempfile",
- "tokio",
- "uuid",
-]
-
-[[package]]
-name = "hhailstorm-core"
-version = "0.1.2"
-dependencies = [
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 2.0.21",
- "uuid",
-]
-
-[[package]]
-name = "hhailstorm-hid"
-version = "0.1.2"
-dependencies = [
- "hhailstorm-core",
- "hhailstorm-hid",
- "hidapi",
- "libc",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "uuid",
-]
-
-[[package]]
 name = "hidapi"
 version = "2.6.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2926,6 +2884,48 @@ name = "once_cell"
 version = "1.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
+
+[[package]]
+name = "openhailstorm"
+version = "0.1.3"
+dependencies = [
+ "bytemuck",
+ "iced",
+ "iced_test",
+ "image",
+ "libc",
+ "openhailstorm-core",
+ "openhailstorm-hid",
+ "rfd",
+ "tempfile",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
+name = "openhailstorm-core"
+version = "0.1.3"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "uuid",
+]
+
+[[package]]
+name = "openhailstorm-hid"
+version = "0.1.3"
+dependencies = [
+ "hidapi",
+ "libc",
+ "openhailstorm-core",
+ "openhailstorm-hid",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "uuid",
+]
 
 [[package]]
 name = "orbclient"

@@ -1,0 +1,28 @@
+[package]
+name = "openhailstorm-hid"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+default = []
+test-support = []
+hardware-tests = []
+
+[dependencies]
+openhailstorm-core = { path = "../openhailstorm-core" }
+hidapi.workspace = true
+libc.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+openhailstorm-hid = { path = ".", features = ["test-support"] }
+tempfile.workspace = true
+uuid.workspace = true

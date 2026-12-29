@@ -1,6 +1,6 @@
-# Husky Hailstorm Configurator
+# Open Hailstorm
 
-Host-side desktop configuration domain for the Husky Hailstorm 65% ABNT2 mechanical keyboard, modeling host-stored profiles, lighting, key bindings, macros, and hardware synchronization.
+Host-side desktop configuration domain of Open Hailstorm for the Husky Hailstorm 65% ABNT2 mechanical keyboard, modeling host-stored profiles, lighting, key bindings, macros, and hardware synchronization.
 
 ## Hardware & Sync
 

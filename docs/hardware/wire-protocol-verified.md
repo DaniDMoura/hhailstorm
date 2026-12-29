@@ -1,6 +1,6 @@
 # Husky Hailstorm 65% ABNT2 — Verified Wire Protocol Findings
 
-- **Ticket:** [Verify key remapping (0x18), macros (0x19), and conditional lighting fields on physical hardware](https://github.com/DaniDMoura/hhailstorm/issues/9) (part of [Native Linux Rust Configurator for Husky Hailstorm 65% ABNT2](https://github.com/DaniDMoura/hhailstorm/issues/1))
+- **Ticket:** [Verify key remapping (0x18), macros (0x19), and conditional lighting fields on physical hardware](https://github.com/DaniDMoura/openhailstorm/issues/9) (part of [Native Linux Rust Configurator for Husky Hailstorm 65% ABNT2](https://github.com/DaniDMoura/openhailstorm/issues/1))
 - **Hardware:** Husky Hailstorm 65% ABNT2 (`0x4A4C:0xE987`), firmware `WM32W5152,01,KB,EZ,MK69_JLRGB,1.04`
 - **Matrix Reference:** [docs/hardware/abnt2-69-key-matrix.md](./abnt2-69-key-matrix.md)
 - **Verification Method:** Throwaway Rust probe (`hidapi` `2.6.7`, `linux-native` `hidraw` backend, strict opcode allowlist `0x0D`/`0x0A`/`0x07`/`0x18`/`0x19`), paired with passive raw HID report capture on `iface=0` (boot keyboard) and `iface=1` (mouse/consumer) for objective usage-code and millisecond-timestamp verification.
@@ -146,7 +146,7 @@ Live millisecond-timestamped capture on `MK69_JLRGB, 1.04` disproved `dragonize`
 
 ## 4. Linux udev Rule Refinement
 
-Confirmed `/etc/udev/rules.d/69-husky-hailstorm.rules` (sorted before `73-seat-late.rules`) grants clean seat-ACL non-root access without world-writable `MODE="0666"`:
+Confirmed `/etc/udev/rules.d/69-openhailstorm.rules` (sorted before `73-seat-late.rules`) grants clean seat-ACL non-root access without world-writable `MODE="0666"`:
 
 ```udev
 SUBSYSTEM=="hidraw", ATTRS{idVendor}=="4a4c", ATTRS{idProduct}=="e987", MODE="0660", TAG+="uaccess"

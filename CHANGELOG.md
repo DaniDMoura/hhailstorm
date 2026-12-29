@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-28
+
+### Changed
+
+- **Project, GUI, and repository rename (breaking):** Renamed the application, binary, Rust workspace crates, packaging, and repository references from `hhailstorm` / **Husky Hailstorm** to `openhailstorm` / **Open Hailstorm** (factual references to the supported **Husky Hailstorm 65% ABNT2** physical **Keyboard** are preserved):
+  - Workspace crates and binary: `openhailstorm`, `openhailstorm-core`, and `openhailstorm-hid`.
+  - Reverse-DNS desktop identity and icons: `io.github.danidmoura.openhailstorm`.
+  - `udev` rule filename: `69-openhailstorm.rules` (printed by `openhailstorm --print-udev-rule`).
+  - XDG config directory: `$XDG_CONFIG_HOME/openhailstorm/` (clean break — existing users can migrate with `mv ~/.config/hhailstorm ~/.config/openhailstorm`).
+  - Single-instance lockfile: `$XDG_RUNTIME_DIR/openhailstorm.lock` (fallback `/tmp/openhailstorm-<uid>.lock`).
+  - **Profile Bundle** export extension: `.openhailstorm.json` (existing `.hhailstorm.json` **Profile Bundles** remain importable via the `.json` filter).
+  - Arch Linux `PKGBUILD` directories renamed to `packaging/arch/openhailstorm` and `packaging/arch/openhailstorm-bin` with `conflicts` covering legacy `hhailstorm` and `hhailstorm-bin` packages.
+- Removed the internal `hailstorm-antigravity` theme label from live documentation and `Theme::custom`, renaming it to `"Open Hailstorm"` while keeping the dark-only obsidian palette unchanged.
+
 ## [0.1.2] - 2026-12-26
 
 ### Changed
@@ -65,7 +79,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Prebuilt `x86_64-unknown-linux-gnu` release tarball (`.tar.gz` + `SHA256SUMS`) built on `ubuntu-22.04` for broad glibc compatibility, bundling the binary, `.desktop` entry and `hicolor` icons (`io.github.danidmoura.hhailstorm`), `69-husky-hailstorm.rules`, `LICENSE`, `THIRD_PARTY_LICENSES.md`, `CHANGELOG.md`, and `README.md`.
 - Arch Linux AUR packaging definitions (`packaging/arch/hhailstorm` and `packaging/arch/hhailstorm-bin`) with automatic `udev` rule installation and reload hooks.
 
-[Unreleased]: https://github.com/DaniDMoura/hhailstorm/compare/v0.1.2...HEAD
-[0.1.2]: https://github.com/DaniDMoura/hhailstorm/compare/v0.1.1...v0.1.2
-[0.1.1]: https://github.com/DaniDMoura/hhailstorm/compare/v0.1.0...v0.1.1
-[0.1.0]: https://github.com/DaniDMoura/hhailstorm/releases/tag/v0.1.0
+[Unreleased]: https://github.com/DaniDMoura/openhailstorm/compare/v0.1.3...HEAD
+[0.1.3]: https://github.com/DaniDMoura/openhailstorm/compare/v0.1.2...v0.1.3
+[0.1.2]: https://github.com/DaniDMoura/openhailstorm/compare/v0.1.1...v0.1.2
+[0.1.1]: https://github.com/DaniDMoura/openhailstorm/compare/v0.1.0...v0.1.1
+[0.1.0]: https://github.com/DaniDMoura/openhailstorm/releases/tag/v0.1.0
